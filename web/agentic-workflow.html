@@ -57,7 +57,7 @@
     }
   ],
   "datePublished": "2026-11-02",
-  "dateModified": "2026-11-16",
+  "dateModified": "2026-12-21",
   "image": "https://opencontextengine.com/og-image.png"
 }
 </script>
@@ -172,15 +172,29 @@
     <div class="chunk">guides/agentic-workflow <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">What is an agentic workflow?</h1>
     <p class="sub">How LLM agents plan, act, and loop — why code retrieval is the bottleneck that decides whether they help or hallucinate — and how to ground any coding agent in your real codebase, locally.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
   </section>
 
   <section class="doc">
     <h2>What is an agentic workflow?</h2>
-    <p>An <strong>agentic workflow</strong> is software where a large language model doesn't just answer a prompt and stop. The model <em>plans</em>, calls <em>tools</em> — search, file reads, shell commands, code edits — observes the results, and loops until the goal is met. The loop is the difference between a chatbot and an agent: a chatbot tells you what <em>might</em> work; an agent tries it, reads the test output, and fixes what broke.</p>
+    <p>An <strong>agentic workflow</strong> uses an AI model and tools to complete a task across multiple steps. A workflow can follow predefined steps, while an autonomous agent can choose its next action from the results of previous actions. Both need a way to verify results and stop.</p>
+    <p>For example, a support workflow can classify a ticket, retrieve the relevant policy and draft a reply for review. An agent handling an unusual ticket might choose which records to inspect and ask a person for approval before making changes.</p>
+    <h2>Workflow or autonomous agent?</h2>
+    <ul>
+      <li><strong>Predefined workflow:</strong> the application controls the sequence. Use it for repeatable tasks with clear steps and predictable checks.</li>
+      <li><strong>Autonomous agent:</strong> the model selects tools and next steps based on feedback. Use it when the path varies and the task has a measurable stopping condition.</li>
+    </ul>
+    <p>For a practical comparison of these patterns, see <a href="https://www.anthropic.com/research/building-effective-agents">Anthropic's guide to building effective agents</a>.</p>
     <p>Coding agents like <strong>Claude Code</strong>, <strong>Cursor</strong>, and Open Context Engine's <strong>Trace</strong> workspace are agentic workflows. A typical loop for "fix the failing test": retrieve the failing test and the code under it, read the implementation, form a hypothesis, edit the file, run the test, read the new failure, edit again. Every step feeds the next — which is why the quality of each step's <em>inputs</em> compounds.</p>
 
-    <h2>Why code retrieval is the bottleneck</h2>
+    <h2>Example: fix a failing test</h2>
+    <ol>
+      <li>Read the failure output and locate the test and implementation.</li>
+      <li>Inspect relevant callers and propose a focused change.</li>
+      <li>Run the test again and inspect the result. If it fails, revise within a set iteration limit.</li>
+      <li>Report the diff and test results for review. Escalate when the failure remains unexplained.</li>
+    </ol>
+    <h2>Why code retrieval matters</h2>
     <p>An agent can only act on what fits in its context window, and a real codebase is orders of magnitude larger than that window. So every agentic workflow over code is secretly a <strong>retrieval</strong> problem: what the agent's search puts in front of it determines the plan it forms. Weak retrieval produces the classic failure modes — hallucinated APIs, edits to the wrong file, "fixes" that break callers the agent never saw.</p>
     <p>Naive approaches don't hold up. Pasting whole files burns the context budget on code that doesn't matter. Plain vector search misses exact identifiers ("find <code>AbortWithStatusJSON</code>" is a lexical query, not a semantic one). Plain keyword search misses paraphrases ("how does auth middleware work" never names the function). <strong>Hybrid retrieval</strong> — dense vectors fused with BM25 keyword scoring over an AST-aware index — is what makes the grounding precise enough to trust, and it's measurable: recall@k, MRR, and nDCG against committed gold sets, not vibes. The full recipe is in the <a href="/code-rag">code RAG guide</a>, and the retrieval mechanics are unpacked in <a href="/semantic-code-search">semantic code search</a>.</p>
 
@@ -188,7 +202,7 @@
     <p>The <strong>Model Context Protocol (MCP)</strong> is the open standard that lets LLM applications call tools — search, file reads, symbol lookups — through one interface. An MCP server exposes the tools; agents like Claude Code and Cursor connect as clients. That turns "give the agent my whole codebase" from a prompt-hacking exercise into an integration — the <a href="/mcp-server">MCP server guide</a> walks through Claude Code and Cursor setup in detail:</p>
     <pre>npm install -g @dhaxor/open-context
 oce mcp install claude-code        # Claude Code, stdio
-oce mcp --http --port 8940 --auth-token $TOKEN   # Cursor / HTTP clients</pre>
+oce mcp install cursor             # Cursor, stdio</pre>
     <p>Once connected, the agent gets <code>codebase-retrieval</code> (hybrid search), <code>repo-map</code> (the codebase's structure in a few thousand tokens), <code>find-symbol-definition</code> / <code>find-symbol-references</code> (compiler-grade with a language server, AST-grade without), and <code>read-file</code> — all served from a local index that updates as files change.</p>
 
     <h2>Grounding beats guessing</h2>
