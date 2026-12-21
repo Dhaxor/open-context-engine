@@ -114,6 +114,8 @@
   </section>
 
   <section class="doc">
+    <h2>Claude Desktop MCP setup in brief</h2>
+    <p>For local code search, install Open Context Engine, run <code>oce mcp install claude-desktop</code> from your repository, and fully quit and reopen Claude Desktop. This adds a local stdio server to <code>claude_desktop_config.json</code>. Claude's remote custom connectors use a different connection path.</p>
     <h2 id="step-1"><span class="step-tag">step 1 · 1 min</span>Install</h2>
     <pre>npm install -g @dhaxor/open-context     # Node 22+</pre>
 
@@ -169,6 +171,9 @@ cd ~/code/web &amp;&amp; oce mcp install claude-desktop --name oce-web</pre>
       <li><strong>The server errors on start</strong> — run <code>oce mcp --workspace /path/to/your/repo</code> in a terminal to see why.</li>
       <li><strong>Undo it</strong> — <code>oce mcp install claude-desktop --remove</code>.</li>
     </ul>
+    <h2>Local MCP or a remote connector?</h2>
+    <p>Use the desktop config above for a server running on your computer. Claude's remote connectors connect from Anthropic's infrastructure, so a localhost address on your computer is not reachable through that route. Review the <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">official remote MCP guide</a> before exposing a server.</p>
+    <p>For a local connection, ask Claude to call <code>index-status</code> and report the indexed file count. Then ask it to use <code>codebase-retrieval</code> to locate a feature and show the matching paths. Retrieved source snippets can be sent to the model when you use Claude, even though the index stays local.</p>
   </section>
 </main>
 

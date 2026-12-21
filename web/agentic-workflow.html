@@ -188,12 +188,14 @@
     <p>Coding agents like <strong>Claude Code</strong>, <strong>Cursor</strong>, and Open Context Engine's <strong>Trace</strong> workspace are agentic workflows. A typical loop for "fix the failing test": retrieve the failing test and the code under it, read the implementation, form a hypothesis, edit the file, run the test, read the new failure, edit again. Every step feeds the next — which is why the quality of each step's <em>inputs</em> compounds.</p>
 
     <h2>Example: fix a failing test</h2>
+    <p>Suppose a test reports that an expired session is still accepted. A coding agent can use the following loop. The file names and results depend on your repository.</p>
     <ol>
-      <li>Read the failure output and locate the test and implementation.</li>
-      <li>Inspect relevant callers and propose a focused change.</li>
-      <li>Run the test again and inspect the result. If it fails, revise within a set iteration limit.</li>
-      <li>Report the diff and test results for review. Escalate when the failure remains unexplained.</li>
+      <li>Read the failure output. Use <code>codebase-retrieval</code> with a question such as “Where is session expiry validated?” to find relevant source paths and lines.</li>
+      <li>Read the matching file with <code>read-file</code>. If the function name is known, use <code>find-symbol-references</code> to inspect callers before proposing a change.</li>
+      <li>Apply a focused change with the coding agent's editing tools, then run the failing test again. If it still fails, inspect the new output and revise within a set iteration limit.</li>
+      <li>Report the diff and test results for review. Stop and ask for help when the failure remains unexplained or the iteration limit is reached.</li>
     </ol>
+    <p>The retrieval tools supply evidence. The coding agent controls editing and test execution. See the <a href="/mcp-server">code search MCP server guide</a> for tool arguments and setup.</p>
     <h2>Why code retrieval matters</h2>
     <p>An agent can only act on what fits in its context window, and a real codebase is orders of magnitude larger than that window. So every agentic workflow over code is secretly a <strong>retrieval</strong> problem: what the agent's search puts in front of it determines the plan it forms. Weak retrieval produces the classic failure modes — hallucinated APIs, edits to the wrong file, "fixes" that break callers the agent never saw.</p>
     <p>Naive approaches don't hold up. Pasting whole files burns the context budget on code that doesn't matter. Plain vector search misses exact identifiers ("find <code>AbortWithStatusJSON</code>" is a lexical query, not a semantic one). Plain keyword search misses paraphrases ("how does auth middleware work" never names the function). <strong>Hybrid retrieval</strong> — dense vectors fused with BM25 keyword scoring over an AST-aware index — is what makes the grounding precise enough to trust, and it's measurable: recall@k, MRR, and nDCG against committed gold sets, not vibes. The full recipe is in the <a href="/code-rag">code RAG guide</a>, and the retrieval mechanics are unpacked in <a href="/semantic-code-search">semantic code search</a>.</p>
