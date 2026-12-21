@@ -49,8 +49,8 @@ const GUIDES = [["Guides", "/guides"]];
 const SETUP = [["Docs", "/docs"]];
 const PAGES = {
   "index.html": {
-    title: "Open Context Engine: local code context for AI coding agents",
-    description: "Open-source, local-first context engine for AI coding agents: hybrid search over your repo, served to Claude Code, Cursor and VS Code over MCP.",
+    title: "Open Context Engine: Local Code Search for AI Agents",
+    description: "Open Context Engine is a local-first code context engine. Search your repository and connect Claude Code, Cursor or VS Code through MCP.",
     type: "website",
   },
   "docs.html": {

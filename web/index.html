@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Context Engine: local code context for AI coding agents</title>
-<meta name="description" content="Open-source, local-first context engine for AI coding agents: hybrid search over your repo, served to Claude Code, Cursor and VS Code over MCP.">
+<title>Open Context Engine: Local Code Search for AI Agents</title>
+<meta name="description" content="Open Context Engine is a local-first code context engine. Search your repository and connect Claude Code, Cursor or VS Code through MCP.">
 <link rel="canonical" href="https://opencontextengine.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="Open Context Engine: local code context for AI coding agents">
-<meta property="og:description" content="Open-source, local-first context engine for AI coding agents: hybrid search over your repo, served to Claude Code, Cursor and VS Code over MCP.">
+<meta property="og:title" content="Open Context Engine: Local Code Search for AI Agents">
+<meta property="og:description" content="Open Context Engine is a local-first code context engine. Search your repository and connect Claude Code, Cursor or VS Code through MCP.">
 <meta property="og:url" content="https://opencontextengine.com/">
 <meta property="og:image" content="https://opencontextengine.com/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Open Context Engine: local code context for AI coding agents">
-<meta name="twitter:description" content="Open-source, local-first context engine for AI coding agents: hybrid search over your repo, served to Claude Code, Cursor and VS Code over MCP.">
+<meta name="twitter:title" content="Open Context Engine: Local Code Search for AI Agents">
+<meta name="twitter:description" content="Open Context Engine is a local-first code context engine. Search your repository and connect Claude Code, Cursor or VS Code through MCP.">
 <meta name="twitter:image" content="https://opencontextengine.com/og-image.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -80,7 +80,7 @@
   <section class="hero wrap">
     <div class="hero-grid">
       <div>
-        <h1>Codebase context for AI coding agents.<br><span class="dim">Local, open source, over MCP.</span></h1>
+        <h1>Open Context Engine for AI coding agents.<br><span class="dim">Local code search over MCP.</span></h1>
         <p class="sub">Open Context Engine indexes your repo on your machine — AST-aware chunks, hybrid semantic + keyword search, a code graph — and serves it to Claude Code, Cursor, VS Code, Windsurf and Claude Desktop over MCP, and to its own agent. MIT core, works with free models, and nothing leaves the machine.</p>
         <div class="hero-ctas">
           <button class="btn btn-primary" data-copy="npm install -g @dhaxor/open-context">Copy install command</button>
@@ -131,7 +131,7 @@ route before any parsing:
   <section class="section" id="what-is-a-context-engine">
     <div class="wrap">
       <h2 class="reveal">What is a context engine?</h2>
-      <p class="lede reveal">A context engine retrieves relevant information and supplies it to an AI model within its context window. For coding agents, that can include source files, symbols, and related callers selected from a repository.</p>
+      <p class="lede reveal">A context engine retrieves relevant information for an AI model's context window. Open Context Engine indexes a repository locally and returns matching source snippets, file paths and line numbers to coding agents through the Model Context Protocol (MCP).</p>
       <div class="duo">
         <div class="card reveal">
           <h3>How code retrieval works</h3>
@@ -143,6 +143,16 @@ oce search "how does the auth middleware work?"</pre></div>
           <h3>Connect a coding agent</h3>
           <p>Serve the local index through the Model Context Protocol. Choose the setup guide for <a href="/claude-code">Claude Code</a>, <a href="/cursor">Cursor</a>, or <a href="/claude-desktop">Claude Desktop</a>. Read about <a href="/context-engineering">context engineering</a> for how retrieval fits into the model's context budget.</p>
         </div>
+      </div>
+      <div class="card" style="margin-top: 18px;">
+        <h3>Example: retrieve code context through MCP</h3>
+        <p>After connecting the server, ask your agent where a behavior is implemented. It can call <code>codebase-retrieval</code> with these arguments.</p>
+        <div class="mono-block"><pre>Tool: codebase-retrieval
+{
+  "information_request": "Where are webhook signatures validated?",
+  "max_output_length": 4000
+}</pre></div>
+        <p>The tool returns matching source snippets with paths and line numbers. For an exact function name, use <code>find-symbol-definition</code>. Follow the <a href="/mcp-server">MCP server guide</a> for setup and verification.</p>
       </div>
     </div>
   </section>
