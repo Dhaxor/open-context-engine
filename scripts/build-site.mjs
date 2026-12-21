@@ -69,8 +69,8 @@ const PAGES = {
     name: "Cursor", crumbs: SETUP, article: true,
   },
   "vscode.html": {
-    title: "Open Context Engine for VS Code: agent and Copilot MCP",
-    description: "A VS Code agent grounded in a local index of your code, with approvals, checkpoints and memory, plus an MCP server for Copilot agent mode.",
+    title: "VS Code MCP Server Setup with Open Context Engine",
+    description: "Connect Open Context Engine's local MCP server to VS Code and GitHub Copilot. See the workspace configuration, verification steps and troubleshooting tips.",
     name: "VS Code", crumbs: SETUP, article: true,
   },
   "windsurf.html": {
