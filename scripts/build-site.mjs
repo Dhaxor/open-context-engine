@@ -74,8 +74,8 @@ const PAGES = {
     name: "VS Code", crumbs: SETUP, article: true,
   },
   "windsurf.html": {
-    title: "Windsurf MCP setup: codebase context for Cascade",
-    description: "Give Windsurf's Cascade agent hybrid search over a local index of your repo: oce mcp install windsurf writes the MCP config for you.",
+    title: "Windsurf / Devin Desktop MCP Setup for Code Search",
+    description: "Connect a local code-search MCP server to Windsurf Cascade or Devin Local. See the correct config paths, commands, and verification steps.",
     name: "Windsurf", crumbs: SETUP, article: true,
   },
   "claude-desktop.html": {
