@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP server for code search: Claude Code, Cursor, any client</title>
+<title>Code Search MCP Server for Claude Code, Cursor &amp; VS Code</title>
 <meta name="description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
 <link rel="canonical" href="https://opencontextengine.com/mcp-server">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="MCP server for code search: Claude Code, Cursor, any client">
+<meta property="og:title" content="Code Search MCP Server for Claude Code, Cursor &amp; VS Code">
 <meta property="og:description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
 <meta property="og:url" content="https://opencontextengine.com/mcp-server">
 <meta property="og:image" content="https://opencontextengine.com/og/mcp-server.png">
@@ -16,7 +16,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="MCP server for code search: Claude Code, Cursor, any client">
+<meta name="twitter:title" content="Code Search MCP Server for Claude Code, Cursor &amp; VS Code">
 <meta name="twitter:description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
 <meta name="twitter:image" content="https://opencontextengine.com/og/mcp-server.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
@@ -58,7 +58,7 @@
     }
   ],
   "datePublished": "2026-11-03",
-  "dateModified": "2026-11-16",
+  "dateModified": "2026-12-21",
   "image": "https://opencontextengine.com/og/mcp-server.png"
 }
 </script>
@@ -176,7 +176,7 @@
     <div class="chunk">mcp/server <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">The MCP server for code search</h1>
     <p class="sub">Connect Claude Code, Cursor, or any MCP client to your real codebase: hybrid search, symbol definitions and references, repo maps, and file tools — served from a local index, over stdio or HTTP.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -198,6 +198,14 @@ oce mcp install vscode            # .vscode/mcp.json (Copilot agent mode)
 oce mcp install windsurf          # ~/.codeium/windsurf/mcp_config.json
 oce mcp install claude-desktop    # claude_desktop_config.json</pre>
     <p>Step-by-step guides: <a href="/cursor">Cursor</a> · <a href="/vscode">VS Code</a> · <a href="/windsurf">Windsurf</a> · <a href="/claude-desktop">Claude Desktop</a>.</p>
+
+    <h2>Verify the code search MCP server is connected</h2>
+    <p>Open your repository in the client after installing the server. Approve the project server if your client asks, then ask your agent to call <code>index-status</code>. The response reports indexed files and whether search is hybrid or keyword-only.</p>
+    <pre>Ask your agent:
+1. Call index-status and report the indexed file count and search mode.
+2. Use codebase-retrieval to find where this repository validates authentication.
+3. Show the file paths and line ranges for the results.</pre>
+    <p>If the tools are missing, check the client's MCP server configuration and restart the client. If the index is empty, run <code>oce index</code> from the repository root, then check its status again. For a client that cannot find <code>oce</code> on its PATH, use <code>oce mcp install claude-code --npx</code> with the matching client name.</p>
 
     <h2>One endpoint for many clients</h2>
     <p>For clients that speak Streamable HTTP, run a shared endpoint with bearer auth:</p>

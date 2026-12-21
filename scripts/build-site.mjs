@@ -84,7 +84,7 @@ const PAGES = {
     name: "Claude Desktop", crumbs: SETUP, article: true,
   },
   "mcp-server.html": {
-    title: "MCP server for code search: Claude Code, Cursor, any client",
+    title: "Code Search MCP Server for Claude Code, Cursor & VS Code",
     description: "An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.",
     name: "MCP server", crumbs: GUIDES, article: true,
   },
@@ -378,7 +378,7 @@ function markdown(text) {
 
 function versions(md) {
   const out = new Map();
-  for (const part of md.split(/^## /m).slice(1)) {
+  for (const part of md.replace(/\r\n/g, "\n").split(/^## /m).slice(1)) {
     const [heading, ...rest] = part.split("\n");
     const m = /^(\d+\.\d+\.\d+)\s*(?:—\s*(.*))?$/.exec(heading.trim());
     if (m) out.set(m[1], { tagline: m[2] ?? "", body: rest.join("\n").trim() });
@@ -495,7 +495,7 @@ for (const f of files) if (!PAGES[f]) errors.push(`web/${f} has no entry in PAGE
 for (const f of Object.keys(PAGES)) if (!files.includes(f)) errors.push(`PAGES lists ${f}, but web/${f} does not exist`);
 
 for (const file of files.filter(f => PAGES[f])) {
-  const source = fs.readFileSync(path.join(web, file), "utf8");
+  const source = fs.readFileSync(path.join(web, file), "utf8").replace(/\r\n/g, "\n");
   // The content hash ignores the dates themselves, or every run would move them.
   const hash = createHash("sha256").update(render(file, source, { published: "P", modified: "M" })).digest("hex").slice(0, 16);
   const known = manifest[file];
