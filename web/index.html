@@ -128,6 +128,25 @@ route before any parsing:
     </div>
   </section>
 
+  <section class="section" id="what-is-a-context-engine">
+    <div class="wrap">
+      <h2 class="reveal">What is a context engine?</h2>
+      <p class="lede reveal">A context engine retrieves relevant information and supplies it to an AI model within its context window. For coding agents, that can include source files, symbols, and related callers selected from a repository.</p>
+      <div class="duo">
+        <div class="card reveal">
+          <h3>How code retrieval works</h3>
+          <p>Index the repository, search for a task in natural language, then inspect the matching files and related symbols. Open Context Engine combines keyword and vector search with code relationships.</p>
+          <div class="mono-block"><pre>oce index
+oce search "how does the auth middleware work?"</pre></div>
+        </div>
+        <div class="card reveal">
+          <h3>Connect a coding agent</h3>
+          <p>Serve the local index through the Model Context Protocol. Choose the setup guide for <a href="/claude-code">Claude Code</a>, <a href="/cursor">Cursor</a>, or <a href="/claude-desktop">Claude Desktop</a>. Read about <a href="/context-engineering">context engineering</a> for how retrieval fits into the model's context budget.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="retrieval">
     <div class="wrap">
       <div class="chunk reveal">src/core/retriever.ts:1-180 <span class="score">0.98</span></div>
@@ -287,7 +306,7 @@ bearer auth · /health · watching</span></pre></div>
     </div>
   </section>
   <section class="wrap reveal" id="faq" style="padding-top: 24px;">
-    <h2 class="reveal" style="font-size: var(--t-h2, 28px);">Agentic workflow FAQ</h2>
+    <h2 class="reveal" style="font-size: var(--t-h2, 28px);">Context engine FAQ</h2>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 18px;">
       <div class="result reveal"><h3>What is an agentic workflow?</h3><p>Software where an LLM plans, calls tools, observes results, and loops until a goal is met — instead of answering once. <a href="/agentic-workflow">Read the full guide</a>. For connecting agents to your code over MCP, see <a href="/mcp-server">the MCP server guide</a>.</p></div>
       <div class="result reveal"><h3>Why is code retrieval the bottleneck?</h3><p>The agent's context window is smaller than your codebase. Hybrid retrieval over an AST-aware index decides what the model actually sees — and acts on.</p></div>
