@@ -207,6 +207,17 @@ oce mcp install claude-desktop    # claude_desktop_config.json</pre>
 3. Show the file paths and line ranges for the results.</pre>
     <p>If the tools are missing, check the client's MCP server configuration and restart the client. If the index is empty, run <code>oce index</code> from the repository root, then check its status again. For a client that cannot find <code>oce</code> on its PATH, use <code>oce mcp install claude-code --npx</code> with the matching client name.</p>
 
+    <h2>Example: search a repository over MCP</h2>
+    <p>Once the server is connected, ask your client to call <code>codebase-retrieval</code> with a natural-language question. The tool accepts <code>information_request</code> and an optional <code>max_output_length</code>. For example:</p>
+    <pre>Tool: codebase-retrieval
+Arguments:
+{
+  "information_request": "Where are webhook signatures validated?",
+  "max_output_length": 4000
+}</pre>
+    <p>The response contains matching source snippets with file paths and line numbers. Inspect a result with <code>read-file</code> using its relative <code>path</code> and optional <code>start_line</code> and <code>end_line</code>. If you know an exact identifier, use <code>find-symbol-definition</code> with its <code>symbol</code> instead.</p>
+    <p>Start with <code>index-status</code> to check the indexed file count and search mode. For a broad architecture question, use <code>repo-map</code> with an optional <code>pathPrefix</code> to narrow the outline. See the <a href="/semantic-code-search">semantic code search guide</a> for how keyword and vector retrieval complement each other.</p>
+
     <h2>One endpoint for many clients</h2>
     <p>For clients that speak Streamable HTTP, run a shared endpoint with bearer auth:</p>
     <pre>oce mcp --http --port 8940 --auth-token $TOKEN
