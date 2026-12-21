@@ -44,6 +44,11 @@
     "published": "2026-11-08",
     "modified": "2026-11-16"
   },
+  "codex.html": {
+    "hash": "5d359d2f10f31138",
+    "published": "2026-12-21",
+    "modified": "2026-12-21"
+  },
   "comparison.html": {
     "hash": "0b63ee463ead60b4",
     "published": "2026-11-08",
@@ -65,9 +70,9 @@
     "modified": "2026-11-16"
   },
   "guides.html": {
-    "hash": "41ad464d3eb33cc1",
+    "hash": "a2963c531c578feb",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-21"
   },
   "index.html": {
     "hash": "536362cca0771b98",

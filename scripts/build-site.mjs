@@ -83,6 +83,11 @@ const PAGES = {
     description: "Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.",
     name: "Claude Desktop", crumbs: SETUP, article: true,
   },
+  "codex.html": {
+    title: "Codex MCP setup: connect Open Context Engine",
+    description: "Connect Codex to a local code search MCP server with a config.toml example, workspace paths, verification steps and troubleshooting.",
+    name: "Codex", crumbs: SETUP, article: true,
+  },
   "mcp-server.html": {
     title: "Code Search MCP Server for Claude Code, Cursor & VS Code",
     description: "An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.",

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex MCP setup: connect Open Context Engine</title>
+<meta name="description" content="Connect Codex to a local code search MCP server with a config.toml example, workspace paths, verification steps and troubleshooting.">
+<link rel="canonical" href="https://opencontextengine.com/codex">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Open Context Engine">
+<meta property="og:title" content="Codex MCP setup: connect Open Context Engine">
+<meta property="og:description" content="Connect Codex to a local code search MCP server with a config.toml example, workspace paths, verification steps and troubleshooting.">
+<meta property="og:url" content="https://opencontextengine.com/codex">
+<meta property="og:image" content="https://opencontextengine.com/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Codex MCP setup: connect Open Context Engine">
+<meta name="twitter:description" content="Connect Codex to a local code search MCP server with a config.toml example, workspace paths, verification steps and troubleshooting.">
+<meta name="twitter:image" content="https://opencontextengine.com/og-image.png">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Connect Codex to your codebase with MCP",
+  "description": "Set up Open Context Engine as a local MCP server for Codex.",
+  "datePublished": "2026-12-21",
+  "dateModified": "2026-12-21",
+  "image": "https://opencontextengine.com/og-image.png",
+  "author": {
+    "@type": "Organization",
+    "@id": "https://opencontextengine.com/#org",
+    "name": "Open Context Engine",
+    "url": "https://opencontextengine.com/"
+  },
+  "publisher": {
+    "@id": "https://opencontextengine.com/#org"
+  },
+  "mainEntityOfPage": "https://opencontextengine.com/codex"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://opencontextengine.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://opencontextengine.com/docs"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Codex",
+      "item": "https://opencontextengine.com/codex"
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a href="/" class="wordmark" aria-label="Open Context Engine home">oce<span class="caret">▍</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/#retrieval">Product</a>
+      <a href="/docs">Docs</a>
+      <a href="/claude-code" class="optional">Claude Code</a>
+      <a href="/cursor" class="optional">Cursor</a>
+      <a href="/vscode" class="optional">VS Code</a>
+      <a href="/guides">Guides</a>
+      <a href="/pricing">Pricing</a>
+      <a href="https://github.com/Dhaxor/open-context-engine" class="optional">GitHub</a>
+    </nav>
+    <button class="install-chip" data-copy="npm install -g @dhaxor/open-context" aria-label="Copy install command">
+      npm i -g @dhaxor/open-context <span class="ic-copy">⧉</span>
+    </button>
+  </div>
+</header>
+<main>
+  <section class="hero wrap" style="padding-bottom: 0;">
+    <div class="chunk">setup/codex</div>
+    <h1>Connect Codex to your codebase with MCP</h1>
+    <p class="sub">Run Open Context Engine as a local MCP server for Codex. Point it at a repository to give the agent code search, symbol lookups and a compact repo map.</p>
+    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+  </section>
+  <section class="doc">
+    <h2>Quick setup</h2>
+    <p>Install Node.js 22 or newer, then install the CLI. Replace the example path with the absolute path to your repository.</p>
+    <pre>npm install -g @dhaxor/open-context
+codex mcp add open-context -- oce mcp --workspace /absolute/path/to/repo
+codex mcp list</pre>
+    <p>Restart Codex if it was already running. In the Codex CLI, use <code>/mcp</code> to inspect connected servers. The desktop app and IDE extension also expose MCP server settings. See <a href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli">OpenAI's MCP setup guide</a> for client-specific controls.</p>
+    <h2>Configure config.toml instead</h2>
+    <p>Codex reads user settings from <code>~/.codex/config.toml</code>. For a trusted project, you can use <code>.codex/config.toml</code>. Add the following table and retain any existing server tables.</p>
+    <pre>[mcp_servers.open-context]
+command = "oce"
+args = ["mcp", "--workspace", "/absolute/path/to/repo"]</pre>
+    <p>Use one setup method. The example pins the server to one repository. To search another repository, change the workspace path or configure a separate named server. On Windows, use forward slashes in the path, for example <code>C:/Users/you/code/api</code>.</p>
+    <h2>Verify code retrieval</h2>
+    <p>Open the repository in Codex and ask it to use the <code>open-context</code> repo-map tool to summarize the project, then find the definition of a known function. The server indexes the workspace on startup and watches for changes. The first index can take time.</p>
+    <h2>Connection problems</h2>
+    <ul>
+      <li><strong>Executable not found</strong> — check <code>oce --version</code> in a terminal. If Codex cannot find it, use the absolute executable path in <code>command</code>. On Windows, you can also use <code>command = "cmd"</code> with <code>args = ["/c", "oce", "mcp", "--workspace", "C:/path/to/repo"]</code>.</li>
+      <li><strong>No results</strong> — verify the workspace path, run <code>oce status --workspace /absolute/path/to/repo</code>, and allow the initial index to finish.</li>
+      <li><strong>Server fails to start</strong> — run <code>oce mcp --workspace /absolute/path/to/repo</code> in a terminal to inspect diagnostics. Stop it with Ctrl+C before reconnecting.</li>
+    </ul>
+    <h2>What stays local?</h2>
+    <p>The default embedding provider runs locally. If you configure a hosted embedding provider, its requests may include code. MCP tool responses can include source snippets sent to the Codex model according to your client settings. Review your organization's data policies before connecting private repositories.</p>
+    <p>Explore the <a href="/mcp-server">code search MCP server</a>, <a href="/semantic-code-search">semantic code search guide</a> and <a href="/docs">installation docs</a>.</p>
+  </section>
+</main>
+<footer>
+  <div class="wrap foot">
+    <div>
+      <span class="wordmark">oce<span class="caret">▍</span></span>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
+    </div>
+    <div class="cols">
+      <div><span class="col-h">product</span>
+        <a href="/#retrieval">Retrieval</a>
+        <a href="/#trace">Agent</a>
+        <a href="/#local">Local-first</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/benchmarks">Benchmarks</a>
+        <a href="/changelog">Changelog</a>
+      </div>
+      <div><span class="col-h">set up</span>
+        <a href="/claude-code">Claude Code</a>
+        <a href="/cursor">Cursor</a>
+        <a href="/vscode">VS Code</a>
+        <a href="/windsurf">Windsurf</a>
+        <a href="/claude-desktop">Claude Desktop</a>
+        <a href="/mcp-server">MCP server</a>
+        <a href="/docs">Docs</a>
+      </div>
+      <div><span class="col-h">learn</span>
+        <a href="/guides">Guides</a>
+        <a href="/agentic-workflow">Agentic workflow</a>
+        <a href="/code-rag">Code RAG</a>
+        <a href="/semantic-code-search">Semantic code search</a>
+        <a href="/context-engineering">Context engineering</a>
+        <a href="/agent-memory">Agent memory</a>
+        <a href="/rag-vs-fine-tuning">RAG vs fine-tuning</a>
+      </div>
+      <div><span class="col-h">compare</span>
+        <a href="/comparison">OCE vs Cursor &amp; Copilot</a>
+        <a href="/augment-alternative">Augment alternative</a>
+      </div>
+      <div><span class="col-h">get it</span>
+        <a href="https://github.com/Dhaxor/open-context-engine">GitHub</a>
+        <a href="https://www.npmjs.com/package/@dhaxor/open-context">npm</a>
+        <a href="https://marketplace.visualstudio.com/items?itemName=open-context.open-context-engine">VS Code Marketplace</a>
+        <a href="https://open-vsx.org/extension/open-context/open-context-engine">Open VSX</a>
+      </div>
+    </div>
+  </div>
+</footer>
+<script src="/site.js" defer></script>
+</body>
+</html>
