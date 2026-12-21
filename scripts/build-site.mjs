@@ -79,8 +79,8 @@ const PAGES = {
     name: "Windsurf", crumbs: SETUP, article: true,
   },
   "claude-desktop.html": {
-    title: "Claude Desktop MCP setup: ask Claude about your code",
-    description: "Let Claude Desktop search a local index of your repository over MCP: one command writes claude_desktop_config.json, and your code stays on disk.",
+    title: "Claude Desktop MCP Server Setup for Local Code Search",
+    description: "Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.",
     name: "Claude Desktop", crumbs: SETUP, article: true,
   },
   "mcp-server.html": {

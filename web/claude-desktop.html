@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Claude Desktop MCP setup: ask Claude about your code</title>
-<meta name="description" content="Let Claude Desktop search a local index of your repository over MCP: one command writes claude_desktop_config.json, and your code stays on disk.">
+<title>Claude Desktop MCP Server Setup for Local Code Search</title>
+<meta name="description" content="Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.">
 <link rel="canonical" href="https://opencontextengine.com/claude-desktop">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="Claude Desktop MCP setup: ask Claude about your code">
-<meta property="og:description" content="Let Claude Desktop search a local index of your repository over MCP: one command writes claude_desktop_config.json, and your code stays on disk.">
+<meta property="og:title" content="Claude Desktop MCP Server Setup for Local Code Search">
+<meta property="og:description" content="Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.">
 <meta property="og:url" content="https://opencontextengine.com/claude-desktop">
 <meta property="og:image" content="https://opencontextengine.com/og/claude-desktop.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Claude Desktop MCP setup: ask Claude about your code">
-<meta name="twitter:description" content="Let Claude Desktop search a local index of your repository over MCP: one command writes claude_desktop_config.json, and your code stays on disk.">
+<meta name="twitter:title" content="Claude Desktop MCP Server Setup for Local Code Search">
+<meta name="twitter:description" content="Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.">
 <meta name="twitter:image" content="https://opencontextengine.com/og/claude-desktop.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -43,7 +43,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-11-16",
+  "dateModified": "2026-12-21",
   "image": "https://opencontextengine.com/og/claude-desktop.png",
   "author": {
     "@type": "Organization",
@@ -109,8 +109,8 @@
   <section class="hero wrap" style="padding-bottom: 0;">
     <div class="chunk">setup/claude-desktop <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Ask Claude Desktop about your code</h1>
-    <p class="sub">Claude Desktop can't see your repository on its own. Add Open Context Engine as an MCP server and Claude can search a local index of it — explain a module, trace a request, draft docs — while your code stays on disk.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="sub">Connect Claude Desktop to a local Open Context Engine MCP server to search your repository, locate symbols, and trace requests. The index runs on your machine. Tool results returned to Claude can include source snippets.</p>
+    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -139,6 +139,15 @@ oce mcp install claude-desktop</pre>
   }
 }</pre>
 
+    <p>Use an absolute repository path in the JSON example. On Windows, escape backslashes
+      (for example <code>C:\\Users\\you\\code\\api</code>). Preserve any other
+      entries already present under <code>mcpServers</code>.</p>
+    <p>To preview the change before writing it, run
+      <code>oce mcp install claude-desktop --print</code> from the repository.
+      This configures a local server for Claude Desktop. Remote connectors in Claude
+      account settings are a separate setup; see
+      <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Anthropic's remote MCP guide</a>.</p>
+
     <h2 id="step-3"><span class="step-tag">step 3 · 1 min</span>Restart Claude Desktop and verify</h2>
     <p>Quit and reopen Claude Desktop. The <code>open-context</code> tools appear in the conversation's tools menu. Ask <em>"Give me a map of this codebase, then explain how authentication works"</em> — Claude calls <code>repo-map</code> and <code>codebase-retrieval</code>, and answers with real paths.</p>
 
@@ -156,7 +165,7 @@ cd ~/code/web &amp;&amp; oce mcp install claude-desktop --name oce-web</pre>
 
     <h2>Troubleshooting</h2>
     <ul>
-      <li><strong>No tools after restarting</strong> — Claude Desktop starts without your shell's PATH on some systems; re-run with <code>--npx</code>.</li>
+      <li><strong>No tools after restarting</strong> — Check that Claude Desktop can find the configured executable. If Node and npx are available to the app, try <code>oce mcp install claude-desktop --npx</code> and restart.</li>
       <li><strong>The server errors on start</strong> — run <code>oce mcp --workspace /path/to/your/repo</code> in a terminal to see why.</li>
       <li><strong>Undo it</strong> — <code>oce mcp install claude-desktop --remove</code>.</li>
     </ul>
