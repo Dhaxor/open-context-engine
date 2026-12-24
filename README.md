@@ -330,7 +330,9 @@ Exposed MCP tools:
 - `read-file` — Read file contents with optional line ranges
 - `find-symbol-definition` — Exact-name lookup of where a function/class/type is defined
 - `find-symbol-references` — Every indexed usage site of an identifier
+- `repo-map` — Compact map of the codebase: files with the symbols they declare
 - `index-status` — Chunk count, file count, search mode, embedding model
+- `memory_remember`, `memory_recall`, `memory_forget` — Notes that survive across sessions
 
 ## 🏗️ Architecture
 
