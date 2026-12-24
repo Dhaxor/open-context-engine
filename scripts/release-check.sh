@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 cleanup() {
-  [ -z "${TRACE_PID:-}" ] || stop_trace
+  [ -n "${TRACE_PID:-}" ] && kill "$TRACE_PID" 2>/dev/null || true
   # Give the killed trace server a beat to release its SQLite handles, or the
   # rm below loses a race with the OS on Windows and prints noise after a pass.
   sleep 1
@@ -96,22 +96,13 @@ Socket.prototype.connect = function (...args) {
 };
 EOF
 as_new_user() {
-  env -u VOYAGE_API_KEY -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GOOGLE_API_KEY \
+  ${EXEC:-} env -u VOYAGE_API_KEY -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GOOGLE_API_KEY \
       -u GEMINI_API_KEY -u GROQ_API_KEY -u CEREBRAS_API_KEY -u OPENROUTER_API_KEY \
       -u OCE_EMBEDDING_PROVIDER -u OCE_CONFIG_DIR -u OLLAMA_BASE_URL -u NODE_PATH \
       HOME="$NEW_HOME" USERPROFILE="$NATIVE_WORK/home" PATH="$(dirname "$OCE"):$PATH" \
       NODE_OPTIONS="--require \"$NATIVE_WORK/offline.cjs\"" NODE_NO_WARNINGS=1 "$@"
 }
 run_oce() { as_new_user "$OCE" "$@"; }
-stop_trace() {
-  [ -n "${TRACE_PID:-}" ] || return 0
-  # On Windows `kill` ends the shell and leaves the server it started.
-  if command -v taskkill >/dev/null 2>&1 && [ -r "/proc/$TRACE_PID/winpid" ]; then
-    taskkill //T //F //PID "$(cat "/proc/$TRACE_PID/winpid")" >/dev/null 2>&1 || true
-  fi
-  kill "$TRACE_PID" 2>/dev/null || true
-  TRACE_PID=""
-}
 
 step "oce --version"
 GOT="$(run_oce --version)"
@@ -174,7 +165,8 @@ pass "none of it tried to reach the network"
 
 step "oce trace serves Studio and the API"
 PORT=$(( 20000 + RANDOM % 20000 ))
-( cd "$WS" && run_oce trace -p ollama --headless --no-index --port "$PORT" > "$WORK/trace.txt" 2>&1 ) &
+# exec, so that $! is the server: on Windows, killing a shell leaves its children.
+( cd "$WS" && EXEC=exec run_oce trace -p ollama --headless --no-index --port "$PORT" > "$WORK/trace.txt" 2>&1 ) &
 TRACE_PID=$!
 for _ in $(seq 1 60); do
   curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
@@ -188,6 +180,7 @@ TOKEN="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$WORK/trace.txt" | head 
 curl -sf -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/session" | grep -q '"meta"' \
   || fail "the API did not answer with the token"
 pass "healthy on :$PORT, token required, session reachable"
-stop_trace
+kill "$TRACE_PID" 2>/dev/null || true
+TRACE_PID=""
 
 printf '\n\033[32mRelease check passed for @dhaxor/open-context@%s\033[0m\n' "$VERSION"

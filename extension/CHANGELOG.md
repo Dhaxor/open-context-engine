@@ -43,6 +43,7 @@
 - **Callers and callees come with search results.** The links between files
   matched no file, so nothing was added. They work for relative imports in
   TypeScript and JavaScript and for the project's own modules in Python.
+- A `custom` server on this machine, such as LM Studio, needs no API key.
 - Messages about Ollama say what to run. Model routing uses your
   `openContext.llm.baseUrl`.
 - The screenshots on the Marketplace and Open VSX pages load again.
