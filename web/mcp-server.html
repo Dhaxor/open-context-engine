@@ -58,7 +58,7 @@
     }
   ],
   "datePublished": "2026-11-03",
-  "dateModified": "2026-12-21",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og/mcp-server.png"
 }
 </script>
@@ -176,7 +176,7 @@
     <div class="chunk">mcp/server <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">The MCP server for code search</h1>
     <p class="sub">Connect Claude Code, Cursor, or any MCP client to your real codebase: hybrid search, symbol definitions and references, repo maps, and file tools — served from a local index, over stdio or HTTP.</p>
-    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -187,9 +187,9 @@
     <h2>Connect Claude Code (stdio)</h2>
     <p>Claude Code speaks MCP over stdio. Three commands and it's grounded — the <a href="/claude-code">Claude Code setup guide</a> walks through each step with verification:</p>
     <pre>npm install -g @dhaxor/open-context
-oce index                              # build the local index once (auto-updates on save)
+oce index                              # build the local index once
 oce mcp install claude-code          # register the MCP server</pre>
-    <p>That's it. Ask Claude Code <em>"where do we validate JWTs?"</em> and it will call <code>codebase-retrieval</code> before answering. The index lives in local SQLite and re-indexes as files change — nothing is uploaded anywhere.</p>
+    <p>That's it. Ask Claude Code <em>"where do we validate JWTs?"</em> and it will call <code>codebase-retrieval</code> before answering. The index lives in local SQLite, and the server re-indexes files as they change.</p>
 
     <h2>Connect Cursor, VS Code, Windsurf and Claude Desktop</h2>
     <p>The same command writes each client's own config file, merged into the servers already there:</p>
@@ -263,7 +263,7 @@ Arguments:
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

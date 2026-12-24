@@ -239,13 +239,13 @@ oce search "how does the auth middleware work?"</pre></div>
       <div class="duo">
         <div class="card reveal">
           <h3>Push from CI</h3>
-          <div class="mono-block"><pre><span class="t-dim">$</span> <span class="t-in">oce push-index s3://acme/oce/main.db.gz</span>
+          <div class="mono-block"><pre><span class="t-dim">$</span> <span class="t-in">oce push-index "$PRESIGNED_PUT_URL"</span>
 <span class="t-dim">Published: 12,481 chunks · 1,904 files
 · commit ab12cd34</span></pre></div>
         </div>
         <div class="card reveal">
           <h3>Pull everywhere</h3>
-          <div class="mono-block"><pre><span class="t-dim">$</span> <span class="t-in">oce pull-index s3://acme/oce/main.db.gz</span>
+          <div class="mono-block"><pre><span class="t-dim">$</span> <span class="t-in">oce pull-index "$PRESIGNED_GET_URL"</span>
 <span class="t-dim">Installed team index.
 Reconciled: <span class="t-ok">3 files re-embedded</span>,
 1,901 reused from the artifact</span></pre></div>
@@ -332,7 +332,7 @@ bearer auth · /health · watching</span></pre></div>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

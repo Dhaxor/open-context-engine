@@ -1,113 +1,113 @@
 {
   "404.html": {
-    "hash": "880c5b3fca239173",
+    "hash": "99eb07653932b2cb",
     "published": "2026-11-16",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "agent-memory.html": {
-    "hash": "e1020929e2a2d540",
+    "hash": "2612bcd1225e4d11",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "agentic-workflow.html": {
-    "hash": "f39a62ea53e0e98c",
+    "hash": "dda0b0378e21614f",
     "published": "2026-11-02",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "augment-alternative.html": {
-    "hash": "1fd8c7a494583b0c",
+    "hash": "7e1e59dd4db0fb8e",
     "published": "2026-11-16",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "benchmarks.html": {
-    "hash": "33ea595458738633",
+    "hash": "f897f1f632ef297d",
     "published": "2026-10-27",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "changelog.html": {
-    "hash": "9b02b231dce2cbad",
+    "hash": "01a517cae9d65fbd",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "claude-code.html": {
-    "hash": "95440c601dcf54f8",
+    "hash": "eed73e9a2ac835e5",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "claude-desktop.html": {
-    "hash": "5e859d556228295d",
+    "hash": "973c3ec0e71e5301",
     "published": "2026-11-16",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "code-rag.html": {
-    "hash": "2c96352f3b578adc",
+    "hash": "d67f3c1710a3275a",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "codex.html": {
-    "hash": "5d359d2f10f31138",
+    "hash": "a93ce90687ebd5cd",
     "published": "2026-12-21",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "comparison.html": {
-    "hash": "0b63ee463ead60b4",
+    "hash": "a9695941607f54c8",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "context-engineering.html": {
-    "hash": "284e2560bbbd8db4",
+    "hash": "4f936a06f4c2cee2",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "cursor.html": {
-    "hash": "fb42fb5e6daedbb7",
+    "hash": "fafc40c3d8ffaa7f",
     "published": "2026-11-16",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "docs.html": {
-    "hash": "76d16b763e9a86bb",
+    "hash": "ff76ee144492413c",
     "published": "2026-10-27",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "guides.html": {
-    "hash": "a2963c531c578feb",
+    "hash": "56d65a784868dd67",
     "published": "2026-11-08",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "index.html": {
-    "hash": "64241bf5e808dce5",
+    "hash": "8da63cc68f255248",
     "published": "2026-07-19",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "mcp-server.html": {
-    "hash": "61cdfbcc30a03acf",
+    "hash": "059c2c4548d79fa8",
     "published": "2026-11-03",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "pricing.html": {
-    "hash": "457626d69f0bbf45",
+    "hash": "7e80cf67042e40f5",
     "published": "2026-07-19",
-    "modified": "2026-11-08"
+    "modified": "2026-12-24"
   },
   "rag-vs-fine-tuning.html": {
-    "hash": "775bce2f49182b38",
+    "hash": "404d87e5962eebe5",
     "published": "2026-11-08",
-    "modified": "2026-11-16"
+    "modified": "2026-12-24"
   },
   "semantic-code-search.html": {
-    "hash": "89138b3ed8d2945f",
+    "hash": "50bf965229714a9f",
     "published": "2026-11-08",
-    "modified": "2026-11-08"
+    "modified": "2026-12-24"
   },
   "vscode.html": {
-    "hash": "f658661c8f7a989d",
+    "hash": "b7416d5848ace6eb",
     "published": "2026-11-16",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "windsurf.html": {
-    "hash": "076bd017349ff456",
+    "hash": "b9cf3cbf68c5a8f9",
     "published": "2026-11-16",
-    "modified": "2026-12-21"
+    "modified": "2026-12-24"
   },
   "_releases": {
     "0.9.0": "2026-11-16",

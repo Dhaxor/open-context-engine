@@ -119,7 +119,7 @@ ${sections}
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core<br>No telemetry. The index stays on your machine.</p>
     </div>
     <div class="cols">
       <div><span class="col-h">product</span>

@@ -55,7 +55,7 @@
       "@type": "HowToStep",
       "position": 2,
       "name": "Index the repository",
-      "text": "From the repo root run: oce index. This builds a local SQLite index with AST-aware chunks, hybrid retrieval and a code graph, and keeps it live as files change.",
+      "text": "From the repo root run: oce index. This builds a local SQLite index with AST-aware chunks, hybrid retrieval and a code graph. The MCP server in the next step keeps it current as files change.",
       "url": "https://opencontextengine.com/claude-code#step-2"
     },
     {
@@ -101,7 +101,7 @@
       "name": "Does the index stay current as I edit?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. oce index watches the workspace and re-indexes on file change by default; pass --no-watch if you want a static index. Embeddings are cached by content hash, so identical code never re-embeds."
+        "text": "Yes. While Claude Code is connected, the MCP server watches the workspace and re-indexes files as they change; pass --no-watch to oce mcp if you want a static index. To keep an index current without a client, run oce watch. Embeddings are cached by content hash, so identical code never re-embeds."
       }
     },
     {
@@ -187,13 +187,13 @@
     <div class="chunk">setup/claude-code <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Give Claude Code your whole codebase</h1>
     <p class="sub">Install, index, and one command to register the server: Claude Code gets hybrid search, symbol definitions and repo maps, served from a local index of your repo over MCP. Five minutes, no cloud.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
     <h2>Why Claude Code needs a retrieval server</h2>
     <p>Claude Code reads files on demand, but on any real repository its context window is a fraction of the codebase — so the quality of every answer depends on what its searches surface first. Back it with a measured retrieval engine and the difference shows up immediately: fewer hallucinated APIs, edits that account for callers, answers that cite the file you'd have opened.</p>
-    <p>Open Context Engine indexes your repo once (and keeps the index live), then serves it to Claude Code over the <a href="/mcp-server">Model Context Protocol</a>. Setup is three commands:</p>
+    <p>Open Context Engine indexes your repo once, then serves it to Claude Code over the <a href="/mcp-server">Model Context Protocol</a> and keeps the index current as you edit. Setup is three commands:</p>
 
     <h2 id="step-1"><span class="step-tag">step 1 · 1 min</span>Install</h2>
     <pre>npm install -g @dhaxor/open-context     # Node 22+</pre>
@@ -202,7 +202,7 @@
     <h2 id="step-2"><span class="step-tag">step 2 · 1–3 min</span>Index your repository</h2>
     <pre>cd /path/to/your/repo
 oce index</pre>
-    <p>This parses your code with tree-sitter (13 languages), chunks along AST boundaries, embeds, and builds the BM25 + code-graph structures. It then <em>watches</em> the workspace — edits re-index automatically, and identical code never re-embeds thanks to the content-hash cache. On big repos, <code>oce bench</code> shows you the throughput.</p>
+    <p>This parses your code with tree-sitter (13 languages), chunks along AST boundaries, embeds, and builds the BM25 + code-graph structures. The command exits when the index is built; the MCP server you add next watches the workspace and re-indexes your edits. Identical code never re-embeds, thanks to the content-hash cache. On big repos, <code>oce bench</code> shows you the throughput.</p>
 
     <h2 id="step-3"><span class="step-tag">step 3 · 30 s</span>Register the MCP server</h2>
     <pre>oce mcp install claude-code</pre>
@@ -237,7 +237,7 @@ oce index</pre>
       <h3>Does my code leave my machine?</h3>
       <p>OCE never uploads anything — indexing, embeddings, and storage are local, and the MCP server runs on stdio. Retrieved snippets enter Claude Code's context, which travels to your LLM provider as part of any normal session; OCE adds nothing extra on the wire.</p>
       <h3>Does the index stay current as I edit?</h3>
-      <p>Yes — file watching re-indexes on save by default (<code>--no-watch</code> for static), and the content-hash embedding cache means unchanged code never re-embeds.</p>
+      <p>Yes. While Claude Code is connected, the MCP server watches the workspace and re-indexes files as they change (<code>oce mcp --no-watch</code> for a static index). To keep an index current without a client, run <code>oce watch</code>. Embeddings are cached by content hash, so identical code never re-embeds.</p>
       <h3>How large a repo can it handle?</h3>
       <p>Parallel worker-thread indexing kicks in automatically on large repos; <code>oce bench</code> measures yours. For teams, CI-built shared indexes keep local setup instant.</p>
       <h3>Can I use it with Cursor too?</h3>
@@ -250,7 +250,7 @@ oce index</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

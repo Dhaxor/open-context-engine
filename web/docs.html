@@ -118,8 +118,13 @@ oce              # same thing, in the terminal</pre>
   <section class="doc">
     <h2>Search modes: pick with intent</h2>
     <p>OCE degrades, never dies: with no embedding key it runs <strong>keyword-only</strong> (BM25) and says so on every surface. Adding an embedding provider turns on <strong>hybrid</strong> search — BM25 fused with vector similarity, with the fusion weights adapting to each query's shape (exact symbols lean lexical; paraphrases lean semantic). Measure both on your own repo:</p>
-    <pre>oce eval --cases eval/oce.eval.json          # committed 44-case gold set
-oce bench                                    # indexing throughput on your machine</pre>
+    <pre># cases.json: questions about your code, and the files that answer them
+[{ "id": "login", "query": "where do we validate a login?",
+   "expectedPaths": ["src/auth/login.ts"] }]
+
+oce eval --cases cases.json          # recall, MRR and nDCG
+oce eval --cases cases.json -p none  # the same questions, keyword search only
+oce bench                            # indexing throughput on your machine</pre>
     <p>Free semantic options: <code>oce setup --embeddings ollama</code> (local, no key) or <code>--embeddings local</code> (in-process, no server). Voyage-code-3 gives the best code-retrieval numbers.</p>
 
     <h2 id="connect">Connect your MCP client</h2>
@@ -154,12 +159,13 @@ oce bench                                    # indexing throughput on your machi
 
     <h2>Share one index across a team (Team plan)</h2>
     <p>Index once in CI, publish the artifact, and teammates pull it — only their local diff re-embeds, because identical code hashes to identical vectors:</p>
-    <pre># CI: build and publish (file path, S3, or any HTTP endpoint)
-oce push-index ./team-index.tar
-oce push-index https://indexes.example.com/upload --token $OCE_INDEX_TOKEN
+    <pre># CI: build and publish (a file path, or any URL that accepts an HTTP PUT,
+# such as a presigned S3 or GCS URL)
+oce push-index /mnt/shared/oce/main.db.gz
+oce push-index https://indexes.example.com/oce/main.db.gz --token $OCE_INDEX_TOKEN
 
 # Teammate: pull and go (their diff re-embeds, nothing else)
-oce pull-index https://indexes.example.com/team-index.tar</pre>
+oce pull-index https://indexes.example.com/oce/main.db.gz --token $OCE_INDEX_TOKEN</pre>
     <p>Team features gate on an offline-verifiable license. See <a href="/pricing">pricing</a> — activation is one command: <code>oce activate polar_lk_…</code>.</p>
 
     <h2>Activate a license</h2>
@@ -181,7 +187,7 @@ oce license                        # plan, seats, expiry, grace window</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">
