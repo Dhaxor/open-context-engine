@@ -7,12 +7,14 @@ import * as vscode from "vscode";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-host-"));
 const fakeCtx = { getWorkspaceRoot: () => root, getPolicy: () => undefined, incrementalIndex: async () => ({}), close: () => {} };
 
+const searchable = vi.fn(async () => fakeCtx);
 /** A provider the user has no key for. */
 let withoutKey: string | undefined;
 vi.mock("../services/ContextService", () => ({
     ContextService: {
         getInstance: () => ({
             getContext: async () => fakeCtx,
+            searchable,
             getIndexWorkspaceRoot: () => root,
             getContextGeneration: () => 1,
             getConfigForPath: async (p: string) => ({ workspaceRoot: p }),
@@ -83,6 +85,17 @@ beforeEach(() => {
 });
 
 describe("TraceHost", () => {
+    it("has the index filled for a turn in the main checkout, not just for showing the agent", async () => {
+        const { host: h } = host();
+        searchable.mockClear();
+        const registry = await h.ready();
+        const sibling = await registry.create("parallel work");
+        await h.sessionForTurn(sibling.id); // its worktree has an index of its own
+        expect(searchable).not.toHaveBeenCalled();
+        await h.sessionForTurn(registry.list().find(s => s.id !== sibling.id)!.id);
+        expect(searchable).toHaveBeenCalledTimes(1);
+    });
+
     it("does not go on with the old provider after switching to one without a key", async () => {
         vi.stubEnv("ANTHROPIC_API_KEY", "");
         const { host: h } = host();

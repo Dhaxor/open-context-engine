@@ -180,6 +180,8 @@ export class TraceHost implements vscode.Disposable {
         const registry = await this.ready();
         const sessionId = id ?? registry.activeId_();
         if (!sessionId) throw new Error("No session.");
+        // The agent's tools read the index as it is; a parallel session fills its own.
+        if (this.builds.get(sessionId)?.primary) await ContextService.getInstance().searchable().catch(() => {});
         await this.rebuildIfStale(sessionId);
         const session = this.session(this.currentId(sessionId));
         if (!session) throw new Error("That session is no longer open.");

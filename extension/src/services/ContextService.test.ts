@@ -124,7 +124,7 @@ describe("when the embedding provider can't be used", () => {
     const built = vi.fn(); svc.onKeywordIndexBuilt(built);
     await svc.getStatus(); // opening alone, as the watcher does, indexes nothing
     expect(created[0].incrementalIndex).not.toHaveBeenCalled();
-    await Promise.all([svc.searchRaw("a"), svc.search("b"), svc.getIdeRetrieveOptionsForCurrentContext()]);
+    await Promise.all([svc.searchRaw("a"), svc.search("b"), svc.searchable()]);
     await svc.searchRaw("c");
     expect(created[0].incrementalIndex).toHaveBeenCalledTimes(1);
     expect(built).toHaveBeenCalledTimes(1);

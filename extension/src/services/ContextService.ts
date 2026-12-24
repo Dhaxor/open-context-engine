@@ -329,12 +329,14 @@ export class ContextService implements vscode.Disposable {
      * say why. It is free and stays on this machine. One that a full run went
      * over is left alone, however few files it has.
      */
-    private async searchable(): Promise<OpenContext> {
+    public async searchable(): Promise<OpenContext> {
         const ctx = await this.getContext();
         if (!this._keywordReason && !this._keptIndex) return ctx;
-        if (this.indexRunSinceReopen() && !this._indexIncomplete) return ctx;
-        // Only a full run records the branch, so a few files the watcher added don't count.
-        if (ctx.getStatus().indexedFiles > 0 && ctx.getStore().getMetaValue("git_branch") !== null) return ctx;
+        const { indexedFiles } = ctx.getStatus();
+        // A run that is still going has something to search as soon as there are files.
+        // Without one, a few files the watcher added don't count: only a full run records the branch.
+        if (this.indexRunSinceReopen() ? indexedFiles > 0 || !this._indexIncomplete
+            : indexedFiles > 0 && ctx.getStore().getMetaValue("git_branch") !== null) return ctx;
         this._filling ??= (async () => {
             try {
                 await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "Building the keyword index..." }, () => this.indexWorkspace());
@@ -366,9 +368,8 @@ export class ContextService implements vscode.Disposable {
         return ctx.searchDebug(query, topK, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
-    /** What the agent's searches start with, so they wait for a first index too. */
     public async getIdeRetrieveOptionsForCurrentContext(): Promise<RetrieveOptions> {
-        const ctx = await this.searchable();
+        const ctx = await this.getContext();
         return this.getIdeRetrieveOptions(ctx.getWorkspaceRoot());
     }
 

@@ -338,12 +338,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     context.subscriptions.push(
         vscode.commands.registerCommand("openContext.indexWorkspace", async () => {
-            if (await svc.closeIfOllamaIsBack()) await restartWatching();
-            await runIndex("Indexing workspace...", (progress, token) =>
-                svc.indexWorkspace((status, current, total) => {
+            await runIndex("Indexing workspace...", async (progress, token, rebase) => {
+                if (await svc.closeIfOllamaIsBack()) {
+                    rebase();
+                    await restartWatching();
+                }
+                return svc.indexWorkspace((status, current, total) => {
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
-                }, token),
-            );
+                }, token);
+            });
         }),
 
         vscode.commands.registerCommand("openContext.selectIndexWorkspace", async () => {
