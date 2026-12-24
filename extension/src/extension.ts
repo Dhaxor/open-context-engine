@@ -278,13 +278,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     // would close the store under a run the first one started.
     let reindexTimer: ReturnType<typeof setTimeout> | undefined;
     let deactivated = false;
-    const scheduleReindex = () => {
+    const scheduleReindex = (wait = 1500) => {
         if (reindexTimer) clearTimeout(reindexTimer);
         if (deactivated) return; // a run that this has stopped gets here afterwards
         reindexTimer = setTimeout(() => {
             reindexTimer = undefined;
             void vscode.commands.executeCommand("openContext.indexWorkspace", SCHEDULED);
-        }, 1500);
+        }, wait);
     };
     context.subscriptions.push({ dispose: () => { deactivated = true; if (reindexTimer) clearTimeout(reindexTimer); } });
 
@@ -348,6 +348,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     context.subscriptions.push(
         vscode.commands.registerCommand("openContext.indexWorkspace", async (by?: unknown) => {
             const asked = by !== SCHEDULED;
+            if (!asked && svc.waitsForAnother()) return scheduleReindex(3000);
             await runIndex("Indexing workspace...", async (progress, token, rebase) => {
                 if (await svc.closeForSemanticRun(asked)) rebase();
                 return svc.indexWorkspace((status, current, total) => {

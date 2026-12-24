@@ -28,7 +28,7 @@ oce eval -w flask-3.1.2 -p none \
   --cases eval/external/flask.eval.json \
   --baseline eval/external/flask.baseline.json
 
-# gin (Go) — pass the ABSOLUTE workspace path; see the known quirk below.
+# gin (Go)
 curl -sL https://github.com/gin-gonic/gin/archive/refs/tags/v1.10.0.tar.gz | tar xz
 oce eval -w "$PWD/gin-1.10.0" -p none \
   --cases eval/external/gin.eval.json \

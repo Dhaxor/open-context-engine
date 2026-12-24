@@ -8,6 +8,7 @@ Open Context Engine (OCE, by Dhaxor; npm `@dhaxor/open-context`, GitHub Dhaxor/o
 
 - [Claude Code](https://opencontextengine.com/claude-code): `oce mcp install claude-code` writes `.mcp.json` (`--scope user` for every project).
 - [Cursor](https://opencontextengine.com/cursor): `oce mcp install cursor` writes `.cursor/mcp.json`.
+- [Codex](https://opencontextengine.com/codex): `codex mcp add open-context -- oce mcp --workspace <path>`.
 - [VS Code](https://opencontextengine.com/vscode): the Open Context Engine extension (VS Code Marketplace, Open VSX), or `oce mcp install vscode` for Copilot agent mode (`.vscode/mcp.json`).
 - [Windsurf](https://opencontextengine.com/windsurf): `oce mcp install windsurf` writes `~/.codeium/windsurf/mcp_config.json`.
 - [Claude Desktop](https://opencontextengine.com/claude-desktop): `oce mcp install claude-desktop` writes `claude_desktop_config.json`.

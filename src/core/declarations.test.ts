@@ -40,6 +40,8 @@ describe("declarationIn", () => {
     ["C", "colour", ["API_BEGIN", "enum colour {", "  RED,", "};"], [12, 14]],
     ["C", "separator", ["#ifdef _WIN32", "  static const char separator = '\\\\';", "#else"], [12, 12]],
     ["C", "current", ["enum { IDLE, BUSY } *current;"], [11, 11]],
+    ["C", "backend_fd", ["#define LOOP_FIELDS \\", "  unsigned long flags; \\", "  int backend_fd; \\"], [13, 13]],
+    ["C++", "kLimit", ["  const int kLimit = 3;", "  const int kOther = 4;"], [11, 11]],
     ["C", "defaults", ["static const struct { int width; } defaults = { 1 };"], [11, 11]],
   ])("finds one in %s (%s)", (language, symbol, lines, [startLine, endLine]) => {
     expect(declarationIn(chunk(language, lines), symbol)).toMatchObject({ symbolName: symbol, startLine, endLine, contents: lines.slice(startLine - 11, endLine - 10).join("\n") });
@@ -75,6 +77,9 @@ describe("declarationIn", () => {
     ["a use", "TypeScript", "total", ["show(total);", "if (total == 1) go();", "x.total = 2;", "order => total => 1"]],
     ["a type", "TypeScript", "Cart", ["const cart: Cart = load();", "const cart = new Cart();"]],
     ["part of a name", "TypeScript", "item", ["const items = 1;", "const item$ = 2;", "const my_item = 3;"]],
+    ["a variable of a macro", "C", "result", ["#define WITH_LOCK(m) \\\n  int result = lock(m); \\\n  if (result) \\\n    return result;", "#define SWAP(a, b) \\\n  int result = a; \\\n  a = b; \\\n  b = result;"]],
+    ["a variable of a function that is cut in two", "C", "received", ["  int received = 0;\n  while (received < size) {\n    received += 1;\n  }"]],
+    ["a comment that is cut in two", "C", "data", [" *     unsigned data;\n *     int size;"]],
     ["a comment", "TypeScript", "limit", ["// const limit = 1", "/*", "const limit = 2", "*/"]],
     ["a comment", "Python", "limit", ["# limit = 3", '"""', "limit = 4", '"""']],
     ["a string", "TypeScript", "total", ["const cases = [", '  "export const total = 1;",', "];", "const code = `", "const total = 1;", "`;"]],

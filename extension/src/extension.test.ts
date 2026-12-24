@@ -457,8 +457,23 @@ describe("an index that another process rebuilds while it is open here", { timeo
         expect(await found("beta")).toEqual(["b.ts"]);
         expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", indexedFiles: 2 });
         await finish();
-        await found("beta");
+        // Nothing has been searched since. The status must not offer the model of the index that is gone.
         expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 2 });
+    });
+
+    it.each([["beside the main one", anotherModel], ["in its place", { keywordOnly: "explicit" as const }]])("builds the main one itself when the other process stops before it has stored anything, with a keyword index %s", async (_, config) => {
+        add("b.ts", "beta");
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(config);
+        expect(await found("beta")).toEqual(["b.ts"]);
+        const other = await OpenContext.create({ workspaceRoot: root(), embedding: ollama });
+        other.getStore().startRun();
+        await run("openContext.indexWorkspace", "scheduled");
+        expect(await found("beta")).toEqual(["b.ts"]);
+        other.close();
+        await vi.waitFor(async () => expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" }), { timeout: 30_000, interval: 100 });
+        await vi.waitFor(async () => expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 2 }), { timeout: 30_000, interval: 100 });
     });
 
     it.each([

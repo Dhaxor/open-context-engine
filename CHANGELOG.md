@@ -129,7 +129,10 @@
   keeps its owner, group and mode. `s3://` is refused with the way that works.
 - `pull-index` refuses an artifact that this machine cannot use, before it
   replaces the index, and says when a download is not a complete artifact.
-- The index no longer shows up in `git status`.
+- Git no longer offers the index. Commit the small `.open-context/.gitignore`
+  that `oce` writes, and the folder is gone from `git status`.
+- The GitHub Action also reviews pull requests of more than 20,000 lines, for
+  which GitHub returns no diff.
 - The GitHub Action works without extra setup: it indexes for keyword search.
   Its comment holds the review alone, without progress messages.
 - `-p custom` with a server on this machine, such as LM Studio, needs no key.

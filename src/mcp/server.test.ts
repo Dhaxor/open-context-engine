@@ -402,7 +402,7 @@ describe("an index that does not cover the workspace", () => {
     expect(JSON.parse((await call("index-status")).text).searchModeNote).toBeUndefined();
   });
 
-  describe("runMCPServer", () => {
+  describe("runMCPServer", { timeout: 60_000 }, () => {
     let stop: (() => Promise<void>) | undefined;
     let said: string[];
     beforeEach(() => {

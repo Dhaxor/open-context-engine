@@ -230,7 +230,7 @@ or build your own VSIX:
 
 ```bash
 cd extension && npm ci --ignore-scripts
-npm run package -- linux-x64   # → ../artifacts/open-context-linux-x64-<version>.vsix
+npm run package -- linux-x64   # → ../artifacts/open-context-engine-linux-x64-<version>.vsix
 ```
 
 ## 📖 Usage Guide
@@ -404,7 +404,7 @@ The `local` provider needs the optional `@huggingface/transformers` package (`np
 
 ### Config file
 
-Persistent settings live in `~/.open-context/config.json` (user) and `<workspace>/.open-context/config.json` (project — commit it). Flags and env vars always win. API keys are deliberately rejected in config files; use env vars. `oce setup` writes the project file, `oce setup --global` the user file. OCE also writes `.open-context/.gitignore`, so that only `config.json` and the policy files are offered to git, not the index.
+Persistent settings live in `~/.open-context/config.json` (user) and `<workspace>/.open-context/config.json` (project — commit it). Flags and env vars always win. API keys are deliberately rejected in config files; use env vars. `oce setup` writes the project file, `oce setup --global` the user file. OCE also writes `.open-context/.gitignore`, so that git is offered only that file, `config.json` and the policy files, not the index.
 
 ```jsonc
 {
@@ -613,7 +613,7 @@ The committed baselines, with the free local model for hybrid search:
 How to read them:
 
 - **gin is the cleanest test.** The fusion weights were tuned partly on Flask, before the gin set existed.
-- **The scores on this repo move with its code.** Every change to the source or the website changes what is searched, so compare runs of the same commit.
+- **The scores on this repo move with its code.** Every change to the source or the website changes what is searched, so compare runs of the same commit. Search also prefers files that changed lately, so measure in a copy without history, as the baselines were: `git clone --depth 1`.
 - **Fusion adapts to the query.** Identifier spellings, quoted code and file paths lean on BM25; paraphrases lean on the vectors (`src/core/query-profile.ts`). `oce eval --no-adaptive-fusion` scores the old equal weighting.
 
 Reports record which search mode produced them (`hybrid` vs `keyword-only`), and baseline comparisons warn loudly on a mode mismatch.

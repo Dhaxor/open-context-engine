@@ -378,6 +378,7 @@ export class ContextService implements vscode.Disposable {
     }
 
     public async getStatus(): Promise<ContextStatus> {
+        this.closeIfReplaced();
         const ctx = await this.getContext();
         const inner = ctx.getStatus();
         let reason = this._keywordReason, kept = this._keptIndex;
@@ -886,6 +887,19 @@ export class ContextService implements vscode.Disposable {
         return true;
     }
 
+    /** Whether another process is building the index of the folder while the one
+     *  open here still has answers. A run would move to the unfinished one. */
+    public waitsForAnother(): boolean {
+        const ctx = this._context;
+        try {
+            if (!ctx?.getChunkCount()) return false;
+            if (isBeside(ctx)) return !!readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() }))?.run;
+            return ctx.getStore().wasReplaced() && ctx.getStore().isReplacementUnfinished();
+        } catch {
+            return false; // a broken store is for the run to report
+        }
+    }
+
     public async getWorkspaceConfig(): Promise<OpenContextConfig> {
         return this.getConfigForPath(this.requireWorkspaceRoot());
     }
@@ -954,17 +968,13 @@ export class ContextService implements vscode.Disposable {
             this._providerCheck = undefined;
             this._indexIntent = true;
             const open = this._context;
-            const workspaceRoot = this.requireWorkspaceRoot();
-            const { keywordReason } = await this.resolveConfig(workspaceRoot);
-            // Another process builds the right one now. Until that is finished this one
-            // has more answers, and closeIfReplaced moves over then.
-            const unfinished = !asked && kind === "rebuilt" && !!readStoreIdentity(storeDirOf({ workspaceRoot }))?.run;
-            if (!keywordReason && !unfinished) {
+            const { keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
+            if (!keywordReason) {
                 await this.dispose();
                 return true;
             }
             // It can be another one by now: Ollama answers, but does not have the model.
-            if (keywordReason && this._context === open) this._keywordReason = keywordReason;
+            if (this._context === open) this._keywordReason = keywordReason;
         }
         this._mayReplace = false;
         return false;

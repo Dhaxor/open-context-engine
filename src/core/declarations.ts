@@ -9,6 +9,8 @@ const BEFORE = "(?:(?:@[\\w.:]+|\\w+)(?:\\([^()]*\\))?\\s+)*";
 const NEVER_LOCAL = /\b(?:const val|static final|final static|static readonly)\b|^\s*#\s*define\b/;
 const CLASS_LINE = /\b(?:class|struct|trait|object|extension|enum|record|module|interface|actor)\b/;
 const SCRIPT = /^(?:typescript|tsx|javascript)$/;
+/** A row of the body of a C function: `if (x) {`, `} else {`, `a = b;`. */
+const STATEMENT = /^\s*(?:\}\s*)?(?:(?:if|for|while|switch|do|else|return|goto|break)\b|\*?[\w.>[\]-]+\s*[-+*|&^]?=(?!=).*;)/;
 /** `const cart = require("./cart")` says where it is used, not where it is made.
  *  `require("express").Router()` makes something. */
 const IMPORTED = /=\s*(?:await\s+import|require)\s*\([^()]*\)(?!\s*(?:\.\s*\w+\s*)*\()/;
@@ -37,12 +39,17 @@ export function declarationIn(chunk: Chunk, symbol: string): Chunk | undefined {
   const matches = (line: string) => line.length < 1000 && line.includes(symbol) && patterns.some(p => p.test(line))
     && !(SCRIPT.test(language) && IMPORTED.test(line));
   if (!source.some(line => matches(line.replace(/^\s*\/\*.*?\*\//, "")))) return undefined; // nearly always, and much faster than what follows
-  const code = chunk.contents.replace(commentsAndStrings(chunk.path), found => found.replace(/[^\n]/g, " ")).split("\n");
+  const isC = /^c(?:pp)?$/.test(language);
+  const code = chunk.contents.replace(commentsAndStrings(chunk.path), found => found.replace(/[^\n]/g, " ")).split("\n")
+    .map(line => isC && /^\s*\*\s/.test(line) ? "" : line); // a row of a comment that is cut in two
   // Decorators stand above the class line. The second part of a long class has none.
   const head = isClass ? code.findIndex(line => CLASS_LINE.test(line) && line.includes(chunk.symbolName!)) : -1;
   // Variables of a function or a loop stand deeper than the declarations.
   const depths = code.slice(head + 1).filter(line => !/^[\s})\];,]*$|^\s*\w+\s*:\s*$|^#/.test(line)).map(indent);
-  const level = head >= 0 ? Math.min(...depths.filter(d => d > indent(code[head]))) : isClass || chunk.parentSymbol || /^c(?:pp)?$/.test(language) ? Math.min(...depths) : 0; // C indents inside `#ifdef`
+  const top = Math.min(...depths);
+  // C indents inside `#ifdef`, a namespace and a macro. What stands beside a statement is a local variable.
+  const outside = isC && !code.some(line => indent(line) === top && STATEMENT.test(line));
+  const level = head >= 0 ? Math.min(...depths.filter(d => d > indent(code[head]))) : isClass || chunk.parentSymbol || outside ? top : 0;
   // `class Cart(` and `val items: List<Item>,` below it.
   const opened = language === "kotlin" && head >= 0 && /\(\s*$/.test(code[head]);
   const headEnd = opened ? code.findIndex((line, i) => i > head && indent(line) <= indent(code[head])) : head;
