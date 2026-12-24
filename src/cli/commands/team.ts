@@ -21,10 +21,24 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       requireTeamIndex(io, "push-index");
       const refresh = opts.index !== false;
       const config = resolveConfig(opts, io, { requireCreds: refresh });
-      if (!refresh) config.embedder = staticEmbedder(config.embedding);
+      if (!refresh) {
+        config.embedder = staticEmbedder(config.embedding);
+        // Exporting as-is must not rebuild: without this, naming a provider
+        // other than the one the index was built with wipes the index, and the
+        // default provider counts.
+        config.readOnly = true;
+      }
       const { pushArtifact } = await import("../../core/index-artifact");
       const ctx = await OpenContext.create(config);
       try {
+        // Said before the upload replaces the team's last good artifact.
+        const store = ctx.getStore();
+        if (config.embedding.provider !== "none" && !store.isVectorAvailable() && !store.getStaleReason()) {
+          io.warn(
+            `⚠ sqlite-vec is unavailable on this machine, so this index has no ${config.embedding.provider}:${config.embedding.model} embeddings. ` +
+            "The artifact will be keyword-only, and teammates using semantic search cannot install it. Publish from a machine that supports sqlite-vec to share embeddings.",
+          );
+        }
         if (refresh) {
           info("Refreshing index...");
           await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
@@ -40,7 +54,8 @@ export function registerTeamCommands(program: import("commander").Command, io: C
           await fs.promises.rm(artifactFile, { force: true });
         }
         const size = isLocal ? ` (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)` : "";
-        text(`Published index artifact${size}: ${manifest.chunkCount} chunks, ${manifest.fileCount} files, ${manifest.embeddingModel} ${manifest.dimension}d${manifest.git?.commit ? `, commit ${manifest.git.commit.slice(0, 8)}` : ""}.`);
+        const built = manifest.embeddingProvider === "none" ? "keyword-only (no embeddings)" : `${manifest.embeddingModel} ${manifest.dimension}d`;
+        text(`Published index artifact${size}: ${manifest.chunkCount} chunks, ${manifest.fileCount} files, ${built}${manifest.git?.commit ? `, commit ${manifest.git.commit.slice(0, 8)}` : ""}.`);
         text(`Teammates install it with: oce pull-index ${isLocal ? dest : "<url>"}`);
       } finally {
         ctx.close();
@@ -74,6 +89,7 @@ export function registerTeamCommands(program: import("commander").Command, io: C
           provider: config.embedding.provider,
           model: config.embedding.model,
           dimension: config.embedding.dimension,
+          keywordOnly: config.keywordOnly,
         });
         text(`Installed team index: ${manifest.chunkCount} chunks, ${manifest.fileCount} files, built ${manifest.createdAt.slice(0, 19)}${manifest.git?.commit ? ` at commit ${manifest.git.commit.slice(0, 8)}` : ""}.`);
         if (reconcile) {

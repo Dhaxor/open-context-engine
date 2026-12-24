@@ -79,7 +79,7 @@ export type { AuditEvent, AuditLoggerOptions, ReadAuditOptions, AuditVerificatio
 export { ChunkWorkerPool, defaultPoolSize } from "./core/chunk-pool";
 export type { ChunkedFile, ChunkPoolOptions } from "./core/chunk-pool";
 export { readArtifactManifest, packArtifact, installArtifact, pushArtifact, pullArtifact, ARTIFACT_MANIFEST_KEY } from "./core/index-artifact";
-export type { IndexArtifactManifest, TransportOptions } from "./core/index-artifact";
+export type { IndexArtifactManifest, InstallTarget, TransportOptions } from "./core/index-artifact";
 export { EmbedCache, defaultEmbedCachePath, contentHash } from "./core/embed-cache";
 export type { EmbedCacheStats } from "./core/embed-cache";
 export {
