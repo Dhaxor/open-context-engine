@@ -9,6 +9,7 @@ describe("isMissingModel", () => {
       ["gpt-x", failure(404, "404 The model `gpt-x` does not exist or you do not have access to it.", "model_not_found")],
       ["llama-x", failure(400, "400 The model `llama-x` has been decommissioned and is no longer supported.", "model_decommissioned")],
       ["vendor/m:free", failure(404, "404 No endpoints found for vendor/m:free.")],
+      ["vendor/m:free", failure(404, "404 This model is unavailable for free. The paid version is available now - use this slug instead: vendor/m")],
       ["vendor/m", failure(400, "400 vendor/m is not a valid model ID")],
       ["gemini-x", failure(404, 'Google: 404 {"error":{"code":404,"message":"models/gemini-x is not found for API version v1beta"}}')],
       ["claude-x", failure(404, 'Anthropic: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}')],

@@ -140,6 +140,16 @@ describe("provider construction matrix", () => {
 });
 
 describe("defaultMaxTokens", () => {
+  it("reaches the request", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", async (_url: any, init: any) => {
+      body = JSON.parse(init.body);
+      return sse([{ candidates: [{ content: { parts: [{ text: "hi" }] }, finishReason: "STOP" }] }]);
+    });
+    await new ContextAgent({ provider: "google", model: "gemini-helium", apiKey: "gk", tools: [] }).run("q");
+    expect(body.generationConfig.maxOutputTokens).toBe(16_000);
+  });
+
   it("leaves thinking models room to think, and others at the size free tiers accept", () => {
     for (const m of ["gemini-helium", "claude-sonnet-5-6", "claude-haiku-5-5", "z-ai/glm-5.3:free", "qwen-3.8-27b"]) {
       expect(defaultMaxTokens(m), m).toBe(16_000);

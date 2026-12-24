@@ -29,7 +29,8 @@ export class ModelNotFoundError extends Error {
 /**
  * Not every 404 is a missing model: a wrong base URL is one too, and so is
  * OpenRouter refusing a free model because of the account's privacy settings.
- * So a 404 counts only when the answer names the model.
+ * So a 404 counts only when the answer names the model. The exception is a free
+ * OpenRouter model that was withdrawn: the answer names the paid one instead.
  */
 export function isMissingModel(err: unknown, model: string): boolean {
   const e = err as any;
@@ -37,9 +38,10 @@ export function isMissingModel(err: unknown, model: string): boolean {
   if (code === "model_not_found" || code === "model_decommissioned") return true;
   const text = String(e?.message ?? "");
   if (/model_not_found|model_decommissioned/.test(text)) return true;
+  const status = e?.status ?? e?.statusCode;
+  if (status === 404 && /model is unavailable for free/i.test(text)) return true;
   const name = model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!new RegExp(`(?<!\\w)${name}(?!\\w)`).test(text)) return false;
-  const status = e?.status ?? e?.statusCode;
   return status === 404 || status === 410
     || (status === 400 && /decommissioned|not a valid model|does not exist|no longer (available|supported)/i.test(text));
 }

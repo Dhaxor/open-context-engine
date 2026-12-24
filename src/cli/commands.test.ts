@@ -143,6 +143,18 @@ describe("oce agent when the provider has no such model", () => {
       .rejects.toThrow(/ollama pull gone:7b[\s\S]*oce setup -p ollama \(/);
     expect(paths).toEqual(["/v1/chat/completions"]);
   });
+
+  it("replaces a saved model that was shut down for everyone, and says so", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: any) => { urls.push(String(url)); return new Response("no", { status: 401 }); });
+    try {
+      await expect(ask({ provider: "google", model: "gemini-2.0-flash" }, "--api-key", "k")).rejects.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(err).toMatch(/has shut down gemini-2\.0-flash.*oce setup -p google/);
+    expect(urls.join()).not.toContain("gemini-2.0-flash");
+  });
 });
 
 describe("oce setup", () => {

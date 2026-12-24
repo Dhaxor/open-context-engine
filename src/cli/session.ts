@@ -225,7 +225,8 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
       env: opts.env !== false,
       traced,
       agent: {
-        changeModelHint: "To use another: --llm-model <name>, or "
+        // A routed run picks its own model per question; no flag changes that.
+        changeModelHint: router ? "To use one model you choose, run without --route." : "To use another: --llm-model <name>, or "
           + (preset && preset.model !== model ? `oce setup -p ${preset.id} (${preset.model}).` : "oce setup."),
       },
       onEdit: (e) => editLog.push(e),
