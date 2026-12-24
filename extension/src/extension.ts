@@ -535,9 +535,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             // setEmbeddingApiKey fires onEmbeddingKeyChanged, which re-indexes
             // when the workspace is meant to have an index.
             const rebuilding = await svc.setEmbeddingApiKey(value);
+            const status = await svc.getStatus().catch(() => undefined);
             vscode.window.showInformationMessage(
                 !value ? `${label} embedding API key cleared.`
                     : rebuilding ? `${label} key saved — re-indexing with semantic search.`
+                    : status?.totalChunks && !status.keywordReason ? `${label} key saved. Search is semantic now.`
                     : `${label} key saved. Run "Open Context: Index Workspace" to build the index.`,
             );
         }),

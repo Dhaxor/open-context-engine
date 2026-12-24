@@ -68,6 +68,16 @@ it("does not ask for a key that the embedding provider cannot use", async () => 
     expect(messages()).toContain("ollama needs no API key");
 });
 
+it("does not ask for an index run when the key was all that a finished index needed", async () => {
+    const store = new SqliteStore(path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, ".open-context"), 1024, { embeddingModel: "voyage:voyage-code-3" });
+    await store.initialize();
+    store.add({ id: "a", path: "a.ts", startLine: 1, endLine: 1, contents: "export function alpha() { return 1; }", vector: Array(1024).fill(0.1) });
+    store.close();
+    vi.mocked(vscode.window.showInputBox).mockResolvedValue("made-up");
+    await run("openContext.setEmbeddingApiKey");
+    expect(messages()).toContain("Voyage key saved. Search is semantic now.");
+});
+
 it("says why search uses keywords when it finds such an index and builds nothing itself", async () => {
     const svc = ContextService.getInstance();
     await svc.searchRaw("alpha");

@@ -171,6 +171,24 @@ describe("index artifact export/install", () => {
     }
   });
 
+  it.each([[true, "incomplete"], [false, "ready"]])("says what a run had not stored yet when it was exported (%s): %s", async (lacks, state) => {
+    const ws1 = await makeWorkspace(FILES);
+    const ctx1 = await makeContext(ws1, countingEmbedder().embedder);
+    await ctx1.indexWorkspace();
+    ctx1.getStore().setMetaValue("index_run", JSON.stringify({ id: "x", pid: process.pid, host: os.hostname(), at: Date.now() - 600_000, lacks }));
+    const artifact = path.join(await tmpDir("oce-team-art-"), "index.gz");
+    await ctx1.exportIndex(artifact);
+    ctx1.close();
+    const ws2 = await makeWorkspace(FILES);
+    await installArtifact(artifact, path.join(ws2, ".store"), { model: "mock-model", dimension: DIM });
+    const ctx2 = await makeContext(ws2, countingEmbedder().embedder);
+    try {
+      expect([ctx2.getIndexHealth().state, ctx2.getStore().getMetaValue("index_run")]).toEqual([state, null]);
+      await ctx2.incrementalIndex();
+      expect(ctx2.getIndexHealth().state).toBe("ready");
+    } finally { ctx2.close(); }
+  });
+
   it("rejects an artifact from a different embedding space", async () => {
     const producer = countingEmbedder();
     const ws1 = await makeWorkspace(FILES);

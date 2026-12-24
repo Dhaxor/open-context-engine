@@ -107,8 +107,9 @@ function semanticIndex(kept: KeptIndex): string {
 }
 
 /**
- * How to search the kept index. Each step alone leaves it as it is (see
- * ContextService.isOthersIndex).
+ * How to search the kept index. A step for the provider or the model leaves it
+ * as it is, whichever comes first (see ContextService.isOthersIndex). Saving a
+ * key builds an index with the settings of that moment, so that step is last.
  */
 function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
   const { opensWith, change = {} } = kept;
@@ -122,9 +123,9 @@ function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
   if (change.provider) steps.push(`choose ${change.provider} as the embedding provider`);
   const { provider } = opensWith;
   if (takesEmbeddingKey(provider)) {
-    // A key for the provider selected now is known to be missing.
-    steps.push(change.provider ? `set ${withArticle(providerLabel(provider))} API key if there is none yet` : `set the ${providerLabel(provider)} API key`);
-  } else if (provider === "local" && reason.kind !== "local-failed") {
+    if (change.provider) steps.push(`set ${withArticle(providerLabel(provider))} API key if there is none yet`);
+    else if (reason.kind === "no-key") steps.push(`set the ${providerLabel(provider)} API key`);
+  } else if (provider === "local" && (change.provider || reason.kind === "local-missing")) {
     steps.push(INSTALL_LOCAL);
   }
   const how = steps.length ? `To search it, ${steps.join(", then ")}.` : "It is used again once local embeddings start.";

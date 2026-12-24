@@ -30,7 +30,8 @@ const TYPE = `(?:(?:@[\\w.]+(?:\\([^()]*\\))?|(?:::|[*&]+)?\\w[\\w:.]*(?:${GENER
 export function declarationIn(chunk: Chunk, symbol: string): Chunk | undefined {
   const isClass = chunk.symbolKind === "class";
   const language = languageForPath(chunk.path);
-  if (!language || (chunk.symbolName && !isClass)) return undefined; // prose declares nothing
+  const mayDeclare = isClass || (chunk.symbolKind === "enum" && /^c(?:pp)?$/.test(language ?? "")); // `enum { IDLE, BUSY } state;`
+  if (!language || (chunk.symbolName && !mayDeclare)) return undefined; // prose declares nothing
   const source = chunk.contents.split("\n");
   const patterns = patternsFor(symbol, language, isClass || chunk.symbolKind === "field");
   const matches = (line: string) => line.length < 1000 && line.includes(symbol) && patterns.some(p => p.test(line))

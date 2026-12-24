@@ -111,6 +111,9 @@ describe("when the embedding provider can't be used", () => {
 
     expect(await svc.closeForSemanticRun()).toBe(false);
     expect(created).toHaveLength(1); // still open: a turn may be using it
+    vi.mocked(checkOllama).mockResolvedValue({ kind: "ollama-no-model", model: "nomic-embed-text" });
+    expect(await svc.closeForSemanticRun()).toBe(false);
+    expect((await svc.getStatus()).keywordReason).toMatchObject({ kind: "ollama-no-model" });
     vi.mocked(checkOllama).mockResolvedValue(undefined);
     expect(await svc.closeForSemanticRun()).toBe(true);
     expect((await svc.getStatus()).searchMode).toBe("hybrid");
@@ -370,6 +373,20 @@ describe("other embedding settings", () => {
     vscode.workspace._config.set("embedding.provider", "ollama");
     await svc.dispose();
     expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingProvider: "ollama", embeddingModel: "nomic-embed-text" });
+  });
+
+  it("replace it also when its model was put into the setting while the folder was closed", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    vscode.workspace._config = new Map<string, any>([["embedding.provider", "ollama"]]);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    vi.stubEnv("VOYAGE_API_KEY", "made-up");
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
+    await semanticIndex(root, "ollama:nomic-embed-text", 768);
+    await svc.getContext();
+    await svc.dispose();
+    vscode.workspace._config.set("embedding.model", "nomic-embed-text");
+    vscode.workspace._config.set("embedding.provider", "voyage");
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingProvider: "voyage" });
   });
 });
 

@@ -1107,7 +1107,7 @@ export class SqliteStore {
   }
 
   getFileCount(): number {
-    const row = this.db.prepare("SELECT COUNT(*) AS n FROM files").get() as { n: number };
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM files WHERE hash <> ?").get(REMOVED) as { n: number };
     return row.n;
   }
 
@@ -1242,7 +1242,7 @@ export class SqliteStore {
   }
 
   getState(wr: string, prov: string, mod: string): OpenContextState {
-    const files = (this.db.prepare("SELECT path, hash, last_indexed FROM files").all() as { path: string; hash: string; last_indexed: number }[]).map(r => ({
+    const files = (this.db.prepare("SELECT path, hash, last_indexed FROM files WHERE hash <> ?").all(REMOVED) as { path: string; hash: string; last_indexed: number }[]).map(r => ({
       path: r.path,
       hash: r.hash,
       chunkIds: [] as string[],
@@ -1318,6 +1318,13 @@ export class SqliteStore {
   /** Whether every file was cut by this version. 0.9.0 left some code out. */
   areChunksCurrent(): boolean { return this.getMeta("chunk_version") === CHUNK_VERSION; }
   setChunksCurrent(): void { this.setMeta("chunk_version", CHUNK_VERSION); }
+
+  /** A server of 0.9.0 that still runs stores the files that are saved in its
+   *  own way, also in an index of this version. Without a hash they are read again. */
+  forgetOlderFiles(): void {
+    if (!this.areChunksCurrent() || this.isGraphCurrent() || this.missingImportColumns().length) return;
+    this.write(() => this.db.prepare("DELETE FROM files WHERE path IN (SELECT source_path FROM graph_edges WHERE import_path IS NULL)").run());
+  }
 
   /** Drops what a file says about others. What others say about it stays: they
    *  are not read again when only this file changes. */
@@ -1424,6 +1431,15 @@ const REMOVED = "";
 
 /** Why files are missing after a run that could not say so itself. */
 const CUT_OFF = "the last index run was stopped before its end. The next one does the rest";
+
+/** For a copy of an index, which nobody goes on with. What the run had not stored yet is missing there. */
+export function endRunIn(db: BetterSqlite3Database): void {
+  const { value } = db.prepare("SELECT value FROM meta WHERE key = ?").get(RUN_KEY) as { value: string } | undefined ?? {};
+  if ((parseMeta(value ?? null) as Partial<IndexRun> | null)?.lacks) {
+    db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(FAILED_KEY, JSON.stringify({ count: 0, reason: CUT_OFF, stopped: true } satisfies IndexFailures));
+  }
+  db.prepare("DELETE FROM meta WHERE key = ?").run(RUN_KEY);
+}
 
 /** Says which files these are. */
 function filesKey(sortedPaths: string[]): string {

@@ -132,6 +132,20 @@ describe("a run that was killed", () => {
   });
 });
 
+it.each([["with", {}], ["without", { keywordOnly: "explicit" as const }]])("a run after a first full one that was stopped does the rest, %s embeddings", async (_, config) => {
+  for (let i = 0; i < 119; i++) fs.writeFileSync(path.join(dir, `f${i}.ts`), `export function f${i}() { return ${i}; }\n`);
+  const first = await create(working, config);
+  await expect(first.indexWorkspace((status, done) => { if (status === "indexing" && done >= 48) throw new Error("stopped"); })).rejects.toThrow("stopped");
+  const stored = first.getStatus().indexedFiles;
+  expect(stored).toBeGreaterThanOrEqual(48);
+  first.close();
+  const stages = new Set<string>();
+  const second = await create(working, config);
+  const { alreadyIndexed, newlyIndexed } = await second.incrementalIndex(status => stages.add(status));
+  expect([alreadyIndexed.length, newlyIndexed.length]).toEqual([stored, 120 - stored]);
+  expect([...stages]).not.toContain("linking");
+});
+
 describe("an index that another program keeps locked", () => {
   const save = { path: "b.ts", contents: "export const b = 2;\n" };
   /** Locks it; SQLite waits for a moment only, so that the test does not. */

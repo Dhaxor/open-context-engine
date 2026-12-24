@@ -151,4 +151,22 @@ describe("an index whose files an older version cut, which left code out", () =>
       expect([names(ctx), ctx.getStore().areChunksCurrent()]).toEqual([["first", "secondThing"], true]);
     } finally { ctx.close(); }
   });
+
+  it.each([["with", false], ["without", true]])("is read again for the files that a server of 0.9.0 has stored since, %s embeddings", async (_, keywordOnly) => {
+    const embedded: string[] = [];
+    const ctx = await makeContext({ embed: async texts => { embedded.push(...texts); return texts.map(() => [1, 0, 0, 0]); }, getDimension: () => DIM, getModel: () => "mock" }, keywordOnly);
+    try {
+      fs.writeFileSync(path.join(dir, "a.ts"), source);
+      fs.writeFileSync(path.join(dir, "b.ts"), "export function other() { return 3; }\n");
+      await ctx.incrementalIndex();
+      // 0.9.0 does not know of the columns that say what an edge is for.
+      (ctx.getStore() as any).db.exec("DELETE FROM chunks WHERE symbol_name = 'secondThing'; UPDATE graph_edges SET import_path = NULL WHERE source_path = 'a.ts'");
+      expect(names(ctx)).toEqual(["first"]);
+      embedded.length = 0;
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);
+      expect(names(ctx)).toEqual(["first", "secondThing"]);
+      expect(embedded.some(t => t.includes("other"))).toBe(false);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual([]);
+    } finally { ctx.close(); }
+  });
 });

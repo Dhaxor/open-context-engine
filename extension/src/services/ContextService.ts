@@ -842,8 +842,9 @@ export class ContextService implements vscode.Disposable {
         const index = readStoreIdentity(storeDirOf({ workspaceRoot }));
         if (!index) return false;
         if (last?.root !== workspaceRoot) return isInTheWay(index.run);
+        if (!last.others && !this.isNew(index)) return false; // this window's own
         const { provider, model } = embedding;
-        if (provider === last.provider && model === last.model) return last.others || this.isNew(index);
+        if (provider === last.provider && model === last.model) return true;
         // Other settings ask for another index, unless one of the two is now what
         // built this one: the other may be the user's next step. A model of
         // another provider is only in the setting until that one is chosen.
@@ -952,10 +953,14 @@ export class ContextService implements vscode.Disposable {
         if (kind && !kind.startsWith("local")) {
             this._providerCheck = undefined;
             this._indexIntent = true;
-            if (!(await this.resolveConfig(this.requireWorkspaceRoot())).keywordReason) {
+            const open = this._context;
+            const { keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
+            if (!keywordReason) {
                 await this.dispose();
                 return true;
             }
+            // It can be another one by now: Ollama answers, but does not have the model.
+            if (this._context === open) this._keywordReason = keywordReason;
         }
         this._mayReplace = false;
         return false;

@@ -90,7 +90,8 @@
   server or `oce watch` could not store because the index was locked are tried
   again.
 - An index run that is stopped, or whose provider goes down, no longer leaves
-  the index empty: old results stay until the new ones are there.
+  the index empty: old results stay until the new ones are there. Only a run for
+  another provider or model starts from nothing.
 - Files made to stall the import parser or a definition lookup no longer do.
 
 **Fixed: MCP**
@@ -107,7 +108,10 @@
   to need a restart, and on Windows files edited before that could lose semantic
   search.
 - The server stops when its client closes the connection. It used to stay
-  behind after every closed editor window.
+  behind after every closed editor window. After the update, end the servers of
+  0.9.0 that are still there, or restart the computer: they go on storing the
+  files you save without the code that 0.9.0 left out. The next index run
+  corrects that.
 - When the server cannot start, the client is told why, also when an option of
   `oce mcp` is mistyped.
 - Tool descriptions reach the client also in projects that have their own `zod`.

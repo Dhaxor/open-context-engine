@@ -323,6 +323,10 @@ export class OpenContext {
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       this.forgetOthers(new Set(files.map(f => f.path)));
       this.store.expectFiles(files.map(f => f.path));
+      if (!this.store.getChunkCount()) { // now, so that a run after one that is stopped does only the rest
+        this.store.setGraphCurrent();
+        this.store.setChunksCurrent();
+      }
       const stored = this.store.areChunksCurrent() ? this.store.getFileHashes() : new Map<string, string>();
       await this.setLacking(files.filter(f => stored.get(f.path) !== computeBlobName(f.path, f.contents)));
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
@@ -352,6 +356,7 @@ export class OpenContext {
       // costs nothing to read every file again. Embedding everything again takes
       // time or money, so that waits for a full run.
       const again = !this.store.areChunksCurrent() && !this.store.isVectorAvailable();
+      this.store.forgetOlderFiles();
       const known = again ? new Map<string, string>() : this.store.getFileHashes();
       const toIndex: File[] = [];
       const unchanged: File[] = [];

@@ -47,7 +47,7 @@ interface Parts {
   skipped: Set<number>;
   /** Constants on one line, by that line. */
   constants: Map<number, string>;
-  scopes: { name: string; start: number; end: number; isClass?: boolean }[];
+  scopes: { name: string | null; start: number; end: number; isClass?: boolean }[];
 }
 
 /** Code between the pieces. `fields`: it stands among the fields of a class. */
@@ -206,6 +206,12 @@ export class AstChunker {
       }
       // `struct x *next;` and `class X;` name a type that is defined elsewhere.
       if (/^(?:class|struct|union|enum)_specifier$/.test(child.type) && !child.childForFieldName("body")) continue;
+      // `#ifdef DEBUG` does not own what is inside, but keeps it apart from the rest.
+      if (child.type === "preproc_ifdef") {
+        parts.scopes.push({ name: parent, start, end });
+        this.collect(child, spec, parent, parts);
+        continue;
+      }
       const exported = exportedClass(child);
       const kind = exported ? undefined : spec.atomic.get(child.type);
       if (kind) {
@@ -232,8 +238,8 @@ export class AstChunker {
       if (!isClass) {
         const body = child.childForFieldName("body");
         // `impl Display for Shop {` does say something.
-        // Ruby's body has no brace: it starts at the first line inside.
-        const opened = body && body.startPosition.row + (body.text.startsWith("{") ? 1 : 0);
+        // Ruby has no brace, and a comment above the first class is not in the body.
+        const opened = body && (body.text.startsWith("{") ? body : child.childForFieldName("name") ?? child).startPosition.row + 1;
         if (opened && child.type !== "impl_item") for (let i = start; i <= opened && i < end; i++) parts.skipped.add(i);
         this.collect(child, spec, name, parts);
         continue;
@@ -525,6 +531,8 @@ function declaratorChainName(node: TsNode): string | undefined {
   let d = node.childForFieldName("declarator");
   if (/^\(\s*void\s*\)$/.test(d?.text ?? "")) return undefined; // `int WINAPI run(void) {` is read as a function `(void)` that returns a `run`
   while (d) {
+    // `LRESULT CALLBACK WndProc(` is read as `CALLBACK::WndProc` without the `::`.
+    if (d.type === "qualified_identifier" && d.children.some(c => c?.type === "::" && c.isMissing)) { d = d.childForFieldName("name"); continue; }
     if (/^template_(?:function|method)$/.test(d.type)) return d.childForFieldName("name")?.text;
     if (/identifier$|^operator_|^destructor_name$/.test(d.type)) return d.text.replace(/(\boperator\s+\w[^(]*)\([\s\S]*/, "$1").trimEnd(); // operator bool() const
     // What a `&` or a bracket stands before has no field of its own.
@@ -554,7 +562,7 @@ function cSpec(): LanguageSpec {
       ["enum_specifier", "enum"],
       ["union_specifier", "struct"],
     ]),
-    containers: new Set(["translation_unit", "preproc_ifdef", "preproc_if", "preproc_else", "linkage_specification"]),
+    containers: new Set(["translation_unit", "preproc_if", "preproc_else", "linkage_specification"]),
     nameFields: ["name"],
     resolveName: declaratorChainName,
   };
@@ -574,7 +582,7 @@ function cppSpec(): LanguageSpec {
       // classes/structs are containers so their methods chunk individually.
       "class_specifier", "struct_specifier", "field_declaration_list",
       "template_declaration", "linkage_specification",
-      "preproc_ifdef", "preproc_if", "preproc_else",
+      "preproc_if", "preproc_else",
     ]),
     classlike: new Set(["class_specifier", "struct_specifier"]),
     nameFields: ["name"],

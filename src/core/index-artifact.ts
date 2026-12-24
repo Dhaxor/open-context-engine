@@ -4,7 +4,6 @@ import * as path from "path";
 import * as zlib from "zlib";
 import { pipeline } from "stream/promises";
 import { errText } from "./log";
-import { RUN_KEY } from "./index-run";
 
 /**
  * Team index sync — index artifacts.
@@ -247,10 +246,10 @@ async function copyDatabase(src: string, dest: string): Promise<void> {
 
 /** An index can be exported while a run goes on in it, which is over there. */
 async function dropRunNote(unpacked: string): Promise<void> {
-  const { loadBetterSqlite3 } = await import("./sqlite-store");
+  const { loadBetterSqlite3, endRunIn } = await import("./sqlite-store");
   const Database = await loadBetterSqlite3();
   const db = new Database(unpacked, { fileMustExist: true });
-  try { db.prepare("DELETE FROM meta WHERE key = ?").run(RUN_KEY); } finally { db.close(); }
+  try { endRunIn(db); } finally { db.close(); }
 }
 
 /** Put the unpacked database in place, keeping the old one as `.pre-pull`. */

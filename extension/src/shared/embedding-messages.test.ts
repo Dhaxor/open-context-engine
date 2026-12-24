@@ -51,6 +51,12 @@ describe("keywordNotice", () => {
     expect(other.action).toBe("Choose Provider"); // a key saved now would clear the index
   });
 
+  it("asks only for what is missing when another process has built the index", () => {
+    const large = { builtWith: "openai:text-embedding-3-large", opensWith: { provider: "openai", model: "text-embedding-3-large" } };
+    expect(keywordNotice({ kind: "rebuilt" }, { ...large, change: { model: "text-embedding-3-large" } }).message).toContain("To search it, set openContext.embedding.model to text-embedding-3-large. Or run");
+    expect(keywordNotice({ kind: "rebuilt" }, { ...large, change: { provider: "openai", model: "text-embedding-3-large" } }).message).toContain("then set an OpenAI API key if there is none yet. Or run");
+  });
+
   it("names the provider that built a kept index, not the one selected now", () => {
     const other = keywordNotice(noKey("voyage"), { builtWith: "ollama:nomic-embed-text", opensWith: { provider: "ollama", model: "nomic-embed-text" }, change: { provider: "ollama" } });
     expect(other.message).toContain("choose ollama as the embedding provider");

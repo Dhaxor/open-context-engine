@@ -158,6 +158,13 @@ describe("a definition lookup", () => {
     expect(find("Other::total")).toEqual([]);
   }));
 
+  it("finds the variable that an enum without a name is the type of", () => lookup({
+    "src/machine.c": "static enum {\n  IDLE,\n  BUSY,\n} machine_state;\n",
+  }, find => {
+    expect(find("machine_state")).toEqual(["src/machine.c:4 } machine_state;"]);
+    expect(find("IDLE")).toEqual(["src/machine.c:1 static enum {"]);
+  }));
+
   it("shows a constant with one very long line once", () => lookup({
     "src/icon.ts": `export function a() { return 1; }\nexport const ICON = "${"abcdefg".repeat(6_000)}";\n`,
   }, find => expect(find("ICON")).toHaveLength(1)));

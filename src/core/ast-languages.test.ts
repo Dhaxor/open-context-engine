@@ -115,6 +115,9 @@ describe("C++", () => {
     ["void CLASS_OF_T::\nclear() {}", "clear", "CLASS_OF_T", "function"],
     ["const std::string& label() { return kLabel; }", "label", undefined, "function"],
     ["static Cart& instance() { return cart; }", "instance", undefined, "function"],
+    ["int WINAPI run(void) {\n  return 1;\n}", "run", undefined, "function"],
+    ["LRESULT CALLBACK WndProc(HWND hwnd, UINT msg) {\n  return 0;\n}", "WndProc", undefined, "function"],
+    ["HRESULT STDMETHODCALLTYPE Cart::Add(int x) {\n  return 0;\n}", "Add", "Cart", "function"],
     ["class API_EXPORT Cart : public Base<Item> {\n  int size;\n};", "Cart", undefined, "class"],
     ["struct Shop::Cart {\n  int size;\n};", "Cart", "Shop", "class"],
   ])("names %j", async (code, name, parent, kind) => {
@@ -125,6 +128,15 @@ describe("C++", () => {
   it("gives a struct without a name none", async () => {
     const { chunks } = await chunkAndEdges(file("static const struct {\n  int width;\n} kSizes[] = {{1}};\nint a() { return 1; }", "src/sizes.cpp"));
     expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(["a"]);
+  });
+
+  it("does not take an include guard or an #ifdef for the owner of what is inside", async () => {
+    const { chunks } = await chunkAndEdges(file([
+      "#ifndef CART_H", "#define CART_H", "class Cart {", "public:", "  int total() { return 1; }",
+      "#ifdef DEBUG", "  void dump() {}", "#endif", "};", "int round_up(int x) { return x; }", "#endif",
+    ].join("\n"), "src/cart.hpp"));
+    expect(chunks.filter(c => c.symbolName).map(c => [c.parentSymbol, c.symbolName])).toEqual([[undefined, "Cart"], ["Cart", "total"], ["Cart", "dump"], [undefined, "round_up"]]);
+    expect(chunks.every(c => !/_H$|DEBUG/.test(c.parentSymbol ?? ""))).toBe(true);
   });
 
   it("extracts includes and class heritage", async () => {
@@ -170,6 +182,12 @@ describe("Ruby", () => {
   ])("a module that %s", async (_, body, names) => {
     const { chunks } = await chunkAndEdges(file(`module Billing\n${body}\nend\n`, "lib/billing.rb"));
     expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(names);
+  });
+
+  it("keeps the comment above the first class of a module", async () => {
+    const text = async (comment: string) => (await chunkAndEdges(file(`module Shop\n  # ${comment}\n  class Declined < StandardError; end\nend\n`, "lib/shop.rb"))).chunks.map(c => c.contents).join("\n");
+    expect(await text("The gift voucher.")).toContain("gift voucher");
+    expect(await text("Raised when the payment provider refuses the card of a customer.")).toContain("provider refuses the card");
   });
 
   it("extracts require_relative as an import, class/module/top-level defs as exports, superclass as extends", async () => {
