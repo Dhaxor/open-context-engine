@@ -63,6 +63,9 @@ const MANIFEST_KEY = "artifact_manifest";
 /** How long an install waits for another process to finish writing the store. */
 const STORE_LOCK_WAIT_MS = 5_000;
 
+/** What better-sqlite3 copies at a time by itself. */
+const PAGES_PER_STEP = 100;
+
 function isHttpUrl(target: string): boolean {
   return /^https?:\/\//i.test(target);
 }
@@ -145,7 +148,7 @@ export async function packArtifact(snapshotDb: string, destFile: string): Promis
 async function assertInstallable(unpacked: string, manifest: IndexArtifactManifest, expected: InstallTarget): Promise<void> {
   // Library callers may pass only the model, and "none" is that provider's model.
   const keywordOnly = expected.keywordOnly ?? ((expected.provider ?? expected.model) === "none" ? "explicit" : undefined);
-  const { SqliteStore } = await import("./sqlite-store");
+  const { SqliteStore, LOST_VECTORS } = await import("./sqlite-store");
   // Not asked of the model: it may not be running, and the files that need
   // embedding after this show it anyway.
   const dimension = expected.dimension || manifest.dimension;
@@ -194,6 +197,9 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
       );
     }
   }
+  if (staleReason === LOST_VECTORS) {
+    throw new Error("The artifact is damaged: its index has lost its embeddings. Whoever publishes it should run 'oce clean --yes', then 'oce push-index' again.");
+  }
   if (staleReason) {
     throw new Error(`This version of open-context-engine would discard the artifact's index: ${staleReason}. Rebuild the artifact with the version your team runs.`);
   }
@@ -209,13 +215,29 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
 async function copyDatabase(src: string, dest: string): Promise<void> {
   const { loadBetterSqlite3 } = await import("./sqlite-store");
   const Database = await loadBetterSqlite3();
+  // SQLite would try again and again to write to a file it may only read.
+  if (fs.existsSync(dest)) await fs.promises.access(dest, fs.constants.W_OK);
   const db = new Database(src, { fileMustExist: true });
   try {
-    const deadline = Date.now() + STORE_LOCK_WAIT_MS;
+    let deadline = Date.now() + STORE_LOCK_WAIT_MS;
+    const giveUpWhenStuck = () => {
+      if (Date.now() > deadline) throw new Error("another process is writing to the index. Wait for it to finish, then try again");
+    };
+    // A copy starts over whenever another process changes src, and stands still
+    // while one holds a lock. Neither ends by itself.
+    let fewest = Infinity;
+    const progress = ({ remainingPages }: { remainingPages: number }) => {
+      if (remainingPages < fewest) {
+        fewest = remainingPages;
+        deadline = Date.now() + STORE_LOCK_WAIT_MS;
+      }
+      giveUpWhenStuck();
+      return PAGES_PER_STEP;
+    };
     // backup() resolves with zero pages, having copied nothing, when another
     // process holds dest's write lock.
-    while ((await db.backup(dest)).totalPages === 0) {
-      if (Date.now() > deadline) throw new Error("another process is writing to the index. Wait for it to finish, then try again");
+    while ((await db.backup(dest, { progress })).totalPages === 0) {
+      giveUpWhenStuck();
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   } finally {
@@ -266,12 +288,19 @@ export async function installArtifact(
   const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "oce-artifact-"));
   const unpacked = path.join(tmp, "context.db");
   try {
-    await gunzipFile(artifactFile, unpacked);
-    const manifest = await readArtifactManifest(unpacked);
-    if (manifest.formatVersion !== 1) {
-      throw new Error(`Unsupported artifact format v${manifest.formatVersion} — upgrade open-context-engine.`);
+    let manifest: IndexArtifactManifest;
+    try {
+      await gunzipFile(artifactFile, unpacked);
+      manifest = await readArtifactManifest(unpacked);
+      if (manifest.formatVersion !== 1) {
+        throw new Error(`Unsupported artifact format v${manifest.formatVersion} — upgrade open-context-engine.`);
+      }
+      await assertInstallable(unpacked, manifest, expected);
+    } catch (err) {
+      // From zlib or SQLite: cut short, or not an artifact, such as a login page.
+      if (!/^(Z|SQLITE)_/.test(String((err as { code?: string }).code))) throw err;
+      throw new Error(`This is not a complete index artifact (${errText(err)}). Download it again, or have it published again. Your own index was not changed.`, { cause: err });
     }
-    await assertInstallable(unpacked, manifest, expected);
     await dropRunNote(unpacked);
     await fs.promises.mkdir(storeDir, { recursive: true });
     const dbPath = path.join(storeDir, "context.db");

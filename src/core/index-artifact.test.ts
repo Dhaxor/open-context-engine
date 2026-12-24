@@ -38,6 +38,7 @@ async function tmpDir(prefix: string): Promise<string> {
 
 beforeEach(() => { dirs = []; });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const d of dirs) await fs.promises.rm(d, { recursive: true, force: true }).catch(() => {});
 });
 
@@ -391,7 +392,7 @@ describe("keyword-only and semantic artifacts", () => {
     db.exec("DELETE FROM chunks_vec");
     db.close();
     await fs.promises.writeFile(artifact, zlib.gzipSync(await fs.promises.readFile(file)));
-    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/lost its vectors/);
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/artifact is damaged.*lost its embeddings.*oce clean/);
     await expectOwnIndexIntact("semantic", ws);
   });
 
@@ -409,12 +410,65 @@ describe("keyword-only and semantic artifacts", () => {
 });
 
 describe("replacing an existing index", () => {
-  it("leaves it alone when the artifact is cut short", async () => {
+  it.each<[string, (artifact: string) => Promise<void>]>([
+    ["is cut short", (artifact) => fs.promises.truncate(artifact, Math.floor(fs.statSync(artifact).size / 2))],
+    ["is a login page", (artifact) => fs.promises.writeFile(artifact, "<!DOCTYPE html><title>Sign in</title>")],
+    ["is something else in a gzip file", (artifact) => fs.promises.writeFile(artifact, zlib.gzipSync("text ".repeat(500)))],
+  ])("leaves it alone when the artifact %s", async (_what, spoil) => {
     const { artifact } = await packAs("semantic");
-    await fs.promises.truncate(artifact, Math.floor(fs.statSync(artifact).size / 2));
+    await spoil(artifact);
     const ws = await teammate("semantic");
-    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow();
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/not a complete index artifact.*Your own index was not changed/);
     await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("says so at once when the index may only be read", async () => {
+    if (process.getuid?.() === 0) return; // root may write to any file
+    const { artifact } = await packAs("semantic");
+    const ws = await teammate("semantic");
+    const db = path.join(ws, ".store", "context.db");
+    await fs.promises.chmod(db, 0o444);
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/(permission denied|not permitted).*existing index is unchanged/);
+    await fs.promises.chmod(db, 0o644);
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("gives up when the copy makes no progress", async () => {
+    const { artifact } = await packAs("semantic");
+    let now = Date.now(), steps = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    vi.spyOn(Database.prototype, "backup").mockImplementation(async (_dest: string, options?: Database.BackupOptions) => {
+      const left = [30, 20, 10]; // some progress, slower than the limit as a whole
+      for (;;) {
+        steps++;
+        now += 2_000;
+        options!.progress({ totalPages: 40, remainingPages: left.shift() ?? 10 });
+      }
+    });
+    await expect(installArtifact(artifact, path.join(await tmpDir("oce-team-store-"), ".store"), TARGETS.semantic)).rejects.toThrow(/another process is writing to the index/);
+    expect(steps).toBe(6);
+  });
+
+  it("is safe from a process that has the old one open and works without embeddings", async () => {
+    const { artifact } = await packAs("semantic");
+    const ws = await makeWorkspace(FILES);
+    const running = await openAs("none", ws); // "oce watch", started before anybody set a provider
+    try {
+      await running.indexWorkspace();
+      await installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic);
+      await fs.promises.appendFile(path.join(ws, "src/auth.ts"), "export const added = 1;\n");
+      await expect(running.incrementalIndex()).rejects.toThrow(/rebuilt by another process.*Nothing was written/);
+      await fs.promises.writeFile(path.join(ws, "src/new.ts"), "export function brandNew() {\n  return 2;\n}\n");
+      await expect(running.addFiles([{ path: "src/new.ts", contents: "export function brandNew() {\n  return 2;\n}\n" }])).rejects.toThrow(/rebuilt by another process/);
+    } finally {
+      running.close();
+    }
+    const mine = await openAs("semantic", ws);
+    try {
+      expect((await mine.incrementalIndex()).newlyIndexed.sort()).toEqual(["src/auth.ts", "src/new.ts"]);
+    } finally {
+      mine.close();
+    }
   });
 
   it("leaves it alone when the replacement itself fails", async () => {

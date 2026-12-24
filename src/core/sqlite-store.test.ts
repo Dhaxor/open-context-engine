@@ -369,6 +369,29 @@ describe("SqliteStore read-only opens never destroy the index", () => {
     reader.close();
   });
 
+  it("does not take an index for damaged that another process adds to while it is counted", async () => {
+    const dir = await seeded(4);
+    const indexing = new SqliteStore(dir, 4);
+    await indexing.initialize();
+    (indexing as any).db.pragma("busy_timeout = 0");
+    const count = SqliteStore.prototype.getChunkCount;
+    let added = 0;
+    const spy = vi.spyOn(SqliteStore.prototype, "getChunkCount").mockImplementation(function (this: SqliteStore) {
+      // The vectors have been counted and the chunks have not.
+      if (!added++) expect(() => indexing.addBatch([makeChunk("beta", { vector: makeVec(2, 4) })])).toThrow(/locked/);
+      return count.call(this);
+    });
+    const opened = new SqliteStore(dir, 4);
+    await opened.initialize();
+    spy.mockRestore();
+    expect(added).toBeGreaterThan(0);
+    indexing.addBatch([makeChunk("beta", { vector: makeVec(2, 4) })]);
+    expect(opened.getChunkCount()).toBe(2);
+    expect(opened.vectorSearch(makeVec(2, 4), 5)).toHaveLength(2);
+    opened.close();
+    indexing.close();
+  });
+
   it("still rebuilds on a normal (writable) open", async () => {
     const dir = await seeded(4);
     const writer = new SqliteStore(dir, 8);

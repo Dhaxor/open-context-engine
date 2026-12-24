@@ -114,7 +114,7 @@
   embeddings, add `--provider none`. The artifact is replaced in one step and
   keeps its owner, group and mode. `s3://` is refused with the way that works.
 - `pull-index` refuses an artifact that this machine cannot use, before it
-  replaces the index.
+  replaces the index, and says when a download is not a complete artifact.
 - The index no longer shows up in `git status`.
 - The GitHub Action works without extra setup: it indexes for keyword search.
   Its comment holds the review alone, without progress messages.

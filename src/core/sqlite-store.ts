@@ -248,6 +248,9 @@ const GRAPH_VERSION = "1";
 /** Raise it when files are cut into chunks in another way. */
 const CHUNK_VERSION = "1";
 
+/** Why an index is stale that has fewer vectors than chunks. */
+export const LOST_VECTORS = "index has lost its vectors";
+
 /** BM25 column weights for (path, symbol, content).
  *
  * Content is the noisiest channel: "chunks" appears hundreds of times in
@@ -439,7 +442,7 @@ export class SqliteStore {
       return { ...found, reason: `embedding model changed from ${model} to ${this.opts.embeddingModel}`, ...(schemaChanged ? { damage: otherVersion(schema) } : {}) };
     }
     if (schemaChanged) return { ...found, reason: `store schema upgraded from v${schema} to v${SCHEMA_VERSION}`, damage: otherVersion(schema) };
-    if (vectors && this.hasLostVectors()) return { ...found, reason: "index has lost its vectors", damage: "it has lost its embeddings" };
+    if (vectors && this.hasLostVectors()) return { ...found, reason: LOST_VECTORS, damage: "it has lost its embeddings" };
     return { ...found, reason: null };
   }
 
