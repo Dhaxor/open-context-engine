@@ -576,9 +576,23 @@ export class OpenContext {
    * store with a manifest). Teammates install it with `oce pull-index` and
    * reconcile their local diff with a normal incremental index — the file-hash
    * table travels inside the artifact, so only changed files re-embed.
+   *
+   * An index without vectors is stamped provider "none", whatever is
+   * configured: a machine without sqlite-vec builds one under any provider, and
+   * under that provider's name it would replace a teammate's semantic index
+   * only to be discarded on their next open.
    */
   async exportIndex(destFile: string): Promise<IndexArtifactManifest> {
     return this.withLock(async () => {
+      const { provider, model } = this.embeddingConfig;
+      const staleReason = this.store.getStaleReason();
+      if (staleReason) {
+        throw new Error(
+          `The index cannot be used with the configured embeddings (${provider}:${model}), so it was not exported: ${staleReason}. ` +
+          "Name the provider and model it was built with, or re-index first.",
+        );
+      }
+      const keywordOnly = !this.store.isVectorAvailable();
       let git: IndexArtifactManifest["git"];
       try {
         const g = await getGitState(this.workspaceRoot);
@@ -587,8 +601,8 @@ export class OpenContext {
       const manifest: IndexArtifactManifest = {
         formatVersion: 1,
         createdAt: new Date().toISOString(),
-        embeddingProvider: this.embeddingConfig.provider,
-        embeddingModel: this.embeddingConfig.model,
+        embeddingProvider: keywordOnly ? "none" : provider,
+        embeddingModel: keywordOnly ? "none" : model,
         dimension: this.embedder.getDimension(),
         chunkCount: this.getChunkCount(),
         fileCount: this.store.getIndexedPaths().length,

@@ -2,8 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as zlib from "zlib";
+import Database from "better-sqlite3";
+import { getLoadablePath } from "sqlite-vec";
 import { OpenContext } from "./context";
 import { EmbeddingProvider } from "./embedder";
+import { OpenContextConfig } from "./types";
 import { installArtifact, readArtifactManifest, pullArtifact, pushArtifact } from "./index-artifact";
 
 /** Team index sync: export on one "machine", install on another, reconcile. */
@@ -221,6 +225,227 @@ describe("index artifact export/install", () => {
     await ctx.indexWorkspace();
     ctx.close();
     await expect(readArtifactManifest(path.join(ws, ".store", "context.db"))).rejects.toThrow(/no manifest/);
+  });
+});
+
+/** What a machine is set up to search with. */
+type Machine = "semantic" | "none" | "no-sqlite-vec";
+
+const TARGETS = {
+  semantic: { provider: "ollama", model: "mock-model", dimension: DIM },
+  none: { provider: "none", model: "none", dimension: 1024 },
+  "no-sqlite-vec": { provider: "ollama", model: "mock-model", dimension: DIM, keywordOnly: "fallback" },
+} as const;
+
+async function openAs(machine: Machine, ws: string, overrides: Partial<OpenContextConfig> = {}): Promise<OpenContext> {
+  const { provider, model, dimension } = TARGETS[machine];
+  return OpenContext.create({
+    workspaceRoot: ws,
+    storePath: path.join(ws, ".store"),
+    embedding: { provider, model, dimension, batchSize: 32 },
+    ...(machine === "none" ? {} : { embedder: countingEmbedder().embedder }),
+    ...(machine === "no-sqlite-vec" ? { keywordOnly: "fallback" as const } : {}),
+    policy: false,
+    ...overrides,
+  });
+}
+
+/** Index FILES the way `machine` would and pack the result. */
+async function packAs(machine: Machine) {
+  const ctx = await openAs(machine, await makeWorkspace(FILES));
+  await ctx.indexWorkspace();
+  const artifact = path.join(await tmpDir("oce-team-art-"), "index.db.gz");
+  const manifest = await ctx.exportIndex(artifact);
+  ctx.close();
+  return { artifact, manifest };
+}
+
+/** A teammate with an index of their own, told apart by a file only they have. */
+async function teammate(machine: Machine): Promise<string> {
+  const ws = await makeWorkspace({ ...FILES, "src/mine.ts": "export function onlyMine() {\n  return 1;\n}\n" });
+  const ctx = await openAs(machine, ws);
+  await ctx.indexWorkspace();
+  ctx.close();
+  return ws;
+}
+
+/** The teammate's own index still opens, holds everything, and matches. */
+async function expectOwnIndexIntact(machine: Machine, ws: string): Promise<void> {
+  const ctx = await openAs(machine, ws, { readOnly: true });
+  try {
+    expect(ctx.getStatus().staleReason).toBeUndefined();
+    expect(ctx.getStatus().indexedFiles).toBe(3);
+    expect((await ctx.searchRaw("onlyMine", 5)).map(r => r.chunk.path)).toContain("src/mine.ts");
+  } finally {
+    ctx.close();
+  }
+}
+
+/** Edit the database inside an artifact, as an older version might have written it. */
+async function rewriteArtifact(artifact: string, sql: string): Promise<void> {
+  const file = path.join(await tmpDir("oce-team-edit-"), "context.db");
+  await fs.promises.writeFile(file, zlib.gunzipSync(await fs.promises.readFile(artifact)));
+  const db = new Database(file);
+  db.exec(sql);
+  db.close();
+  await fs.promises.writeFile(artifact, zlib.gzipSync(await fs.promises.readFile(file)));
+}
+
+describe("keyword-only and semantic artifacts", () => {
+  it.each<[Machine, Machine]>([
+    ["none", "none"],
+    ["none", "no-sqlite-vec"],
+    ["no-sqlite-vec", "none"],
+    ["no-sqlite-vec", "no-sqlite-vec"],
+  ])("a keyword-only index built with %s is reused by a teammate on %s", async (from, to) => {
+    const { artifact } = await packAs(from);
+    const ws = await makeWorkspace(FILES);
+    await installArtifact(artifact, path.join(ws, ".store"), TARGETS[to]);
+    const ctx = await openAs(to, ws);
+    try {
+      const r = await ctx.incrementalIndex();
+      expect(r.newlyIndexed).toEqual([]);
+      expect(r.alreadyIndexed).toHaveLength(2);
+      expect((await ctx.searchRaw("authenticate", 5))[0].chunk.path).toBe("src/auth.ts");
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it("ignores a leftover model name when both sides are keyword-only", async () => {
+    // `-p none` over a config file that still names an embedding model.
+    const { artifact } = await packAs("none");
+    const store = path.join(await tmpDir("oce-team-store-"), ".store");
+    await expect(installArtifact(artifact, store, { provider: "none", model: "voyage-3-large", dimension: 2048 })).resolves.toBeTruthy();
+  });
+
+  it("does not stamp an index without vectors as if it had them", async () => {
+    const { manifest } = await packAs("no-sqlite-vec"); // configured for ollama:mock-model
+    expect(manifest.embeddingProvider).toBe("none");
+  });
+
+  it.each<Machine>(["none", "no-sqlite-vec"])("refuses a keyword-only artifact built with %s on a semantic workspace", async (from) => {
+    const { artifact } = await packAs(from);
+    const ws = await teammate("semantic");
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic))
+      .rejects.toThrow(/keyword-only index \(no embeddings\).*semantic search with ollama:mock-model/);
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("refuses a keyword-only artifact that an older version stamped as semantic", async () => {
+    // Its manifest matches this workspace exactly. Only the store inside shows
+    // that installing it would trade a good index for one the next open wipes.
+    const { artifact, manifest } = await packAs("no-sqlite-vec");
+    const claimed = JSON.stringify({ ...manifest, embeddingProvider: "ollama", embeddingModel: "mock-model" });
+    await rewriteArtifact(artifact, `UPDATE meta SET value = '${claimed}' WHERE key = 'artifact_manifest'`);
+    const ws = await teammate("semantic");
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/keyword-only index/);
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it.each<[Machine, RegExp]>([
+    ["none", /ollama:mock-model \(4d\) embeddings.*set to keyword-only search/],
+    ["no-sqlite-vec", /ollama:mock-model \(4d\) embeddings.*can only search by keyword/],
+  ])("refuses a semantic artifact on a teammate with %s", async (to, message) => {
+    const { artifact } = await packAs("semantic");
+    const ws = await teammate(to);
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS[to])).rejects.toThrow(message);
+    await expectOwnIndexIntact(to, ws);
+  });
+
+  it("refuses an artifact whose store schema the next open would clear", async () => {
+    const { artifact } = await packAs("semantic");
+    await rewriteArtifact(artifact, "UPDATE meta SET value = '2' WHERE key = 'schema_version'");
+    const ws = await teammate("semantic");
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/would discard the artifact's index: store schema/);
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("refuses a semantic artifact that has no vectors in it", async () => {
+    const { artifact } = await packAs("semantic");
+    const ws = await teammate("semantic");
+    const file = path.join(await tmpDir("oce-team-novec-"), "context.db");
+    await fs.promises.writeFile(file, zlib.gunzipSync(await fs.promises.readFile(artifact)));
+    const db = new Database(file);
+    db.loadExtension(getLoadablePath());
+    db.exec("DELETE FROM chunks_vec");
+    db.close();
+    await fs.promises.writeFile(artifact, zlib.gzipSync(await fs.promises.readFile(file)));
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow(/lost its vectors/);
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("does not export an index opened with settings it was not built with", async () => {
+    const ws = await teammate("none");
+    const ctx = await openAs("semantic", ws, { readOnly: true });
+    try {
+      await expect(ctx.exportIndex(path.join(ws, "out.db.gz"))).rejects.toThrow(/cannot be used with the configured embeddings \(ollama:mock-model\)/);
+    } finally {
+      ctx.close();
+    }
+    expect(fs.existsSync(path.join(ws, "out.db.gz"))).toBe(false);
+    await expectOwnIndexIntact("none", ws);
+  });
+});
+
+describe("replacing an existing index", () => {
+  it("leaves it alone when the artifact is cut short", async () => {
+    const { artifact } = await packAs("semantic");
+    await fs.promises.truncate(artifact, Math.floor(fs.statSync(artifact).size / 2));
+    const ws = await teammate("semantic");
+    await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic)).rejects.toThrow();
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("leaves it alone when the replacement itself fails", async () => {
+    const { artifact } = await packAs("semantic");
+    const ws = await teammate("semantic");
+    // Another process in the middle of a write, for longer than an install waits.
+    const writer = new Database(path.join(ws, ".store", "context.db"));
+    writer.exec("BEGIN IMMEDIATE");
+    try {
+      await expect(installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic))
+        .rejects.toThrow(/another process is writing.*existing index is unchanged/);
+    } finally {
+      writer.exec("ROLLBACK");
+      writer.close();
+    }
+    await expectOwnIndexIntact("semantic", ws);
+  }, 30_000);
+
+  it("works while another connection has it open, and backs up what is still in the WAL", async () => {
+    const { artifact } = await packAs("semantic");
+    const ws = await makeWorkspace({ ...FILES, "src/mine.ts": "export function onlyMine() {\n  return 1;\n}\n" });
+    const db = path.join(ws, ".store", "context.db");
+    const running = await openAs("semantic", ws); // an editor or MCP server, still running
+    try {
+      await running.indexWorkspace();
+      expect(fs.statSync(db + "-wal").size).toBeGreaterThan(0);
+      await installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic);
+
+      const backup = new Database(db + ".pre-pull", { readonly: true });
+      expect(backup.prepare("SELECT path FROM files ORDER BY path").pluck().all()).toEqual(["src/auth.ts", "src/billing.ts", "src/mine.ts"]);
+      backup.close();
+      // The running side sees the new index and can go on writing to it.
+      expect(running.getIndexedFiles().map(f => f.path).sort()).toEqual(["src/auth.ts", "src/billing.ts"]);
+      expect((await running.incrementalIndex()).newlyIndexed).toEqual(["src/mine.ts"]);
+    } finally {
+      running.close();
+    }
+    const after = new Database(db);
+    expect(after.pragma("quick_check", { simple: true })).toBe("ok");
+    after.close();
+    await expectOwnIndexIntact("semantic", ws);
+  });
+
+  it("replaces a file that is not a database at all", async () => {
+    const { artifact } = await packAs("semantic");
+    const store = path.join(await tmpDir("oce-team-store-"), ".store");
+    await fs.promises.mkdir(store);
+    await fs.promises.writeFile(path.join(store, "context.db"), "garbage ".repeat(2000));
+    await installArtifact(artifact, store, TARGETS.semantic);
+    expect((await readArtifactManifest(path.join(store, "context.db"))).fileCount).toBe(2);
+    expect(await fs.promises.readFile(path.join(store, "context.db.pre-pull"), "utf8")).toMatch(/^garbage/);
   });
 });
 
