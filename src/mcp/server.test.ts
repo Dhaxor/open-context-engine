@@ -167,6 +167,23 @@ describe("MCP over Streamable HTTP", () => {
     }
   });
 
+  it("refuses a website's request, and a body too large to be a tool call", async () => {
+    const httpServer = await startHttpServer(() => createMCPServer(ctx), { port: 0 }, () => {});
+    const post = (body: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${(httpServer.address() as AddressInfo).port}/mcp`, {
+      method: "POST", body, headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...headers },
+    }).then(async r => { await r.text(); return r.status; });
+    const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    try {
+      expect(await post(list)).toBe(200);
+      expect(await post(list, { Origin: "http://localhost:6274" })).toBe(200);
+      expect(await post(list, { Origin: "http://rebound.example:7331" })).toBe(403);
+      expect(await post(list, { Origin: "null" })).toBe(403);
+      expect(await post(JSON.stringify({ pad: "x".repeat(1024 * 1024) }))).toBe(413);
+    } finally {
+      httpServer.close();
+    }
+  });
+
   it("answers /health without auth", async () => {
     const httpServer = await startHttpServer(() => createMCPServer(ctx), { port: 0, authToken: "sekrit" }, () => {});
     const port = (httpServer.address() as AddressInfo).port;

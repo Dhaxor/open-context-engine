@@ -1,7 +1,9 @@
 import * as http from "http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { z } from "zod";
+// A v3 schema carries its own descriptions. v4 keeps them in a registry, which
+// the MCP SDK reads as empty when a project makes npm install a second zod.
+import { z } from "zod/v3";
 import { OpenContext } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import { liveIndex } from "../core/live-index";
@@ -20,15 +22,6 @@ export interface CreateMCPServerOptions {
   /** Durable session memory backing the memory_* tools. When absent, one is
    *  created beside the index store (lexical recall only — no embedder). */
   memory?: SessionMemory;
-}
-
-/** A tool's arguments, as clients see them. zod 4 leaves `additionalProperties`
- *  out of the JSON Schema it writes (zod 3 wrote false), and that line is what
- *  tells a model not to invent arguments, so it is stated here. Parsing stays
- *  lenient: an extra argument is dropped, where z.strictObject() would refuse
- *  the whole call. */
-function toolInput(shape: z.ZodRawShape) {
-  return z.object(shape).meta({ additionalProperties: false });
 }
 
 /** LSP symbol lookup, best-effort. Returns null whenever no language server
@@ -70,10 +63,10 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("codebase-retrieval", {
     description: "Search the codebase using natural language. Returns code snippets with file paths and line numbers.",
-    inputSchema: toolInput({
+    inputSchema: {
       information_request: z.string().describe("What code you're looking for"),
       max_output_length: z.number().optional().describe("Max output length"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       audit("codebase-retrieval", { information_request: p.information_request });
@@ -84,10 +77,10 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("list-files", {
     description: "List indexed files",
-    inputSchema: toolInput({
+    inputSchema: {
       directory: z.string().optional().describe("Directory prefix"),
       pattern: z.string().optional().describe("Glob pattern"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       audit("list-files", { directory: p.directory, pattern: p.pattern });
@@ -98,11 +91,11 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("read-file", {
     description: "Read file contents",
-    inputSchema: toolInput({
+    inputSchema: {
       path: z.string().describe("Relative file path"),
       start_line: z.number().optional().describe("Start line"),
       end_line: z.number().optional().describe("End line"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       audit("read-file", { path: p.path, start_line: p.start_line, end_line: p.end_line });
@@ -118,9 +111,9 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("find-symbol-definition", {
     description: "Find where a symbol (function, class, method, type) is DEFINED, by exact name. Precise and instant — prefer over codebase-retrieval when the exact identifier is known. Returns defining chunk(s) with path, line range, and source. Uses a language server when one is installed (marked LSP); otherwise the AST index.",
-    inputSchema: toolInput({
+    inputSchema: {
       symbol: z.string().describe("Exact symbol name, e.g. 'HybridRetriever'. Case-sensitive."),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       const symbol = String(p.symbol ?? "").trim();
@@ -143,10 +136,10 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("find-symbol-references", {
     description: "Find every place a symbol/identifier is USED (exact word-boundary match, case-sensitive). Use to trace callers, check impact of a change, or find usage examples. Uses a language server when one is installed (compiler-accurate, marked LSP); otherwise the AST index.",
-    inputSchema: toolInput({
+    inputSchema: {
       symbol: z.string().describe("Exact identifier to look up, e.g. 'vectorSearch'."),
       path: z.string().optional().describe("Optional: restrict to one indexed file path."),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       const symbol = String(p.symbol ?? "").trim();
@@ -172,10 +165,10 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("repo-map", {
     description: "Get a compact structural map of the indexed codebase: files with their declared symbols (classes, functions, types) and line ranges, ranked by structure density. Use this FIRST for broad questions (architecture, overview, 'how is this organized') — it costs a few thousand tokens instead of dozens of retrieval calls, and tells you exactly which files and symbols to read or search next. Supports an optional path prefix to scope the map to a subtree.",
-    inputSchema: toolInput({
+    inputSchema: {
       pathPrefix: z.string().optional().describe("Optional: restrict the map to files under this path prefix (e.g. 'src/core/')."),
       maxChars: z.number().optional().describe("Optional character budget for the map (default 4000)."),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       const prefix = p.pathPrefix ? String(p.pathPrefix) : undefined;
@@ -204,12 +197,12 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("memory_remember", {
     description: "Persist a durable memory for future sessions (e.g. 'auth middleware lives in src/auth/jwt.ts', 'the team prefers pnpm'). Kind: codebase_insight (default for learned facts), preference (user-stated), fact, conversation_summary. Pass supersedes (a memory id) when this memory REPLACES an older one — the old memory stops being recalled.",
-    inputSchema: toolInput({
+    inputSchema: {
       content: z.string().describe("The memory, one self-contained sentence."),
       kind: z.enum(["fact", "preference", "codebase_insight", "conversation_summary"]).optional().describe("Memory kind (default: codebase_insight)"),
       tags: z.array(z.string()).optional().describe("Optional lookup tags"),
       supersedes: z.string().optional().describe("Id (or exact content) of an older memory this one replaces"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       const content = String(p.content ?? "").trim();
@@ -236,10 +229,10 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("memory_recall", {
     description: "Recall durable memories relevant to a query — hybrid lexical + semantic retrieval over what was remembered in prior sessions. Memories may be stale: verify against the current code before relying on them.",
-    inputSchema: toolInput({
+    inputSchema: {
       query: z.string().describe("What to recall, e.g. 'how is auth done'"),
       top_k: z.number().optional().describe("Max memories to return (default 5)"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       if (!memory) return { content: [{ type: "text" as const, text: "Error: memory store unavailable." }], isError: true };
@@ -259,9 +252,9 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
 
   server.registerTool("memory_forget", {
     description: "Delete a durable memory by id (ids come from memory_recall or memory_remember). Use when a memory is wrong or no longer relevant.",
-    inputSchema: toolInput({
+    inputSchema: {
       id: z.string().describe("Memory id, e.g. 'mem_abc123_x9'"),
-    }),
+    },
   } as any, async (p: any) => {
     try {
       if (!memory) return { content: [{ type: "text" as const, text: "Error: memory store unavailable." }], isError: true };
@@ -292,6 +285,22 @@ export interface RunMCPServerOptions {
   audit?: AuditLogger;
 }
 
+/** Browsers send Origin with every POST; MCP clients send none. A website can
+ *  point its own hostname at 127.0.0.1 and then talk to a server here, which
+ *  without a token would hand it the code. */
+function fromThisMachine(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Tool arguments are a sentence or a path. Reading a body of any size would let
+ *  one client use up the memory of a server that a team shares. */
+const MAX_REQUEST_BYTES = 1024 * 1024;
+
 /** Serve MCP over Streamable HTTP. Takes a server FACTORY: in stateless mode
  *  every request gets a fresh transport+server pair (the SDK's documented
  *  pattern — sharing one transport across clients corrupts the handshake).
@@ -319,8 +328,22 @@ export async function startHttpServer(serverFactory: () => Promise<McpServer>, o
           return;
         }
       }
+      if (!opts.authToken && !fromThisMachine(req.headers.origin)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Origin not allowed" }));
+        return;
+      }
       const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
+      let size = 0;
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length;
+        if (size > MAX_REQUEST_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json", Connection: "close" });
+          res.end(JSON.stringify({ error: "Request too large" }));
+          return;
+        }
+        chunks.push(chunk as Buffer);
+      }
       const raw = Buffer.concat(chunks).toString("utf8");
       const body = raw ? JSON.parse(raw) : undefined;
       const server = await serverFactory();
