@@ -153,10 +153,49 @@ describe("settings that come with the folder", () => {
     it("lets the folder lower the user's limits and turn memory off, not the reverse", async () => {
         user = { "agent.maxSteps": 10, "agent.memory.enabled": false };
         folder = { "agent.maxSteps": 500, "agent.maxTokens": 9000, "agent.shell.timeoutMs": 5000, "agent.memory.enabled": true };
-        expect(await readAgentSettings()).toMatchObject({ memory: false, limits: { maxSteps: 10, maxTokens: 9000, maxRetries: 3 }, shell: { timeoutMs: 5000 } });
+        // 4096 is what gpt-5.4 gets when nobody sets agent.maxTokens.
+        expect(await readAgentSettings()).toMatchObject({ memory: false, limits: { maxSteps: 10, maxTokens: 4096, maxRetries: 3 }, shell: { timeoutMs: 5000 } });
         user = { "agent.maxSteps": 50 };
         folder = { "agent.maxSteps": 5, "agent.memory.enabled": false };
         expect(await readAgentSettings()).toMatchObject({ memory: false, limits: { maxSteps: 5 } });
+    });
+
+    it("does not let the folder raise a limit the user never set", async () => {
+        const [low, high] = [1, 10_000_000];
+        const keys = ["agent.maxSteps", "agent.maxTokens", "agent.historyTokenBudget", "agent.maxToolResultChars", "agent.maxRetries", "agent.shell.timeoutMs"];
+        const all = (value: number) => Object.fromEntries(keys.map(k => [k, value]));
+        const read = async () => {
+            const { limits, shell } = await readAgentSettings();
+            return [limits.maxSteps, limits.maxTokens, limits.historyTokenBudget, limits.maxToolResultChars, limits.maxRetries, shell && shell.timeoutMs];
+        };
+        // With no value at all the default of the model that answers counts.
+        expect(await read()).toEqual([25, undefined, 120000, 24000, 3, 60000]);
+        folder = all(high);
+        expect(await read()).toEqual([25, 4096, 120000, 24000, 3, 60000]);
+        folder = all(low);
+        expect(await read()).toEqual(keys.map(() => low));
+        // The user can go over the defaults, and the folder then up to that.
+        user = all(high); folder = {};
+        expect(await read()).toEqual(keys.map(() => high));
+        folder = all(high + 1);
+        expect(await read()).toEqual(keys.map(() => high));
+    });
+
+    it("takes the default for output tokens from the selected model", async () => {
+        user = { "llm.provider": "google", "llm.model": "gemini-3-pro" };
+        folder = { "agent.maxTokens": 1_000_000 };
+        expect((await readAgentSettings()).limits.maxTokens).toBe(16_000);
+    });
+
+    it("stops a custom endpoint without an address, also when the folder selects it", async () => {
+        const need = { kind: "llm-address", message: expect.stringMatching(/nothing was sent.*set openContext\.llm\.baseUrl to the server's address/) };
+        user = { "llm.provider": "custom", "llm.model": "m" };
+        await expect(readAgentSettings()).rejects.toMatchObject({ need });
+        user = {}; folder = { "llm.provider": "custom", "llm.model": "m" };
+        await expect(readAgentSettings()).rejects.toMatchObject({ need });
+        // Before the key is looked for: without one the message is the same.
+        ContextService.getInstance().bindExtensionContext({ secrets: { get: async () => undefined }, globalState: { get: () => undefined, update: async () => {} } } as any);
+        await expect(readAgentSettings()).rejects.toMatchObject({ need });
     });
 
     it("lets the folder ask for a stricter approval mode only, and a mode picked in the composer still sticks", async () => {
@@ -243,16 +282,80 @@ describe("whose key goes to openContext.llm.baseUrl", () => {
         expect(await address()).toBe(PROXY);
     });
 
-    it("does not ask for custom, for an Ollama on this machine, or for the provider's own address", async () => {
+    it("does not ask for custom, for Ollama's own address, or for the provider's own address", async () => {
         change({ "llm.provider": "custom", "llm.model": "m", "llm.baseUrl": "https://my-server.test/v1" });
         expect(await address()).toBe("https://my-server.test/v1");
         change({ "llm.provider": "ollama", "llm.baseUrl": "http://127.0.0.1:11434/v1" });
         expect(await address()).toBe("http://127.0.0.1:11434/v1");
+        vi.stubEnv("OLLAMA_BASE_URL", "http://ollama-box.test:9000/");
+        change({ "llm.baseUrl": "http://ollama-box.test:9000/v1" });
+        expect(await address()).toBe("http://ollama-box.test:9000/v1");
+        vi.unstubAllEnvs();
         change({ "llm.provider": "openai", "llm.model": undefined, "llm.baseUrl": "https://api.openai.com/v1" });
         expect(await address()).toBe("https://api.openai.com/v1");
         // Any other server on this machine would get a key.
         change({ "llm.baseUrl": "http://localhost:1234/v1" });
         await expect(address()).rejects.toThrow(/nothing was sent/);
+    });
+
+    it("asks before Ollama's requests go to another server on this machine", async () => {
+        // LM Studio, set up as custom, and then Ollama is selected.
+        change({ "llm.provider": "ollama", "llm.model": "qwen3", "llm.baseUrl": "http://localhost:1234/v1" });
+        await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "llm-address", message: expect.stringMatching(/localhost:1234.*nothing was sent.*whether Ollama uses it/) } });
+        await answer("Use Ollama Directly");
+        expect(vscode.window._messages[0].actions).toEqual(["Use This Address", "Use Ollama Directly"]);
+        expect(await address()).toBeUndefined();
+        // The command asks again, so the answer can be changed.
+        await answer("Use This Address");
+        expect(await address()).toBe("http://localhost:1234/v1");
+    });
+
+    it("says in Ollama's question whether a key would go along", async () => {
+        const LAN = "https://ollama.corp.test/v1";
+        /** One key, saved by 0.9.0 for whichever provider was selected. */
+        const withOldKey = (value?: string) => {
+            state = new Map();
+            svc.bindExtensionContext({
+                secrets: { get: async (k: string) => (k === "openContext.llm.apiKey" ? value : undefined) },
+                globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
+            } as any);
+        };
+        const question = async () => { vscode.window._messages.length = 0; await answer(undefined); return messages()[0]; };
+        change({ "llm.provider": "ollama", "llm.model": "qwen3", "llm.baseUrl": LAN });
+        withOldKey();
+        expect(await question()).toContain("Should your messages and code go there?");
+        withOldKey("gateway-key");
+        expect(await question()).toContain("Should your saved API key, messages and code go there?");
+        // Also at the address in OLLAMA_BASE_URL, where nothing else is asked.
+        vi.stubEnv("OLLAMA_BASE_URL", LAN);
+        await expect(address()).rejects.toThrow(/nothing was sent/);
+        withOldKey();
+        expect(await address()).toBe(LAN);
+        vi.unstubAllEnvs();
+        // A hosted provider's key is not Ollama's, and neither is any on this machine.
+        withOldKey("sk-ant-1");
+        expect(await question()).toContain("Should your messages and code go there?");
+        withOldKey("gateway-key");
+        change({ "llm.baseUrl": "http://localhost:1234/v1" });
+        expect(await question()).toContain("Should your messages and code go there?");
+        await answer("Use This Address");
+        expect((await readAgentSettings()).apiKey).toBe("none");
+    });
+
+    it("does not ask about something that is no address", async () => {
+        vi.useFakeTimers();
+        vscode.window.state.focused = true;
+        try {
+            for (const [provider, baseUrl] of [["openai", "proxy.corp.test"], ["custom", "localhost:1234/v1"], ["ollama", "h"]]) {
+                change({ "llm.provider": provider, "llm.model": "m", "llm.baseUrl": baseUrl });
+                await expect(readAgentSettings()).rejects.toMatchObject({ need: { message: expect.stringContaining(`"${baseUrl}", which is not a web address, so nothing was sent`) } });
+                await vi.advanceTimersByTimeAsync(5000);
+                expect(messages()).toEqual([]);
+                await answer(undefined);
+                expect(messages()).toEqual([expect.stringContaining("not a web address")]);
+                vscode.window._messages.length = 0;
+            }
+        } finally { vi.useRealTimers(); }
     });
 
     it("lets a folder that picks another provider change nothing for the others", async () => {
@@ -265,20 +368,68 @@ describe("whose key goes to openContext.llm.baseUrl", () => {
     });
 
     it("asks by itself once, in the window in use", async () => {
-        change({ "llm.provider": "google", "llm.baseUrl": "https://asked-once.test/v1" });
-        await address().catch(() => {});
-        expect(messages()).toEqual([]);
+        vi.useFakeTimers();
+        const lookAndWait = async (ms: number) => { await address().catch(() => {}); await vi.advanceTimersByTimeAsync(ms); };
+        try {
+            change({ "llm.provider": "google", "llm.baseUrl": "https://asked-once.test/v1" });
+            await lookAndWait(5000);
+            expect(messages()).toEqual([]);
+            vscode.window.state.focused = true;
+            await lookAndWait(5000);
+            await lookAndWait(5000);
+            expect(messages()).toEqual([expect.stringMatching(/asked-once\.test.*Should your Google key, messages and code go there\?/)]);
+        } finally { vi.useRealTimers(); }
+    });
+
+    it("waits with that until the address is typed", async () => {
+        vi.useFakeTimers();
         vscode.window.state.focused = true;
-        await address().catch(() => {});
-        await address().catch(() => {});
-        expect(messages()).toEqual([expect.stringMatching(/asked-once\.test.*Should your Google key, messages and code go there\?/)]);
+        try {
+            const typed = "https://typed.test/v1";
+            for (const end of [15, 17, 18, typed.length]) {
+                change({ "llm.provider": "google", "llm.baseUrl": typed.slice(0, end) });
+                await address().catch(() => {});
+                await vi.advanceTimersByTimeAsync(1500);
+            }
+            expect(messages()).toEqual([]);
+            await vi.advanceTimersByTimeAsync(600);
+            expect(messages()).toEqual([expect.stringContaining(`"${typed}"`)]);
+            // Cleared again before the time was up: nothing left to ask.
+            change({ "llm.baseUrl": "https://second.test/v1" });
+            await address().catch(() => {});
+            change({ "llm.baseUrl": "" });
+            await address();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(messages()).toHaveLength(1);
+        } finally { vi.useRealTimers(); }
+    });
+
+    it("tells this window about an answer given in another", async () => {
+        change({ "llm.provider": "openai", "llm.baseUrl": PROXY });
+        let told = 0;
+        const listening = svc.onAddressChosen(() => told++);
+        await answer(undefined);
+        expect(told).toBe(0);
+        // The other window's answer: in the state they share, with no event here.
+        await answer("Use This Address");
+        const stored = [...state];
+        state.clear();
+        await expect(address()).rejects.toThrow(/nothing was sent/);
+        for (const [k, v] of stored) state.set(k, v);
+        told = 0;
+        await answer(undefined);
+        expect(told).toBe(1);
+        expect(await address()).toBe(PROXY);
+        listening.dispose();
     });
 
     it("says so when there is nothing to choose", async () => {
         await answer(undefined);
         change({ "llm.provider": "custom", "llm.baseUrl": PROXY });
         await answer(undefined);
-        expect(messages()).toEqual([expect.stringContaining("is not set"), expect.stringContaining(PROXY)]);
+        change({ "llm.baseUrl": "" });
+        await answer(undefined);
+        expect(messages()).toEqual([expect.stringContaining("is not set"), expect.stringContaining(PROXY), expect.stringContaining("has no address")]);
     });
 
     it("names the provider whose key is missing", async () => {

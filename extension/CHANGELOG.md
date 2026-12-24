@@ -16,6 +16,9 @@
   `openContext.llm.baseUrl`.** Switching from `custom` to `openai` used to send
   the OpenAI key to the custom server. If you use a proxy, you are asked once
   for each provider. **Open Context: Choose Model Address** changes the answer.
+  Ollama is no exception, unless the address is Ollama's own.
+- **`custom` without an address stops and says so.** It used to send its key,
+  your messages and code to OpenAI.
 - **An approval mode picked in the composer is for the open folder only.** It was
   saved for every folder, so Full auto in a throwaway checkout carried over to
   the next project. `openContext.agent.approvalMode` sets it everywhere.
@@ -34,8 +37,13 @@
 - **A folder that was never indexed says so** instead of "No results found.".
   Where only keyword search is available, the first search builds the index,
   also with `openContext.indexOnStartup` off. With that off, a keyword index is
-  kept until you run **Open Context: Index Workspace**, instead of being cleared
-  when an embedding key or Ollama turns up.
+  kept until you save an embedding key, which builds the semantic index at once,
+  or run **Open Context: Index Workspace**. It used to be cleared as soon as a
+  key or Ollama turned up.
+- **An index that `oce index` rebuilds in a terminal is picked up.** The
+  extension went on with the old one until you reloaded the window. If the new
+  one was built with other embedding settings, it is left as it is, and search
+  uses keywords until you run **Open Context: Index Workspace**.
 - **The model list offers only current models.** New defaults: Claude Opus 5.6
   for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
   Until you set `openContext.agent.maxTokens`, models that think before
@@ -46,6 +54,7 @@
 - A `custom` server on this machine, such as LM Studio, needs no API key.
 - Messages about Ollama say what to run. Model routing uses your
   `openContext.llm.baseUrl`.
+- The address of an Anthropic proxy can end in `/v1`.
 - The screenshots on the Marketplace and Open VSX pages load again.
 
 ## 0.9.0 — the agent meets you where you work

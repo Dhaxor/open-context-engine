@@ -17,7 +17,10 @@ export type KeywordReason =
   | { kind: "ollama-failed"; model: string; error: string }
   /** Nothing is missing, but a window that indexes only when asked has found a
    *  keyword index. */
-  | { kind: "not-built" };
+  | { kind: "not-built" }
+  /** Nothing is missing, but another process, such as `oce index`, has built
+   *  the index of this folder for other settings. */
+  | { kind: "rebuilt" };
 
 /** A semantic index this window can't use and left alone (see openIndex). */
 export interface KeptIndex {
@@ -56,6 +59,7 @@ function why(reason: KeywordReason): string {
     case "ollama-no-model": return `Ollama does not have the model ${reason.model}`;
     case "ollama-failed": return `Ollama could not embed a test text: ${reason.error}`;
     case "not-built": return "the semantic index of this folder is not built yet";
+    case "rebuilt": return "another process, such as oce index, rebuilt the index of this folder with other settings";
   }
 }
 
@@ -86,7 +90,7 @@ function nextStep(reason: KeywordReason): string {
   if (reason.kind === "ollama-failed") {
     return `For semantic search, ${reason.model === "nomic-embed-text" ? "solve that in Ollama" : "set openContext.embedding.model to nomic-embed-text"} or choose another embedding provider.`;
   }
-  if (reason.kind === "not-built") return 'For semantic search, run "Open Context: Index Workspace".';
+  if (reason.kind === "not-built" || reason.kind === "rebuilt") return 'For semantic search, run "Open Context: Index Workspace".';
   const fix = ollamaFix(reason);
   if (fix) return `For semantic search, ${fix}.`;
   return "For semantic search on this machine, set openContext.embedding.provider to ollama."
@@ -106,7 +110,8 @@ function semanticIndex(kept: KeptIndex): string {
 function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
   const { opensWith, change = {} } = kept;
   const otherKey = reason.kind === "no-key" && opensWith?.provider !== reason.provider;
-  const selected = otherKey ? `set ${withArticle(providerLabel(reason.provider))} API key` : ollamaFix(reason);
+  const selected = otherKey ? `set ${withArticle(providerLabel(reason.provider))} API key`
+    : reason.kind === "rebuilt" ? 'run "Open Context: Index Workspace"' : ollamaFix(reason);
   const replace = selected ? `Or ${selected}: that builds a new index in its place.` : "Semantic search with any other model builds a new index in its place.";
   if (!opensWith) return `This extension has no settings that can search it; the oce command line may. ${replace}`;
   const steps: string[] = [];
@@ -135,7 +140,7 @@ export function keywordNotice(reason: KeywordReason, kept?: KeptIndex): KeywordN
     return {
       message: `${start} ${sentence(capitalized(why(reason)))} This folder also has a ${semanticIndex(kept)}. ${useKeptIndex(reason, kept)}`,
       // Saving a key reopens the index, so offer that only when nothing else has to change first.
-      action: reason.kind === "no-key" && kept.opensWith && !kept.change ? "Set API Key" : "Choose Provider",
+      action: reason.kind === "rebuilt" ? "Index Workspace" : reason.kind === "no-key" && kept.opensWith && !kept.change ? "Set API Key" : "Choose Provider",
     };
   }
   if (reason.kind === "no-key") {
@@ -148,7 +153,7 @@ export function keywordNotice(reason: KeywordReason, kept?: KeptIndex): KeywordN
   const local = reason.kind === "local-missing" || reason.kind === "local-failed";
   return {
     message: `${start} ${sentence(capitalized(why(reason)))} ${local ? "For free semantic search on your machine, choose Ollama." : nextStep(reason)}`,
-    action: ollamaFix(reason) || reason.kind === "not-built" ? "Index Workspace" : "Choose Provider",
+    action: ollamaFix(reason) || reason.kind === "not-built" || reason.kind === "rebuilt" ? "Index Workspace" : "Choose Provider",
   };
 }
 

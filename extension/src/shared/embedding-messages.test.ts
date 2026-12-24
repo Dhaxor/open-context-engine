@@ -24,6 +24,13 @@ describe("keywordNotice", () => {
     expect(keywordNotice({ kind: "not-built" })).toMatchObject({ message: expect.stringContaining('run "Open Context: Index Workspace"'), action: "Index Workspace" });
   });
 
+  it("says that a run replaces the index another process has built", () => {
+    const { message, action } = keywordNotice({ kind: "rebuilt" }, { builtWith: "openai:text-embedding-3-small", opensWith: { provider: "openai", model: "text-embedding-3-small" }, change: { provider: "openai", model: "text-embedding-3-small" } });
+    expect(message).toContain("Another process, such as oce index, rebuilt the index of this folder with other settings. This folder also has a semantic index built with openai:text-embedding-3-small.");
+    expect(message).toContain('Or run "Open Context: Index Workspace": that builds a new index in its place.');
+    expect(action).toBe("Index Workspace");
+  });
+
   const noKey = (provider: "voyage" | "openai") => ({ kind: "no-key", provider }) as const;
 
   it("asks for the key alone only when that opens the kept index", () => {

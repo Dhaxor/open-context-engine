@@ -92,7 +92,9 @@ export class AnthropicCaller implements LLMCaller {
       tools: tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })),
       stream: true,
     };
-    const resp = await fetch(`${this.baseUrl.replace(/\/$/, "")}/v1/messages`, {
+    // Proxies give their address with or without /v1, as with Ollama.
+    const base = this.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+    const resp = await fetch(`${base}/v1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify(body),

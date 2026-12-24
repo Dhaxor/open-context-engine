@@ -35,6 +35,9 @@ const STORE_SETTINGS = [
     "openContext.autoIndex",
 ];
 
+/** Tells the index command that the extension runs it, not the user. */
+const SCHEDULED = "scheduled";
+
 /** Show the user a real, actionable error for any failure that initializes the
  *  native SQLite binding (NMV mismatch, glibc skew, wrong arch, etc.). Until
  *  v0.1.1 the startup-index catch site swallowed these with a console.error
@@ -216,7 +219,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     // settings page and Index Health carry it. `chosen`: the user just picked
     // the provider, so answer even if this was said before.
     const announceKeywordSearch = async (s: ContextStatus, chosen = false) => {
-        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown", "openContext.notBuiltNoticeShown"];
+        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown", "openContext.notBuiltNoticeShown", "openContext.rebuiltNoticeShown"];
         if (s.searchMode === "hybrid") {
             // Healthy again — re-arm so a future degraded period gets its one
             // notice instead of being suppressed forever.
@@ -226,9 +229,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             return;
         }
         const reason = s.keywordReason;
-        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : reason.kind === "not-built" ? flags[4] : flags[3];
+        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : reason.kind === "not-built" ? flags[4] : reason.kind === "rebuilt" ? flags[5] : flags[3];
         // An index of this folder that is kept is this folder's news; the rest is the machine's.
-        const memory = s.keptIndex || reason?.kind === "not-built" ? context.workspaceState : context.globalState;
+        const memory = s.keptIndex || reason?.kind === "not-built" || reason?.kind === "rebuilt" ? context.workspaceState : context.globalState;
         if (!chosen && memory.get<boolean>(flag)) return;
         if (reason) {
             await memory.update(flag, true);
@@ -258,9 +261,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         }
         void refreshStatus();
     }));
-    context.subscriptions.push(svc.onDidOpenIndex(async () => {
-        // Nothing else says it in a window without a startup run, which ends in the same two lines.
-        if (vscode.workspace.getConfiguration("openContext").get<boolean>("indexOnStartup", true)) return;
+    context.subscriptions.push(svc.onDidOpenIndex(async ({ rebuilt }) => {
+        // Nothing else says it in a window without a startup run, which ends in
+        // the same two lines, or when another process rebuilt the index since.
+        if (!rebuilt && vscode.workspace.getConfiguration("openContext").get<boolean>("indexOnStartup", true)) return;
         await refreshStatus();
         const s = await svc.getStatus();
         if (s.indexedFiles) await announceKeywordSearch(s);
@@ -277,7 +281,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         if (reindexTimer) clearTimeout(reindexTimer);
         reindexTimer = setTimeout(() => {
             reindexTimer = undefined;
-            void vscode.commands.executeCommand("openContext.indexWorkspace");
+            void vscode.commands.executeCommand("openContext.indexWorkspace", SCHEDULED);
         }, 1500);
     };
     context.subscriptions.push({ dispose: () => { if (reindexTimer) clearTimeout(reindexTimer); } });
@@ -344,9 +348,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     };
 
     context.subscriptions.push(
-        vscode.commands.registerCommand("openContext.indexWorkspace", async () => {
+        vscode.commands.registerCommand("openContext.indexWorkspace", async (by?: unknown) => {
             await runIndex("Indexing workspace...", async (progress, token, rebase) => {
-                if (await svc.closeForSemanticRun()) {
+                if (await svc.closeForSemanticRun(by !== SCHEDULED)) {
                     rebase();
                     await restartWatching();
                 }
@@ -388,7 +392,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                     throw new Error(`Current file is not under the indexed workspace: ${root}`);
                 }
                 const content = await vscode.workspace.fs.readFile(fileUri);
-                const r = await ctx.addFiles([{ path: filePath, contents: new TextDecoder().decode(content) }]);
+                const r = await svc.write(index => index.addFiles([{ path: filePath, contents: new TextDecoder().decode(content) }]));
                 if (r.failed?.length) {
                     vscode.window.showWarningMessage(`Failed to embed ${filePath}: ${svc.explainError(r.failedReason ?? "embedding error")} — it will be retried on the next index.`);
                 } else {
@@ -404,8 +408,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             const indexedPath = item?.file?.path ?? item?.path;
             if (!indexedPath) return;
             try {
-                const ctx = await svc.getContext();
-                await ctx.removeFromIndex([indexedPath]);
+                await svc.write(index => index.removeFromIndex([indexedPath]));
                 vscode.window.showInformationMessage(`Removed: ${indexedPath}`);
                 treeProvider.refresh();
             } catch (err: any) {

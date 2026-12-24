@@ -104,6 +104,7 @@ export class TraceHost implements vscode.Disposable {
     private parallel = false;
     private disposables: vscode.Disposable[] = [];
     private refreshing: Promise<void> | null = null;
+    private refreshAgain = false;
     /** One memory store per repository root, shared by every session in it. */
     private memoryStores = new Map<string, SessionMemory>();
     /** Connected MCP hubs by config digest. A hub stays open while any built
@@ -137,6 +138,8 @@ export class TraceHost implements vscode.Disposable {
         }
         this.disposables.push(
             ContextService.getInstance().onAddressChosen(() => { this.stateEmitter.fire(); void this.refresh(); }),
+            // What the setup card asks for may have been done in another window.
+            vscode.window.onDidChangeWindowState(({ focused }) => { if (focused && this.setupNeed) void this.refresh(); }),
             vscode.workspace.onDidChangeConfiguration(e => {
                 if (!e.affectsConfiguration("openContext")) return;
                 // The mode is live state, not part of a stack's fingerprint:
@@ -766,15 +769,21 @@ export class TraceHost implements vscode.Disposable {
     /** Settings changed: rebuild idle sessions now; a running one is rebuilt
      *  before its next turn (sessionForTurn checks). */
     private async refresh(): Promise<void> {
+        // One setup is several changes. The last can come while the one before
+        // is being looked at, and the setup card would go on without it.
+        this.refreshAgain = true;
         if (this.refreshing) return this.refreshing;
         this.refreshing = (async () => {
             try {
-                if (!this.registry) {
-                    // A key just saved may clear the setup gate.
-                    if (this.setupNeed) await this.ready().catch(() => {});
-                    return;
+                while (this.refreshAgain) {
+                    this.refreshAgain = false;
+                    if (this.registry) {
+                        for (const id of [...this.builds.keys()]) await this.rebuildIfStale(id).catch(() => {});
+                    } else if (this.setupNeed) {
+                        // A key just saved may clear the setup gate.
+                        await this.ready().catch(() => {});
+                    }
                 }
-                for (const id of [...this.builds.keys()]) await this.rebuildIfStale(id).catch(() => {});
             } finally {
                 this.refreshing = null;
             }

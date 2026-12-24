@@ -2,12 +2,13 @@ import { createHash } from "crypto";
 import * as vscode from "vscode";
 import type { ApprovalMode } from "../../../src/agent/permissions";
 import { isLoopback } from "../../../src/agent/presets";
+import { defaultMaxTokens } from "../../../src/agent/providers";
 import type { LLMProvider } from "../../../src/agent/types";
 import type { McpServerConfig } from "../../../src/agent/mcp-client";
-import { canonicalUrl, ownAddress, printable, projectMayUse } from "../../../src/cli/base-url";
+import { canonicalUrl, ownAddress, printable } from "../../../src/cli/base-url";
 import { loadUserMcpServers } from "../../../src/cli/config-file";
 import { ContextService } from "../services/ContextService";
-import { defaultModelFor, folderSetting, llmProviderLabel, resolveLLMModel, userSetting } from "../shared/model-settings";
+import { defaultModelFor, explicitSetting, folderSetting, llmProviderLabel, resolveLLMModel, userSetting } from "../shared/model-settings";
 import type { SetupNeed } from "./protocol";
 
 const MODES: ApprovalMode[] = ["suggest", "auto-edit", "full-auto"];
@@ -68,14 +69,14 @@ export async function readAgentSettings(): Promise<AgentSettings> {
             message: `This folder's settings set openContext.llm.baseUrl to ${shown(folderUrl)}. Your API key and code go to that address, so only your user settings can choose it. Nothing was sent. If you trust the address, set it in your user settings. If not, remove it from .vscode/settings.json (or the .code-workspace file).`,
         });
     }
-    const baseUrl = addressFor(provider, userUrl);
+    const baseUrl = await addressFor(provider, userUrl);
     // Ollama and a custom server on this machine need no key; the SDK just wants a non-empty string.
     const keyless = provider === "ollama" || (provider === "custom" && isLoopback(baseUrl));
     const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (keyless ? "none" : "");
     if (!apiKey) throw new SetupError({ kind: "llm-key", message: missingKeyMessage(provider) });
 
     const { enabled: shellEnabled, sandbox: shellSandbox, allowlist: shellAllowlist } = shellSettings();
-    const shellTimeoutMs = limit(cfg, "agent.shell.timeoutMs") ?? 60000;
+    const shellTimeoutMs = limit(cfg, "agent.shell.timeoutMs", 60000);
     const webSearch = allowed(cfg, "agent.webSearch.enabled");
     const webSearchKey = webSearch ? await svc.getWebSearchApiKey() : undefined;
     const routing = {
@@ -84,13 +85,13 @@ export async function readAgentSettings(): Promise<AgentSettings> {
         reasoningModel: cfg.get<string>("agent.routing.reasoningModel", ""),
     };
     const limits = {
-        maxSteps: limit(cfg, "agent.maxSteps") ?? 25,
-        // Only what the user set: the right default depends on the model
-        // (defaultMaxTokens), and routing can pick a different one per query.
-        maxTokens: limit(cfg, "agent.maxTokens"),
-        historyTokenBudget: limit(cfg, "agent.historyTokenBudget") ?? 120000,
-        maxToolResultChars: limit(cfg, "agent.maxToolResultChars") ?? 24000,
-        maxRetries: limit(cfg, "agent.maxRetries") ?? 3,
+        maxSteps: limit(cfg, "agent.maxSteps", 25),
+        // Only when someone set it: the right default depends on the model,
+        // and routing can pick a different one per query.
+        maxTokens: explicitSetting<unknown>(cfg, "agent.maxTokens") === undefined ? undefined : limit(cfg, "agent.maxTokens", defaultMaxTokens(model)),
+        historyTokenBudget: limit(cfg, "agent.historyTokenBudget", 120000),
+        maxToolResultChars: limit(cfg, "agent.maxToolResultChars", 24000),
+        maxRetries: limit(cfg, "agent.maxRetries", 3),
     };
     const includeEdits = allowed(cfg, "agent.allowEdits");
     const memory = memoryEnabled();
@@ -145,10 +146,10 @@ export function memoryEnabled(): boolean {
     return allowed(vscode.workspace.getConfiguration("openContext"), "agent.memory.enabled");
 }
 
-/** A limit someone set. The folder's counts unless the user set a lower one. */
-function limit(cfg: vscode.WorkspaceConfiguration, key: string): number | undefined {
-    const set = [userSetting<unknown>(cfg, key), folderSetting<unknown>(cfg, key)].filter((n): n is number => typeof n === "number");
-    return set.length ? Math.min(...set) : undefined;
+/** The user's limit, or the default without one. The folder can only lower it. */
+function limit(cfg: vscode.WorkspaceConfiguration, key: string, otherwise: number): number {
+    const [user, folder] = [userSetting<unknown>(cfg, key), folderSetting<unknown>(cfg, key)].map(n => (typeof n === "number" ? n : undefined));
+    return Math.min(user ?? otherwise, folder ?? Infinity);
 }
 
 /** What the agent's shell may do. The folder's own settings can only take away. */
@@ -195,14 +196,57 @@ export async function saveApprovalMode(mode: ApprovalMode): Promise<void> {
 }
 
 /** Whether `provider` uses this address of the user's without being asked:
- *  custom has no other, and an Ollama on this machine sends nothing away. */
-function usesUnasked(provider: LLMProvider, url: string): boolean {
+ *  custom has no other, and it may be the provider's own. */
+async function usesUnasked(provider: LLMProvider, url: string): Promise<boolean> {
     const address = canonicalUrl(url);
-    return provider === "custom" || (!!address && projectMayUse(provider, address));
+    if (provider !== "ollama") return provider === "custom" || (!!address && address === ownAddress(provider));
+    if (!address) return false;
+    // Another server on this machine can be anything, such as an LM Studio
+    // that was set up as custom.
+    if (isLoopback(address) && new URL(address).port === "11434") return true;
+    const server = (u: unknown) => canonicalUrl(u)?.replace(/\/v1$/, "");
+    // Ollama needs no key, so if an old one would go along, the user should know.
+    return server(address) === server(process.env.OLLAMA_BASE_URL) && !(await ContextService.getInstance().usesOldLLMApiKey(provider));
 }
 
-/** The questions this window has asked by itself. */
+/** Why no request can go out with this address, and what to do about it. */
+function addressProblem(provider: LLMProvider, url: string | undefined): string | undefined {
+    if (url && !canonicalUrl(url)) {
+        return `openContext.llm.baseUrl is ${shown(url)}, which is not a web address, so nothing was sent. Write it in full, such as http://localhost:1234/v1${provider === "custom" ? "" : `, or clear it to use ${llmProviderLabel(provider)} directly`}.`;
+    }
+    // Without one the client would go to OpenAI, with the custom server's key.
+    if (!url && provider === "custom") return "The custom endpoint has no address, so nothing was sent. In your user settings, set openContext.llm.baseUrl to the server's address, such as http://localhost:1234/v1.";
+    return undefined;
+}
+
+/** The provider and address that are set now, whether there is something to
+ *  ask about them, and a name for the question. */
+async function addressNow(): Promise<{ provider: LLMProvider; url: string | undefined; open: boolean; question: string }> {
+    const cfg = vscode.workspace.getConfiguration("openContext");
+    const provider = cfg.get<LLMProvider>("llm.provider", "openai");
+    const url = userSetting(cfg, "llm.baseUrl");
+    const open = !!url && !addressProblem(provider, url) && !(await usesUnasked(provider, url)) && ContextService.getInstance().usesAddress(provider, url) === undefined;
+    return { provider, url, open, question: questionOf(provider, url) };
+}
+
+const questionOf = (provider: LLMProvider, url: string | undefined) => `${provider} ${url}`;
+
+/** The questions this window has asked. */
 const asked = new Set<string>();
+let toAsk: { question: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
+/** Asks by itself, once for each question and only in the window in use. Not at
+ *  once: the Settings editor saves an address while it is being typed. */
+function askSoon(question: string): void {
+    if (!vscode.window.state.focused || asked.has(question) || toAsk?.question === question) return;
+    clearTimeout(toAsk?.timer);
+    const timer = setTimeout(async () => {
+        toAsk = undefined;
+        const now = await addressNow();
+        if (now.open && now.question === question && !asked.has(question) && vscode.window.state.focused) void chooseAddress();
+    }, 2000);
+    toAsk = { question, timer };
+}
 
 /**
  * openContext.llm.baseUrl, if `provider` is to use it. The one setting serves
@@ -211,15 +255,13 @@ const asked = new Set<string>();
  * server this provider's key, and going around it could bypass a proxy. So the
  * user says, once for each address and provider.
  */
-function addressFor(provider: LLMProvider, url: string | undefined): string | undefined {
-    if (!url || usesUnasked(provider, url)) return url || undefined;
+async function addressFor(provider: LLMProvider, url: string | undefined): Promise<string | undefined> {
+    const problem = addressProblem(provider, url);
+    if (problem) throw new SetupError({ kind: "llm-address", message: problem });
+    if (!url || await usesUnasked(provider, url)) return url || undefined;
     const uses = ContextService.getInstance().usesAddress(provider, url);
     if (uses !== undefined) return uses ? url : undefined;
-    const question = `${provider} ${url}`;
-    if (vscode.window.state.focused && !asked.has(question)) {
-        asked.add(question);
-        void chooseAddress();
-    }
+    askSoon(questionOf(provider, url));
     const label = llmProviderLabel(provider);
     throw new SetupError({
         kind: "llm-address",
@@ -229,18 +271,27 @@ function addressFor(provider: LLMProvider, url: string | undefined): string | un
 
 /** Asks whether the selected provider uses openContext.llm.baseUrl, and remembers the answer. */
 export async function chooseAddress(): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("openContext");
-    const provider = cfg.get<LLMProvider>("llm.provider", "openai");
-    const url = userSetting(cfg, "llm.baseUrl");
+    const svc = ContextService.getInstance();
+    const { provider, url, question } = await addressNow();
     const label = llmProviderLabel(provider);
-    if (!url || usesUnasked(provider, url)) {
+    const problem = addressProblem(provider, url);
+    if (problem) {
+        if (await vscode.window.showWarningMessage(problem, "Open Setting")) await vscode.commands.executeCommand("workbench.action.openSettings", "openContext.llm.baseUrl");
+        return;
+    }
+    if (!url || await usesUnasked(provider, url)) {
         void vscode.window.showInformationMessage(url ? `${label} uses ${shown(url)}, as set in openContext.llm.baseUrl.` : `openContext.llm.baseUrl is not set, so ${label} is used directly.`);
         return;
     }
+    asked.add(question);
+    // It may have been given in another window: then this one's setup card does
+    // not know yet, and saving it again tells it.
+    const answer = svc.usesAddress(provider, url);
+    if (answer !== undefined) await svc.setUsesAddress(provider, url, answer);
     const here = "Use This Address", direct = `Use ${label} Directly`;
-    const what = provider === "ollama" ? "your messages and code" : `your ${label} key, messages and code`;
-    const pick = await vscode.window.showWarningMessage(`openContext.llm.baseUrl is ${shown(url)}. Should ${what} go there?`, here, direct);
-    if (pick) await ContextService.getInstance().setUsesAddress(provider, url, pick === here);
+    const key = provider !== "ollama" ? `${label} key, ` : await svc.hasLLMApiKey(provider) ? "saved API key, " : "";
+    const pick = await vscode.window.showWarningMessage(`openContext.llm.baseUrl is ${shown(url)}. Should your ${key}messages and code go there?`, here, direct);
+    if (pick) await svc.setUsesAddress(provider, url, pick === here);
 }
 
 /** An address for a message. "https://api.openai.com@evil.test" is a server called evil.test. */

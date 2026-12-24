@@ -139,7 +139,7 @@ nothing is sent. There is no telemetry.
 |---|---|---|
 | `openContext.llm.provider` | `openai` | `openai`, `anthropic`, `google`, `ollama`, or `custom` |
 | `openContext.embedding.provider` | `voyage` | `voyage`, `openai`, `ollama`, or `local`. Search works by keyword until it is set up |
-| `openContext.llm.baseUrl` | | Address of the `custom` endpoint, or of a proxy for another provider: the agent asks once whether that provider uses it. User settings only: if a folder names a different one, the agent stops and says so |
+| `openContext.llm.baseUrl` | | Full address of the `custom` endpoint, such as `http://localhost:1234/v1`, or of a proxy for another provider: the agent asks once whether that provider uses it. User settings only: if a folder names a different one, the agent stops and says so |
 | `openContext.agent.approvalMode` | `auto-edit` | `suggest` (ask first), `auto-edit`, or `full-auto`. Picking a mode in the composer overrides this for the open folder. A folder's settings can only make it stricter |
 | `openContext.agent.allowEdits` | `true` | Lets the agent edit, create and delete files. A folder's settings can turn this off, not on |
 | `openContext.agent.shell.enabled` | `true` | Lets the agent run commands (they ask first outside Full auto). A folder's settings can turn this off, not on |

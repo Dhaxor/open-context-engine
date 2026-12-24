@@ -141,10 +141,10 @@ export function wireModelKeysForm(opts: ModelKeysFormOptions): ModelKeysFormCont
     }
     // Only when it changed: writing it anyway would pin llm.model in the
     // user's settings on a save that was only meant to store a key.
-    if (uiProvider !== savedProvider || model !== savedModel) {
-      opts.post({ type: "setLLMSelection", provider: uiProvider, model });
-    }
-    if (isCustom) opts.post({ type: "setLLMBaseUrl", baseUrl: baseUrl?.value.trim() || "" });
+    const selection = uiProvider !== savedProvider || model !== savedModel ? { provider: uiProvider, model } : {};
+    // The address goes with it: on its own it would be the old provider's.
+    const address = isCustom ? { baseUrl: baseUrl!.value.trim() } : {};
+    if (Object.keys({ ...selection, ...address }).length) opts.post({ type: "setLLMSelection", ...selection, ...address });
     if (apiKey?.value) {
       opts.post({ type: "saveLLMKey", provider: uiProvider, apiKey: apiKey.value });
       apiKey.value = "";

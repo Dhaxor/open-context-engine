@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { GoogleCaller, contextWindowFor, defaultMaxTokens } from "./providers";
+import { AnthropicCaller, GoogleCaller, contextWindowFor, defaultMaxTokens } from "./providers";
 import { ContextAgent } from "./agent";
 import { AgentMessage } from "./types";
 
@@ -11,6 +11,19 @@ function sse(events: unknown[]): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("AnthropicCaller", () => {
+  it.each([
+    [undefined, "https://api.anthropic.com"], ["https://proxy.test", "https://proxy.test"],
+    ["https://proxy.test/v1", "https://proxy.test"], ["https://proxy.test/v1/", "https://proxy.test"],
+    ["https://proxy.test/v1/anthropic", "https://proxy.test/v1/anthropic"],
+  ])("finds the messages endpoint at %s", async (address, base) => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: any) => { urls.push(String(url)); return sse([{ type: "message_stop" }]); });
+    await new AnthropicCaller("claude-sonnet-5", "ak", address).call([{ role: "user", content: "hi" }], [], "system");
+    expect(urls).toEqual([`${base}/v1/messages`]);
+  });
 });
 
 describe("GoogleCaller", () => {

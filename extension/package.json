@@ -498,7 +498,7 @@
         "openContext.llm.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom uses (e.g. https://openrouter.ai/api/v1). It can also be a proxy for another provider: the agent asks once whether that provider uses it. User settings only: your API key and code go there, so a folder cannot choose it.",
+          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom needs, in full (e.g. https://openrouter.ai/api/v1 or http://localhost:1234/v1). It can also be a proxy for another provider: the agent asks once whether that provider uses it. User settings only: your API key and code go there, so a folder cannot choose it.",
           "order": 5.5
         },
         "openContext.llm.apiKey": {
@@ -526,27 +526,27 @@
         "openContext.agent.maxSteps": {
           "type": "number",
           "default": 25,
-          "description": "Maximum tool-use steps per agent turn"
+          "description": "Maximum tool-use steps per agent turn. A folder's settings can only lower it."
         },
         "openContext.agent.maxTokens": {
           "type": "number",
           "default": 4096,
-          "description": "Maximum output tokens per model call. Until you set it, models that think before answering get 16000."
+          "description": "Maximum output tokens per model call. Until you set it, models that think before answering get 16000. A folder's settings can only lower it."
         },
         "openContext.agent.historyTokenBudget": {
           "type": "number",
           "default": 120000,
-          "description": "Approximate token budget for conversation history; older messages are compacted when exceeded"
+          "description": "Approximate token budget for conversation history; older messages are compacted when exceeded. A folder's settings can only lower it."
         },
         "openContext.agent.maxToolResultChars": {
           "type": "number",
           "default": 24000,
-          "description": "Maximum characters from a tool result kept in history (longer results are truncated with a marker)"
+          "description": "Maximum characters from a tool result kept in history (longer results are truncated with a marker). A folder's settings can only lower it."
         },
         "openContext.agent.maxRetries": {
           "type": "number",
           "default": 3,
-          "description": "Maximum retries on transient LLM errors (429, 5xx, network)"
+          "description": "Maximum retries on transient LLM errors (429, 5xx, network). A folder's settings can only lower it."
         },
         "openContext.agent.allowEdits": {
           "type": "boolean",
@@ -574,7 +574,7 @@
         "openContext.agent.shell.timeoutMs": {
           "type": "number",
           "default": 60000,
-          "description": "Default timeout for each shell command in milliseconds (1000..300000)"
+          "description": "Default timeout for each shell command in milliseconds (1000..300000). A folder's settings can only lower it."
         },
         "openContext.agent.audit.enabled": {
           "type": "boolean",
