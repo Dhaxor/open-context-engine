@@ -327,6 +327,31 @@ describe("SqliteStore read-only opens never destroy the index", () => {
     original.close();
   });
 
+  it.each([
+    ["an incremental index would skip every file", ""],
+    ["a full index already emptied it", "DELETE FROM chunks; DELETE FROM files;"],
+  ])("repairs an index that lost its vectors to an older version (%s)", async (_state, then) => {
+    const dir = await seeded(4);
+    const damaged = new SqliteStore(dir, 4);
+    await damaged.initialize();
+    // What a read-only open at another dimension did, up to 0.9.0.
+    (damaged as any).db.exec(`DROP TABLE chunks_vec; DROP TABLE chunks_fts; CREATE VIRTUAL TABLE chunks_vec USING vec0(embedding float[8] distance_metric=cosine); ${then}`);
+    damaged.close();
+
+    const reader = new SqliteStore(dir, 4, { readOnly: true });
+    await reader.initialize();
+    expect(reader.getStaleReason()).toContain("lost its vectors");
+    reader.close();
+
+    const writer = new SqliteStore(dir, 4);
+    await writer.initialize();
+    expect(writer.getFileCount()).toBe(0);
+    writer.add(makeChunk("alpha", { vector: makeVec(1, 4) }));
+    expect(writer.vectorSearch(makeVec(1, 4), 5)).toHaveLength(1);
+    expect(writer.bm25Search("alpha", 5)).toHaveLength(1);
+    writer.close();
+  });
+
   it("still rebuilds on a normal (writable) open", async () => {
     const dir = await seeded(4);
     const writer = new SqliteStore(dir, 8);

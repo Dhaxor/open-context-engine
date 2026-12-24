@@ -310,6 +310,23 @@ export class SqliteStore {
     }
   }
 
+  /**
+   * Whether a vector index has chunks but not one vector, or a vector table of
+   * the wrong size under metadata that matches. add() writes chunk and vector
+   * together, so this is damage: up to 0.9.0, a read-only open with another
+   * provider dropped the vectors and recreated the table for that provider.
+   * Nothing repairs it later. An incremental index finds every file up to
+   * date, and a full one cannot insert into the table.
+   */
+  private hasLostVectors(): boolean {
+    if (!this._vectorAvailable || this.getMeta("vector_state") === "fts-only") return false;
+    const table = this.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'chunks_vec'").get() as { sql: string } | undefined;
+    const dim = table && /float\[(\d+)\]/i.exec(table.sql)?.[1];
+    if (dim && Number(dim) !== this.expectedDim) return true;
+    if (!this.hasIndexedChunks()) return false;
+    return !table || this.db.prepare("SELECT 1 FROM chunks_vec LIMIT 1").get() === undefined;
+  }
+
   /** True when the persisted index was built in a different vector/keyword
    *  mode than this runtime provides. Pre-feature DBs have no vector_state
    *  key — they were necessarily vector-built, so default them to "vec". */
@@ -379,7 +396,8 @@ export class SqliteStore {
     const storedModel = this.getMeta("embedding_model");
     const model = this.opts.embeddingModel;
     const modelChanged = this._vectorAvailable && storedModel != null && model != null && storedModel !== model;
-    const needsReindex = dimChanged || schemaChanged || modelChanged;
+    const vectorsLost = this.hasLostVectors();
+    const needsReindex = dimChanged || schemaChanged || modelChanged || vectorsLost;
     if (needsReindex && !this.opts.readOnly) {
       // The vector/FTS layout or embedding space changed — drop the derived
       // indexes so they can be recreated with the new definition. chunks_vec
@@ -419,7 +437,9 @@ export class SqliteStore {
         ? `embedding dimension changed from ${Number(storedDim)} to ${this.expectedDim}`
         : modelChanged
           ? `embedding model changed from ${storedModel} to ${model}`
-          : `store schema upgraded from v${storedSchema} to v${SCHEMA_VERSION}`;
+          : schemaChanged
+            ? `store schema upgraded from v${storedSchema} to v${SCHEMA_VERSION}`
+            : "index has lost its vectors";
       if (this.opts.readOnly) {
         // Report the mismatch and leave the data alone. Stamping the new meta
         // here would be worse than the wipe: it would claim the store matches
