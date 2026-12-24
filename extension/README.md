@@ -115,7 +115,7 @@ indexed, and Debug Retrieval shows why a query ranked what it did.
    and reload the window. Until the provider you choose is ready, search works
    by keyword.
 
-Keys are kept in VS Code's SecretStorage.
+Keys are kept in VS Code's SecretStorage, one for each provider.
 
 ## Requirements
 
@@ -138,10 +138,11 @@ nothing is sent. There is no telemetry.
 |---|---|---|
 | `openContext.llm.provider` | `openai` | `openai`, `anthropic`, `google`, `ollama`, or `custom` |
 | `openContext.embedding.provider` | `voyage` | `voyage`, `openai`, `ollama`, or `local`. Search works by keyword until it is set up |
-| `openContext.agent.approvalMode` | `auto-edit` | `suggest` (ask first), `auto-edit`, or `full-auto` |
+| `openContext.llm.baseUrl` | | Address of the `custom` endpoint, or of a proxy for the provider that is selected when you set it; no other provider uses it. User settings only: if a folder names a different one, the agent stops and says so |
+| `openContext.agent.approvalMode` | `auto-edit` | `suggest` (ask first), `auto-edit`, or `full-auto`. A folder's settings can only make it stricter |
 | `openContext.agent.allowEdits` | `true` | Lets the agent edit, create and delete files |
-| `openContext.agent.shell.enabled` | `true` | Lets the agent run commands (they ask first outside Full auto) |
-| `openContext.agent.shell.sandbox` | `true` | Runs agent commands under the OS sandbox |
+| `openContext.agent.shell.enabled` | `true` | Lets the agent run commands (they ask first outside Full auto). A folder's settings can turn this off, not on |
+| `openContext.agent.shell.sandbox` | `true` | Runs agent commands under the OS sandbox. A folder's settings can turn this on, not off |
 | `openContext.agent.memory.enabled` | `true` | Remembers codebase insights across sessions |
 | `openContext.agent.mcpServers` | `{}` | MCP servers whose tools the agent can use (user settings only) |
 | `openContext.agent.notifications.enabled` | `true` | Tells you when a session you are not watching finishes or needs you |
