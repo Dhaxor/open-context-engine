@@ -167,6 +167,48 @@ describe("oce agent when the provider has no such model", () => {
   });
 });
 
+describe("whose key the agent sends to Groq's address", () => {
+  const groq = "https://api.groq.com/openai/v1";
+  let sent: { url: string; key: string | null; model: string }[];
+  beforeEach(() => {
+    sent = [];
+    vi.stubEnv("OCE_CONFIG_DIR", path.join(dir, "user-config"));
+    vi.stubEnv("OLLAMA_BASE_URL", "");
+    vi.stubEnv("OPENAI_API_KEY", "k-openai");
+    vi.stubEnv("GROQ_API_KEY", "k-groq");
+    vi.stubGlobal("fetch", async (url: any, init: any) => {
+      sent.push({ url: String(url), key: new Headers(init.headers).get("authorization"), model: JSON.parse(init.body).model });
+      return new Response("no", { status: 401 });
+    });
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+  const ask = async (llm: object, ...flags: string[]) => {
+    fs.mkdirSync(path.join(dir, "user-config"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "user-config", "config.json"), JSON.stringify({ llm }));
+    await expect(run("agent", "--print", "hi", "-w", dir, "--embedding-provider", "none", "--no-mcp", ...flags)).rejects.toThrow();
+    return sent[0];
+  };
+  const toGroq = (key: string, model: string) => ({ url: `${groq}/chat/completions`, key: `Bearer ${key}`, model });
+
+  it.each([
+    ["no config", {}, "openai/gpt-oss-120b"],
+    ["OpenAI in the config", { provider: "openai", model: "gpt-5.4" }, "openai/gpt-oss-120b"],
+    ["what setup -p groq saved", { provider: "custom", model: "mine", baseUrl: groq }, "mine"],
+    ["groq by name", { provider: "groq", model: "mine" }, "mine"],
+  ])("is Groq's with --llm-base-url and %s", async (_, llm, model) => {
+    expect(await ask(llm, "--llm-base-url", groq)).toEqual(toGroq("k-groq", model));
+  });
+
+  it("is Groq's when the config spells the address in capitals", async () => {
+    expect(await ask({ model: "mine", baseUrl: "https://API.GROQ.com/openai/v1" })).toMatchObject({ key: "Bearer k-groq", model: "mine" });
+  });
+
+  it("is that of the provider named with -p", async () => {
+    expect(await ask({}, "-p", "openai", "--llm-model", "m", "--llm-base-url", groq)).toEqual(toGroq("k-openai", "m"));
+  });
+});
+
 describe("oce review, as the GitHub Action runs it", () => {
   afterEach(() => vi.unstubAllEnvs());
 

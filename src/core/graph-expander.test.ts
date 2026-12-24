@@ -323,6 +323,51 @@ export function readRows(text: string) {
     expect(expand(method)).toEqual([]);
   });
 
+  it.each([
+    ["TypeScript", { "impl.ts": "export function load(id: string) {\n  return id;\n}\n",
+      "api.ts": 'export { load } from "./impl";\n\nexport class Client {\n  load(id: string) {\n    return id;\n  }\n}\n',
+      "job.ts": 'import { load } from "./api";\n\nexport function run() {\n  return load("x");\n}\n' }],
+    ["TypeScript's export *", { "impl.ts": "export function load(id: string) {\n  return id;\n}\n",
+      "api.ts": 'export * from "./impl";\n\nexport class Client {\n  load(id: string) {\n    return id;\n  }\n}\n',
+      "job.ts": 'import { load } from "./api";\n\nexport function run() {\n  return load("x");\n}\n' }],
+    ["Python", { "impl.py": "def load(id):\n    return id\n",
+      "api.py": "from impl import load\n\n\nclass Client:\n    def load(self, id):\n        return id\n",
+      "job.py": "from api import load\n\n\ndef run():\n    return load('x')\n" }],
+  ])("takes the function that a file passes on, not a method with its name (%s)", async (_, files) => {
+    for (const [name, code] of Object.entries(files)) write(name, code);
+    await ctx.indexWorkspace();
+    const [impl, api] = Object.keys(files);
+    expect(neighbours("run")).toEqual({ [impl]: `calls ${impl}:load` });
+    const method = ctx.getStore().getChunksBySymbol("load", 1, api)[0];
+    expect(method.parentSymbol).toBe("Client");
+    expect(new GraphExpander(new CodeGraph(ctx.getStore()), ctx.getStore()).expand([{ chunk: method, score: 1 }], "").reasons.size).toBe(0);
+  });
+
+  it("does not take a method in an interface for a call", async () => {
+    write("impl.ts", "export function load(): number {\n  return 1;\n}\n");
+    write("iface.ts", 'import { load } from "./impl";\n\nexport interface Store {\n  load(): number;\n  load?<T>(id: T): number;\n}\n\nexport type Loader = {\n  load(): number;\n};\n\nexport function direct() {\n  return load();\n}\n');
+    await ctx.indexWorkspace();
+    expect(neighbours("load")).toEqual({ "iface.ts": "iface.ts:direct calls this" });
+    expect(neighbours("Store")).toEqual({});
+    expect(neighbours("Loader")).toEqual({});
+  });
+
+  it.each([
+    ["py", "def run_a():\n    return 'a'\n", "def run_b():\n    return 'b'\n",
+      "from b import run_b as run\n\n\ndef first():\n    from a import run_a as run\n    return run()\n\n\ndef second():\n    return run()\n"],
+    ["ts", "export function run_a() {\n  return 'a';\n}\n", "export function run_b() {\n  return 'b';\n}\n",
+      'import { run_b as run } from "./b";\n\nexport async function first() {\n  const { run_a: run } = await import("./a");\n  return run();\n}\n\nexport function second() {\n  return run();\n}\n'],
+  ])("counts an import inside a function for that function only (.%s)", async (ext, a, b, main) => {
+    write(`a.${ext}`, a);
+    write(`b.${ext}`, b);
+    write(`main.${ext}`, main);
+    await ctx.indexWorkspace();
+    expect(neighbours("first")).toEqual({ [`a.${ext}`]: `calls a.${ext}:run_a` });
+    expect(neighbours("second")).toEqual({ [`b.${ext}`]: `calls b.${ext}:run_b` });
+    expect(neighbours("run_a")).toEqual({ [`main.${ext}`]: `main.${ext}:first calls this` });
+    expect(neighbours("run_b")).toEqual({ [`main.${ext}`]: `main.${ext}:second calls this` });
+  });
+
   it("does not take the definition of a method for a call of an import with its name", async () => {
     write("tax.ts", "export function tax(n: number) {\n  return n;\n}\n");
     write("cart.ts", 'import { tax } from "./tax";\n\nexport class Cart {\n  tax(n: number) {\n    return n;\n  }\n  total(n: number) {\n    return tax(n);\n  }\n}\n');

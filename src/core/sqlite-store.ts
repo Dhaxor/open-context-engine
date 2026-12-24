@@ -1225,26 +1225,26 @@ export class SqliteStore {
     if (!edges.length) return;
     this.addImportColumns();
     const stmt = this.db.prepare(`
-      INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol)
-      VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol)
+      INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol, import_within)
+      VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol, @within)
     `);
     for (const e of edges) {
       stmt.run({
         source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, target: e.targetPath, targetSymbol: e.targetSymbol ?? null,
-        kind: e.kind, confidence: e.confidence,
+        kind: e.kind, confidence: e.confidence, within: e.within?.join("-") ?? null,
       });
       this.unresolved.add(e.sourcePath);
     }
   }
 
-  /** What an edge said before resolveGraphTargets. 0.9.0 has no such columns, and leaves them empty. */
+  /** What an edge said before resolveGraphTargets, and GraphEdge.within. 0.9.0 has no such columns, and leaves them empty. */
   private addImportColumns(): void {
     for (const column of this.missingImportColumns()) this.db.exec(`ALTER TABLE graph_edges ADD COLUMN ${column} TEXT`);
   }
 
   private missingImportColumns(): string[] {
     const has = new Set((this.db.pragma("table_info(graph_edges)") as { name: string }[]).map(c => c.name));
-    return ["import_path", "import_symbol"].filter(column => !has.has(column));
+    return ["import_path", "import_symbol", "import_within"].filter(column => !has.has(column));
   }
 
   /**
@@ -1430,6 +1430,7 @@ function rowToEdge(r: any): GraphEdge {
     targetSymbol: r.target_symbol ?? undefined,
     kind: r.kind,
     confidence: r.confidence,
+    ...(r.import_within ? { within: r.import_within.split("-").map(Number) } : {}),
   };
 }
 

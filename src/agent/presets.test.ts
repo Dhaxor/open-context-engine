@@ -1,4 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { execFileSync } from "child_process";
+import * as fs from "fs";
+import * as path from "path";
+import { pathToFileURL } from "url";
 import {
   PROVIDER_PRESETS, checkReady, findPreset, freePresets, keyFor, presetForEndpoint, resolveProvider,
 } from "./presets";
@@ -16,6 +20,13 @@ describe("the preset catalogue", () => {
       expect(preset.note, preset.id).toBeTruthy();
       expect(preset.modelsUrl, preset.id).toMatch(/^https:\/\//);
     }
+  });
+
+  it.runIf(process.features.typescript)("loads without a build, as the weekly check of the models does", () => {
+    const script = path.join(__dirname, "../../scripts/check-preset-models.mjs");
+    const loads = Array.from(fs.readFileSync(script, "utf8").matchAll(/import\("(\.[^"]+)"\)/g), m => pathToFileURL(path.resolve(path.dirname(script), m[1])).href);
+    expect(loads.some(url => url.endsWith("/src/agent/presets.ts"))).toBe(true);
+    execFileSync(process.execPath, ["--input-type=module", "-e", loads.map(url => `await import(${JSON.stringify(url)});`).join("\n")], { stdio: "pipe" });
   });
 
   it("never ships a model it knows to be retired", () => {
@@ -162,8 +173,10 @@ describe("a config `oce setup` saved", () => {
     expect(resolved).toEqual({ provider: "custom", model: "mine", apiKey: "k", baseUrl: "http://localhost:1234/v1" });
   });
 
-  it("recognises an endpoint with or without the trailing slash", () => {
-    expect(presetForEndpoint("https://api.groq.com/openai/v1/")?.id).toBe("groq");
+  it("recognises an endpoint however it is spelled", () => {
+    for (const url of ["https://api.groq.com/openai/v1/", "HTTPS://API.Groq.com/openai/v1", "https://api.groq.com:443/openai/v1"]) {
+      expect(presetForEndpoint(url)?.id, url).toBe("groq");
+    }
     expect(presetForEndpoint("https://api.groq.com.evil.example/openai/v1")).toBeUndefined();
     expect(presetForEndpoint(undefined)).toBeUndefined();
   });

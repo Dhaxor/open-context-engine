@@ -14,7 +14,7 @@
 import { OpenContext } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import type { ContextAgent, LLMProvider } from "../agent/agent";
-import { checkReady, resolveProvider } from "../agent/presets";
+import { checkReady, findPreset, presetForEndpoint, resolveProvider } from "../agent/presets";
 import type { AgentPlan } from "../agent/plan";
 import type { PermissionManager } from "../agent/permissions";
 import { SessionStore } from "../agent/session-store";
@@ -85,7 +85,10 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // DISTINCT from the embedding provider: `-p anthropic` must not leak into the
   // embedding config.
   const { config: fileCfg, baseUrl: fileBaseUrl, model: fileModel, projectChose } = loadFileConfig(opts.workspace || process.cwd());
-  const providerName = opts.provider || fileCfg.llm?.provider || "openai";
+  let providerName = opts.provider || fileCfg.llm?.provider || "openai";
+  // Groq's address and no -p: Groq, not the provider that is used without it.
+  const typed = opts.provider ? undefined : presetForEndpoint(opts.llmBaseUrl);
+  if (typed?.provider === "custom" && typed !== findPreset(providerName)) providerName = "custom";
   const isOllama = providerName.toLowerCase() === "ollama";
   if (opts.apiKey && !opts.provider && isOllama && projectChose("llm")) {
     fatal("--api-key: this project's config picks Ollama, which needs no key. Name the provider your key is for with -p. Nothing was sent.");

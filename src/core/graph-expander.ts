@@ -83,6 +83,7 @@ export class GraphExpander {
     const code = codeOf(chunk);
     const used = this.graph.getOutgoing(chunk.path, undefined, ["imports"])
       .flatMap(edge => usesIn(code, edge))
+      .filter(use => this.reaches(use.edge, chunk))
       .map(use => ({ ...use, kind: isCalled(code, use) ? "calls" as const : "imports" as const }))
       .filter(({ kind }) => kinds.includes(kind));
     for (const { edge, symbol, as, kind } of firstWhere(used, u => u.kind === "calls")) {
@@ -99,30 +100,41 @@ export class GraphExpander {
     const exported = this.graph.getOutgoing(file, symbol, ["exports"])[0]?.targetSymbol;
     const name = exported && exported !== "default" ? exported : symbol === "default" ? as : symbol;
     const [own] = name ? this.store.getChunksBySymbol(name, 1, file) : [];
-    if (own || !hops) return own;
-    const imports = this.graph.getOutgoing(file, undefined, ["imports"]).filter(e => e.targetPath !== file);
-    for (const e of imports) {
-      if (!e.targetSymbol || (e.sourceSymbol !== symbol && e.sourceSymbol !== exported)) continue;
-      const found = this.definitionOf(e.targetPath, e.targetSymbol, as, hops - 1, seen);
+    if (!hops || (own && !own.parentSymbol)) return own;
+    // A method is what the file gives out only if it does not pass on another thing with that name.
+    const imports = firstWhere(this.graph.getOutgoing(file, undefined, ["imports"]).filter(e => e.targetPath !== file), e => !e.within);
+    const passedOn = imports.filter(e => e.targetSymbol && (e.sourceSymbol === symbol || e.sourceSymbol === exported));
+    for (const e of passedOn) {
+      const found = this.definitionOf(e.targetPath, e.targetSymbol!, as, hops - 1, seen);
       if (found) return found;
     }
-    if (exported || symbol === "default") return undefined;
-    for (const e of imports) { // export * from "./m"
+    if (passedOn.length) return undefined;
+    for (const e of exported || symbol === "default" ? [] : imports) { // export * from "./m"
       const found = e.sourceSymbol ? undefined : this.definitionOf(e.targetPath, symbol, undefined, hops - 1, seen);
       if (found) return found;
     }
-    return undefined;
+    return own;
+  }
+
+  /** Whether an import counts for this code. One inside a function counts there
+   *  only, and hides the file's own import of that name. */
+  private reaches({ sourcePath, sourceSymbol, within }: GraphEdge, chunk: Chunk): boolean {
+    const covers = (lines?: [number, number]) => !!lines && lines[0] <= chunk.endLine && lines[1] >= chunk.startLine;
+    return within ? covers(within) : !this.graph.getOutgoing(sourcePath, sourceSymbol, ["imports"]).some(e => covers(e.within));
   }
 
   private *usersOf(chunk: Chunk, kinds: EdgeKind[], inside: (file: string) => boolean): Generator<Neighbour> {
     if (!chunk.symbolName) return;
     // Who imports a function does not use the method with its name.
-    if (chunk.parentSymbol && !this.store.getChunksBySymbol(chunk.symbolName, 1, chunk.path)[0]?.parentSymbol) return;
+    if (chunk.parentSymbol) {
+      const imported = this.definitionOf(chunk.path, chunk.symbolName);
+      if (!imported?.parentSymbol || imported.path !== chunk.path) return;
+    }
     const uses = this.usesOf(chunk.path, chunk.symbolName).filter(u => inside(u.edge.sourcePath));
     for (const use of firstWhere(uses, u => !isTestPath(u.edge.sourcePath)).slice(0, MAX_IMPORTERS)) {
       const { edge } = use;
       const users = this.store.getChunksByPath(edge.sourcePath, 500)
-        .filter(c => c.contents.includes(use.as))
+        .filter(c => c.contents.includes(use.as) && uses.some(u => u.as === use.as && u.edge.sourcePath === edge.sourcePath && this.reaches(u.edge, c)))
         .map(c => ({ chunk: c, code: codeOf(c) }))
         .filter(({ code }) => mentions(code, use));
       // Not the import line: the code that does something with the name.
@@ -216,12 +228,14 @@ function escape(name: string): string {
 }
 
 /** A chunk without its comments and strings, which can name anything. The code
- *  inside a template or an f-string stays. A method's own name goes too: `tax(n) {`
- *  looks like a call of an imported tax. */
-function codeOf({ path, contents, symbolName, parentSymbol }: Chunk): string {
-  const code = contents.replace(commentsAndStrings(path), found => {
+ *  inside a template or an f-string stays. The names of methods go too where they
+ *  are declared: `tax(n) {` looks like a call of an imported tax. */
+function codeOf({ path, contents, symbolName, parentSymbol, symbolKind }: Chunk): string {
+  let code = contents.replace(commentsAndStrings(path), found => {
     if (!/^(?:`|[A-Za-z]?[fF][A-Za-z]?["'])/.test(found)) return /^[#/]/.test(found) ? " " : '""';
     return ` ${Array.from(found.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}/g), m => `(${m[1]})`).join(" ")} `;
   });
+  // Types call nothing: `tax(n): number` in them is the head of a method.
+  if (symbolKind === "interface" || symbolKind === "type") code = code.replace(/[\w$]+\??(?=\s*(?:<[^<>()]*>)?\()/g, "");
   return symbolName && parentSymbol ? code.replace(new RegExp(`(?<![\\w$])${escape(symbolName)}(?![\\w$])`), "") : code;
 }

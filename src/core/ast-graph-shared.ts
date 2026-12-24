@@ -109,6 +109,10 @@ export function largestFunctionBytes(wasm: Uint8Array): number {
   return 0;
 }
 
+/** The import in `f<typeof import("./b")>()`. The TypeScript grammar takes the
+ *  `<` for "less than" there and loses what stands below. */
+const IMPORTED_TYPE = /\bimport(?<=<\s*(?:typeof\s+)?import)\((?:"[^"\n]*"|'[^'\n]*')\)(?=[\s.\w]*>\s*\()/g;
+
 let optimizerOff: Promise<void> | null = null;
 
 /** Compile WASM with the baseline compiler only from now on. Code that already
@@ -210,7 +214,7 @@ export class ParserPool {
     parser.setLanguage(lang);
     let tree: TsTree | null;
     try {
-      tree = parser.parse(contents);
+      tree = parser.parse(contents.replace(IMPORTED_TYPE, found => "x".repeat(found.length)));
     } catch (err) {
       astLog.debug(`parse error on ${filePath}`, { error: errText(err) });
       return null;

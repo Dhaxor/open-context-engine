@@ -17,7 +17,6 @@
  * directly, without a build, so import nothing here at run time.
  */
 
-import { ollamaServer } from "../core/ollama";
 import type { LLMProvider } from "./types";
 
 export type PresetCost = "free" | "free-tier" | "paid";
@@ -160,8 +159,24 @@ export function presetForEndpoint(baseUrl: string | undefined): ProviderPreset |
   return baseUrl ? PROVIDER_PRESETS.find(p => sameUrl(p.baseUrl, baseUrl)) : undefined;
 }
 
+/**
+ * The one spelling of an address, or null if it is not an http(s) URL. This is
+ * both what gets compared and what gets used: the parser that will make the
+ * request decides which host "https:\\api.groq.com@evil.test" means, not us.
+ */
+export function canonicalUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href.replace(/\/+$/, "") : null;
+  } catch {
+    return null;
+  }
+}
+
 function sameUrl(a: string | undefined, b: string | undefined): boolean {
-  return !!a && !!b && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+  const url = canonicalUrl(a);
+  return url !== null && url === canonicalUrl(b);
 }
 
 /** Presets that cost nothing to start with, best-first. */
@@ -277,20 +292,4 @@ export function checkReady(resolved: ResolvedProvider): { ok: true } | { ok: fal
   lines.push("");
   lines.push("Run 'oce setup' to be walked through it.");
   return { ok: false, message: lines.join("\n") };
-}
-
-/** Is a local Ollama actually running? Used by `oce setup` to lead with it. */
-export async function probeOllama(baseUrl = "http://localhost:11434", timeoutMs = 1500): Promise<{ up: boolean; models: string[] }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${ollamaServer(baseUrl)}/api/tags`, { signal: controller.signal });
-    if (!res.ok) return { up: false, models: [] };
-    const body = await res.json() as { models?: { name?: string }[] };
-    return { up: true, models: (body.models ?? []).map(m => m.name ?? "").filter(Boolean) };
-  } catch {
-    return { up: false, models: [] };
-  } finally {
-    clearTimeout(timer);
-  }
 }

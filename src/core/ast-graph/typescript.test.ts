@@ -118,6 +118,12 @@ describe("AST graph: TypeScript", () => {
     expect(imports[0].targetPath).toBe("src/real");
   });
 
+  it.each(['typeof import("./b")', "typeof import('./b').load", 'import("./b").Load'])("reads what stands below a call with the type %s", async (type) => {
+    const { edges } = await extract({ path: "src/a.test.ts", contents: `vi.mock("./b", async (original) => ({ ...(await original<${type}>()), x: 1 }));\nimport { real } from "./real";\nreal();\n` });
+    expect(edgesOfKind(edges, "imports")).toEqual([expect.objectContaining({ sourceSymbol: "real", targetPath: "src/real" })]);
+    expect(edgesOfKind(edges, "calls")).toHaveLength(1);
+  });
+
   it("calls visitor short-circuits when the import table is empty", async () => {
     // No imports at all → calls() in the body should not produce edges.
     const file: File = {

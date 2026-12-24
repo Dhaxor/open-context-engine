@@ -1,4 +1,6 @@
-import { findPreset, isLoopback, presetForEndpoint } from "../agent/presets";
+import { canonicalUrl, findPreset, isLoopback, presetForEndpoint } from "../agent/presets";
+
+export { canonicalUrl };
 
 /**
  * Which addresses a project's config file may name.
@@ -16,21 +18,6 @@ const DEFAULT_ENDPOINTS: Record<string, string> = {
   google: "https://generativelanguage.googleapis.com",
   voyage: "https://api.voyageai.com/v1",
 };
-
-/**
- * The one spelling of an address, or null if it is not an http(s) URL. This is
- * both what gets compared and what gets used: the parser that will make the
- * request decides which host "https:\\api.groq.com@evil.test" means, not us.
- */
-export function canonicalUrl(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  try {
-    const url = new URL(raw);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href.replace(/\/+$/, "") : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Where `provider` goes when it is given no address, if it has a place. */
 export function ownAddress(provider: string): string | null {
