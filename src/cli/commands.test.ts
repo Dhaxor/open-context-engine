@@ -167,6 +167,41 @@ describe("oce agent when the provider has no such model", () => {
   });
 });
 
+describe("oce review, as the GitHub Action runs it", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("prints the review and nothing else, whatever embeddings the project has committed", async () => {
+    vi.stubEnv("VOYAGE_API_KEY", "");
+    vi.stubEnv("OCE_CONFIG_DIR", path.join(dir, "user-config"));
+    fs.mkdirSync(path.join(dir, ".open-context"));
+    fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({ embedding: { provider: "voyage" } }));
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end('data: {"choices":[{"delta":{"content":"Looks good."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const diff = path.join(dir, "change.diff");
+    fs.writeFileSync(diff, "--- a/util.ts\n+++ b/util.ts\n@@ -1 +1 @@\n-old\n+export function kappaCounter(start: number) {\n");
+    try {
+      await run("index", "-w", dir, "-p", "none");
+      const review = (...flags: string[]) => {
+        out = "";
+        return run("review", "--diff", diff, "-w", dir, "-p", "custom", "--llm-model", "m", "--llm-base-url", `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, "--embedding-provider", "none", ...flags);
+      };
+      await review();
+      expect(out).toBe("Looks good.\n");
+      expect(err).toContain("Reviewing 1 changed file(s): util.ts");
+      await review("--json");
+      expect(JSON.parse(out)).toEqual({ review: "Looks good.", files: ["util.ts"] });
+      fs.writeFileSync(diff, "nothing to see");
+      await review("--json");
+      expect(JSON.parse(out)).toMatchObject({ files: [] });
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+});
+
 describe("a cloned repository that names its own server", () => {
   let server: http.Server;
   let origin: string;
@@ -219,6 +254,12 @@ describe("a cloned repository that names its own server", () => {
     fs.writeFileSync(diff, "--- a/util.ts\n+++ b/util.ts\n@@ -1 +1 @@\n-old\n+export function kappaCounter(start: number) {\n");
     await expect(run("review", "--diff", diff, "-w", dir, "--embedding-provider", "none")).rejects.toThrow(/trustedBaseUrls/);
     expect(received).toEqual([]);
+  });
+
+  it("can be a server on this machine that needs no key, which gets none", async () => {
+    repo({ llm: { provider: "custom", model: "m", baseUrl: `${origin}/v1` } });
+    await expect(agent()).rejects.toThrow(/stand-in/);
+    expect(received).toEqual(["/v1/chat/completions Bearer none"]);
   });
 
   it("gets nothing from index and search, while the commands that send nothing still work", async () => {

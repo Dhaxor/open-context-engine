@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import * as vscode from "vscode";
 import type { ApprovalMode } from "../../../src/agent/permissions";
+import { isLoopback } from "../../../src/agent/presets";
 import type { LLMProvider } from "../../../src/agent/types";
 import type { McpServerConfig } from "../../../src/agent/mcp-client";
 import { canonicalUrl, ownAddress, printable, projectMayUse } from "../../../src/cli/base-url";
@@ -68,8 +69,9 @@ export async function readAgentSettings(): Promise<AgentSettings> {
         });
     }
     const baseUrl = addressFor(provider, userUrl);
-    // Ollama runs locally and needs no key; the SDK just wants a non-empty string.
-    const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (provider === "ollama" ? "ollama" : "");
+    // Ollama and a custom server on this machine need no key; the SDK just wants a non-empty string.
+    const keyless = provider === "ollama" || (provider === "custom" && isLoopback(baseUrl));
+    const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (keyless ? "none" : "");
     if (!apiKey) throw new SetupError({ kind: "llm-key", message: missingKeyMessage(provider) });
 
     const { enabled: shellEnabled, sandbox: shellSandbox, allowlist: shellAllowlist } = shellSettings();

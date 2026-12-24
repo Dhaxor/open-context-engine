@@ -109,6 +109,29 @@ describe("where a file may send the key and the code", () => {
     expect(llm("anthropic")).toBeUndefined();
   });
 
+  it.each(["http://gpu.lan.test:11434", proxy])("nor to a server of the user's own (%s)", server => {
+    user({ llm: { provider: "ollama", model: "qwen", baseUrl: server }, embedding: { provider: "openai", model: "text-embedding-3-small", baseUrl: server } });
+    project({ llm: { provider: "openai" }, embedding: { provider: "voyage" } });
+    const { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+    expect([baseUrl("llm", "openai"), model("llm"), baseUrl("embedding", "voyage"), model("embedding")]).toEqual([undefined, undefined, undefined, undefined]);
+    // -p ollama and -p OpenAI on the command line: what the user saved for them.
+    expect([baseUrl("llm", "ollama"), model("llm", "ollama")]).toEqual([server, "qwen"]);
+    expect([baseUrl("embedding", "OpenAI"), model("embedding", "OpenAI")]).toEqual([server, "text-embedding-3-small"]);
+  });
+
+  it("takes a file that names no provider to mean the user's, or OpenAI for the agent", () => {
+    user({ llm: { provider: "anthropic", baseUrl: proxy } });
+    project({ llm: { model: "claude-sonnet-5-6" } });
+    let { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+    expect([baseUrl("llm", "anthropic"), model("llm", "anthropic")]).toEqual([proxy, "claude-sonnet-5-6"]);
+    expect([baseUrl("llm", "openai"), model("llm", "openai")]).toEqual([undefined, undefined]);
+    user({ llm: { model: "gpt-5.4", baseUrl: proxy } });
+    project({});
+    ({ baseUrl, model } = loadFileConfig(ws, { userDir, env: {} }));
+    expect([baseUrl("llm", "openai"), model("llm", "openai")]).toEqual([proxy, "gpt-5.4"]);
+    expect([baseUrl("llm", "anthropic"), model("llm", "anthropic")]).toEqual([undefined, undefined]);
+  });
+
   it("does not send it there either when the project's provider is empty or not a name", () => {
     user({ llm: { provider: "custom", baseUrl: "https://api.groq.com/openai/v1" } });
     for (const provider of ["", null, ["openai"]]) {
@@ -137,7 +160,7 @@ describe("where a file may send the key and the code", () => {
       project({ llm: { provider, baseUrl: local } });
       const { baseUrl } = loadFileConfig(ws, { userDir, env: {} });
       expect(baseUrl("llm", provider)).toBe(local);
-      expect(() => baseUrl("llm", provider, true)).toThrow(/trustedBaseUrls/);
+      expect(() => baseUrl("llm", provider, true)).toThrow(/trustedBaseUrls[\s\S]*leave out --api-key/);
     }
   });
 

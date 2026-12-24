@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 cleanup() {
-  [ -n "${TRACE_PID:-}" ] && kill "$TRACE_PID" 2>/dev/null || true
+  [ -z "${TRACE_PID:-}" ] || stop_trace
   # Give the killed trace server a beat to release its SQLite handles, or the
   # rm below loses a race with the OS on Windows and prints noise after a pass.
   sleep 1
@@ -103,6 +103,15 @@ as_new_user() {
       NODE_OPTIONS="--require \"$NATIVE_WORK/offline.cjs\"" NODE_NO_WARNINGS=1 "$@"
 }
 run_oce() { as_new_user "$OCE" "$@"; }
+stop_trace() {
+  [ -n "${TRACE_PID:-}" ] || return 0
+  # On Windows `kill` ends the shell and leaves the server it started.
+  if command -v taskkill >/dev/null 2>&1 && [ -r "/proc/$TRACE_PID/winpid" ]; then
+    taskkill //T //F //PID "$(cat "/proc/$TRACE_PID/winpid")" >/dev/null 2>&1 || true
+  fi
+  kill "$TRACE_PID" 2>/dev/null || true
+  TRACE_PID=""
+}
 
 step "oce --version"
 GOT="$(run_oce --version)"
@@ -179,7 +188,6 @@ TOKEN="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$WORK/trace.txt" | head 
 curl -sf -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/session" | grep -q '"meta"' \
   || fail "the API did not answer with the token"
 pass "healthy on :$PORT, token required, session reachable"
-kill "$TRACE_PID" 2>/dev/null || true
-TRACE_PID=""
+stop_trace
 
 printf '\n\033[32mRelease check passed for @dhaxor/open-context@%s\033[0m\n' "$VERSION"

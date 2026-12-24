@@ -121,9 +121,19 @@ describe("transformersInstall", () => {
   it.each([
     [["app", "node_modules", ".pnpm", "@dhaxor+open-context@0.9.1"], (at: string) => ({ command: `pnpm add --dir "${path.join(at, "app")}" @huggingface/transformers`, oce: "pnpm exec oce" })],
     [["pnpm", "global", "5", ".pnpm", "@dhaxor+open-context@0.9.1"], () => ({ command: "pnpm add -g @huggingface/transformers", oce: "oce" })],
+    [["pnpm-home", "global", "5", ".pnpm", "@dhaxor+open-context@0.9.1"], () => ({ command: "pnpm add -g @huggingface/transformers", oce: "oce" })],
+    [["pnpm", "store", "v11", "links", "@dhaxor", "open-context", "0.9.1", "e7fc4e"], () => ({ command: 'pnpm add -g "@dhaxor/open-context,@huggingface/transformers"', oce: "oce" })],
   ])("uses pnpm for a pnpm install (%s)", (parts, expected) => {
     const at = installedIn(parts, false);
     expect(transformersInstall(at)).toEqual(expected(root));
+  });
+
+  it.each([
+    [[".bun", "install", "global"], "bun add -g @huggingface/transformers"],
+    [[".config", "yarn", "global"], "yarn global add @huggingface/transformers"],
+    [["Yarn", "Data", "global"], "yarn global add @huggingface/transformers"],
+  ])("uses the tool that installed oce for everyone (%s)", (parts, command) => {
+    expect(transformersInstall(installedIn(parts, true))).toEqual({ command, oce: "oce" });
   });
 
   it("gives the plain command outside an npm install", () => {

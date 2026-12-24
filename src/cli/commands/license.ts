@@ -134,7 +134,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
         if (!opts.provider) return;
       }
 
-      const ollama = await probeOllama();
+      const ollama = await probeOllama(process.env.OLLAMA_BASE_URL || undefined);
       const detected = PROVIDER_PRESETS
         .map(p => ({ preset: p, key: keyFor(p) }))
         .filter(d => d.key || (d.preset.id === "ollama" && ollama.up));
@@ -171,7 +171,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
 
       text("Open Context Engine — pick a model\n");
       if (ollama.up) {
-        text(`✓ Ollama is running locally${ollama.models.length ? ` (${ollama.models.slice(0, 3).join(", ")})` : " — no models pulled yet"}`);
+        text(`✓ Ollama is running${ollama.models.length ? ` (${ollama.models.slice(0, 3).join(", ")})` : " — no models pulled yet"}`);
         text("  Free, offline, no key. Best default if you have the RAM.\n");
       }
       for (const d of detected.filter(d => d.key)) {

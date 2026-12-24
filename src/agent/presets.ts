@@ -181,6 +181,13 @@ export function keyFor(preset: ProviderPreset, env: NodeJS.ProcessEnv = process.
   return env.OCE_LLM_API_KEY;
 }
 
+/** Whether an address is a server on this machine. */
+export function isLoopback(url: string | undefined): boolean {
+  let hostname = "";
+  try { hostname = new URL(url ?? "").hostname; } catch { /* no address */ }
+  return hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
+}
+
 export interface ResolvedProvider {
   provider: LLMProvider;
   model: string;
@@ -213,10 +220,13 @@ export function resolveProvider(input: {
     ? presetForEndpoint(input.baseUrl)
     : input.provider ? findPreset(input.provider) : undefined;
   if (!preset) {
+    // LM Studio, llama.cpp and the like need no key. The client wants some text.
+    const keyless = input.provider?.toLowerCase() === "custom" && isLoopback(input.baseUrl) ? "none" : undefined;
+    const apiKey = input.apiKey ?? keyless;
     return {
       provider: (input.provider ?? "openai") as LLMProvider,
       model: input.model ?? input.savedModel ?? findPreset("openai")!.model,
-      ...(input.apiKey ? { apiKey: input.apiKey } : {}),
+      ...(apiKey ? { apiKey } : {}),
       ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
     };
   }
@@ -255,7 +265,7 @@ export function checkReady(resolved: ResolvedProvider): { ok: true } | { ok: fal
   const lines: string[] = [];
   lines.push(preset
     ? `No API key for ${preset.label}. ${preset.setup}`
-    : `No API key for provider '${resolved.provider}'.`);
+    : `No API key for provider '${resolved.provider}'. Pass it with --api-key.`);
   if (preset?.keyEnv.length) {
     lines.push(`Then set ${preset.keyEnv[0]}, or pass --api-key.`);
   }
@@ -274,7 +284,7 @@ export async function probeOllama(baseUrl = "http://localhost:11434", timeoutMs 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/tags`, { signal: controller.signal });
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")}/api/tags`, { signal: controller.signal });
     if (!res.ok) return { up: false, models: [] };
     const body = await res.json() as { models?: { name?: string }[] };
     return { up: true, models: (body.models ?? []).map(m => m.name ?? "").filter(Boolean) };

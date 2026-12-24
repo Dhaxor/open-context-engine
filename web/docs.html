@@ -122,9 +122,11 @@ oce              # same thing, in the terminal</pre>
 [{ "id": "login", "query": "where do we validate a login?",
    "expectedPaths": ["src/auth/login.ts"] }]
 
-oce eval --cases cases.json          # recall, MRR and nDCG
-oce eval --cases cases.json -p none  # the same questions, keyword search only
-oce bench                            # indexing throughput on your machine</pre>
+oce eval --cases cases.json    # recall, MRR and nDCG
+oce bench                      # indexing throughput on your machine
+
+# the same questions with keyword search only, in an index of its own
+oce eval --cases cases.json -p none --store-path ../keyword-index</pre>
     <p>Two free ways to add semantic search, both on your machine and without a key:</p>
     <pre># in-process, no server (a 500 to 740 MB install)
 npm install -g @huggingface/transformers

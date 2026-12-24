@@ -96,7 +96,7 @@ describe("settings that come with the folder", () => {
         };
         folder = { "llm.provider": "ollama" };
         open();
-        expect((await readAgentSettings()).apiKey).toBe("ollama");
+        expect((await readAgentSettings()).apiKey).toBe("none");
         // The user's own Ollama may sit behind a proxy that wants a key.
         folder = {};
         user = { "llm.provider": "ollama", "llm.baseUrl": "https://ollama.corp.test/v1" };

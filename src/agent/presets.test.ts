@@ -176,6 +176,15 @@ describe("checkReady", () => {
     expect(checkReady(resolveProvider({ provider: "ollama", env: {} as any }))).toEqual({ ok: true });
   });
 
+  it("passes for a custom server on this machine, and says how to give another one its key", () => {
+    const local = resolveProvider({ provider: "custom", model: "m", baseUrl: "http://localhost:1234/v1", env: {} as any });
+    expect(checkReady(local)).toEqual({ ok: true });
+    expect(local.apiKey).toBe("none"); // the client refuses an empty one
+    expect(resolveProvider({ provider: "custom", model: "m", apiKey: "k", baseUrl: "http://localhost:1234/v1", env: {} as any }).apiKey).toBe("k");
+    expect(checkReady(resolveProvider({ provider: "custom", model: "m", baseUrl: "https://llm.test/v1", env: {} as any })))
+      .toMatchObject({ ok: false, message: expect.stringContaining("--api-key") });
+  });
+
   it("asks for the address of a custom provider before sending its key anywhere", () => {
     const ready = checkReady(resolveProvider({ provider: "custom", model: "m", apiKey: "k", env: {} as any }));
     expect(ready).toMatchObject({ ok: false, message: expect.stringContaining("--llm-base-url") });

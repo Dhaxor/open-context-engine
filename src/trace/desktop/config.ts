@@ -27,22 +27,22 @@ export interface DesktopConfigOptions {
 export function resolveDesktopConfig(opts: DesktopConfigOptions = {}): OpenContextConfig {
   const env = opts.env ?? process.env;
   const workspace = opts.workspace || process.cwd();
-  const { config: file, baseUrl: fileBaseUrl } = loadFileConfig(workspace, { env });
+  const { config: file, baseUrl: fileBaseUrl, model: fileModel } = loadFileConfig(workspace, { env });
 
-  const chosen = opts.provider || env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider;
+  const chosen = (opts.provider || env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
+  const savedModel = opts.model || fileModel("embedding", chosen);
   // Nothing chosen: use the index the way it was built, as the CLI does. The
   // default below would clear an index built with anything else.
-  const existing = chosen || opts.model || file.embedding?.model ? null : readStoreIdentity(file.storePath || defaultStorePath(workspace));
+  const existing = chosen || savedModel ? null : readStoreIdentity(file.storePath || defaultStorePath(workspace));
   const recorded = existing?.populated ? existing : null;
   const provider = (chosen || recorded?.provider || (recorded?.keywordOnly ? "none" : "voyage")) as OpenContextConfig["embedding"]["provider"];
 
-  const modelKey = opts.model || file.embedding?.model || recorded?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "voyage-code-3";
+  const modelKey = savedModel || recorded?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "voyage-code-3";
   const info = EMBEDDING_MODELS[modelKey] ?? Object.values(EMBEDDING_MODELS).find(m => m.model === modelKey);
 
   let apiKey = opts.apiKey;
   let baseUrl = opts.baseUrl || (provider === "ollama" ? env.OLLAMA_BASE_URL : undefined);
-  // The file's address belongs to the provider it was saved with.
-  if (!baseUrl && ["openai", "voyage", "ollama"].includes(provider) && (file.embedding?.provider ?? provider) === provider) {
+  if (!baseUrl && ["openai", "voyage", "ollama"].includes(provider)) {
     baseUrl = fileBaseUrl("embedding", provider);
   }
   if (provider === "openai") apiKey = apiKey || env.OPENAI_API_KEY || env.OCE_EMBEDDING_API_KEY;

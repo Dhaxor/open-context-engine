@@ -84,9 +84,11 @@ runs:
       env:
         OCE_LLM_PROVIDER: ${{ inputs.llm-provider }}
         OCE_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        EMBEDDING_PROVIDER: ${{ inputs.embedding-provider }}
       run: |
         oce review --diff "$RUNNER_TEMP/pr.diff" \
           -p "$OCE_LLM_PROVIDER" --api-key "$OCE_LLM_API_KEY" \
+          --embedding-provider "$EMBEDDING_PROVIDER" \
           --max-files "${{ inputs.max-files }}" \
           > "$RUNNER_TEMP/review.md"
 

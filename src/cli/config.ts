@@ -65,17 +65,14 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const workspace = opts.workspace || process.cwd();
   // File config: user (~/.open-context/config.json) then workspace
   // (.open-context/config.json). Flags and env vars always win over files.
-  const { config: file, baseUrl: fileBaseUrl, warnings } = loadFileConfig(workspace);
+  const { config: file, baseUrl: fileBaseUrl, model: fileModel, warnings } = loadFileConfig(workspace);
   for (const w of warnings) io.diagnosticsFor(opts).warn(`⚠ config: ${w}`);
   const storePath = opts.storePath ?? file.storePath;
   const recorded = readStoreIdentity(storePath || defaultStorePath(workspace));
 
-  const flagOrEnv = opts.provider || process.env.OCE_EMBEDDING_PROVIDER;
-  // The file's model and endpoint belong to the file's provider: with another
-  // one named on the command line they would send it a model it does not have.
-  const fromFile = !flagOrEnv || !file.embedding?.provider || flagOrEnv === file.embedding.provider ? file.embedding : undefined;
-  let modelKey: string | undefined = opts.model || fromFile?.model;
-  const chosen: string | undefined = flagOrEnv || fromFile?.provider
+  const named: string | undefined = (opts.provider || process.env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
+  let modelKey: string | undefined = opts.model || fileModel("embedding", named);
+  const chosen: string | undefined = named
     || (modelKey && (recorded?.model === modelKey ? recorded.provider : findModel(modelKey)?.provider ?? "local"));
 
   const kept = chosen || !recorded ? null : recordedChoice(recorded, !!o.mayRebuild);
@@ -105,8 +102,6 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const batchSize = modelInfo?.batchSize ?? 32;
   let refused = false;
   const urlFromFile = (): string | undefined => {
-    // It belongs to the provider it was saved with, not to one a flag names.
-    if (file.embedding?.provider && file.embedding.provider !== provider) return undefined;
     try {
       return fileBaseUrl("embedding", provider);
     } catch (err: any) {

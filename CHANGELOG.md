@@ -12,6 +12,10 @@
   `OCE_TRUSTED_BASE_URLS` in CI. If your team commits a proxy address, each
   person has to allow it. If you ran the agent in a repository you do not
   trust, replace the key.
+- **One provider's key could go to another's server.** With your own server
+  saved for one provider, a project that uses another one sent that one's key
+  there. A saved address and model now belong to the provider they were saved
+  with.
 - **On Windows, a repository could run its own programs.** A `git.exe` or
   `rg.exe` in the project folder was started instead of the installed one.
 - `oce mcp --http` without a token refuses requests that come from a website,
@@ -81,6 +85,9 @@
   machine cannot use are refused before they replace its index.
 - The index no longer shows up in `git status`.
 - The GitHub Action works without extra setup: it indexes for keyword search.
+  Its comment holds the review alone, without progress messages.
+- `-p custom` with a server on this machine, such as LM Studio, needs no key.
+  `oce review` takes `--llm-base-url`.
 
 Node 22.12 or newer is required.
 

@@ -28,6 +28,7 @@ export function registerReviewCommand(program: Command, io: CliIo): void {
     .option("-p, --provider <provider>", "LLM provider for the review agent")
     .option("--llm-model <model>", "LLM model (default: provider-appropriate)")
     .option("--api-key <key>", "LLM API key")
+    .option("--llm-base-url <url>", "LLM endpoint, for a server of your own")
     .option("--embedding-provider <provider>", "Embedding provider for the index")
     .option("--max-files <n>", "Cap the number of changed files reviewed", "20")
     .option("--json", "Emit the review as JSON instead of markdown")
@@ -44,14 +45,20 @@ export function registerReviewCommand(program: Command, io: CliIo): void {
       if (!diff) { io.error("No diff provided — pass --diff <path> or pipe a unified diff on stdin."); process.exitCode = 1; return; }
 
       const files = parseUnifiedDiff(diff).slice(0, Math.max(1, Number(opts.maxFiles) || 20));
-      if (!files.length) { io.text("No reviewable changes found in the diff (added/modified lines)."); return; }
-      io.text(`Reviewing ${files.length} changed file(s): ${files.map(f => f.path).join(", ")}\n`);
+      if (!files.length) {
+        const review = "No reviewable changes found in the diff (added/modified lines).";
+        if (opts.json) io.json({ review, files: [] }); else io.text(review);
+        return;
+      }
+      // Standard output is the review alone: the GitHub Action posts it as it is.
+      const diag = io.diagnosticsFor({ json: true });
+      diag.progress(`Reviewing ${files.length} changed file(s): ${files.map(f => f.path).join(", ")}\n`);
 
       const built = await buildSession({
         // The diff is somebody else's text: the reviewer gets no tool that changes
         // anything, and none of the user's own MCP servers.
         opts: { ...opts, fullAuto: true, mcp: false, index: true, watch: false, memory: false, audit: false, delegate: false, plan: false },
-        diag: io.diagnosticsFor(opts),
+        diag,
         interactive: false,
         traced: false,
         resolveConfig: (o: any) => resolveConfig({ ...o, provider: opts.embeddingProvider, apiKey: undefined }, io),

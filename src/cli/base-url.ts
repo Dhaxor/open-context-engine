@@ -1,4 +1,4 @@
-import { findPreset, presetForEndpoint } from "../agent/presets";
+import { findPreset, isLoopback, presetForEndpoint } from "../agent/presets";
 
 /**
  * Which addresses a project's config file may name.
@@ -32,20 +32,10 @@ export function canonicalUrl(raw: unknown): string | null {
   }
 }
 
-function isLoopback(url: string): boolean {
-  const { hostname } = new URL(url);
-  return hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
-}
-
 /** Where `provider` goes when it is given no address, if it has a place. */
 export function ownAddress(provider: string): string | null {
   const name = provider.toLowerCase();
   return canonicalUrl(findPreset(name)?.baseUrl ?? DEFAULT_ENDPOINTS[name]);
-}
-
-/** Whether an address is one of the built-in providers' own. */
-export function isBuiltIn(url: string): boolean {
-  return !!presetForEndpoint(url) || Object.values(DEFAULT_ENDPOINTS).includes(url);
 }
 
 /** Whether a project's file may send `provider` to this canonical address

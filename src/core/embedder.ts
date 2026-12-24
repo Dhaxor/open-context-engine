@@ -282,13 +282,18 @@ export function transformersInstall(packageRoot = path.resolve(__dirname, "..", 
   // npx keeps the packages of each command line in a folder of their own, so
   // nothing installed later reaches this one. A global install does last.
   if (root.split(path.sep).includes("_npx")) return { command: `npm install -g @dhaxor/open-context ${TRANSFORMERS_PKG}`, oce: "oce" };
+  // pnpm 11 does the same with each global package, in its store. A comma puts
+  // two together. PowerShell needs the quotes.
+  if (/[\\/]links[\\/]@dhaxor[\\/]open-context[\\/]/.test(root)) return { command: `pnpm add -g "@dhaxor/open-context,${TRANSFORMERS_PKG}"`, oce: "oce" };
   // pnpm keeps packages in node_modules/.pnpm of a project or of its global
   // folder, and what npm installs elsewhere cannot be reached from there.
   const pnpm = /^(.*?)[\\/](?:node_modules[\\/])?\.pnpm(?:[\\/]|$)/.exec(root)?.[1];
   if (pnpm) {
-    if (/[\\/]pnpm[\\/]global[\\/]/.test(pnpm + path.sep)) return { command: `pnpm add -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+    if (/[\\/]global[\\/]\d+$/.test(pnpm)) return { command: `pnpm add -g ${TRANSFORMERS_PKG}`, oce: "oce" };
     return { command: pnpm === process.cwd() ? `pnpm add ${TRANSFORMERS_PKG}` : `pnpm add --dir "${pnpm}" ${TRANSFORMERS_PKG}`, oce: "pnpm exec oce" };
   }
+  if (/[\\/]\.bun[\\/]install[\\/]global$/.test(root)) return { command: `bun add -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+  if (/[\\/]yarn[\\/](data[\\/])?global$/i.test(root)) return { command: `yarn global add ${TRANSFORMERS_PKG}`, oce: "oce" };
   // A project has a package.json beside node_modules; npm's global folder has none.
   if (!fs.existsSync(path.join(root, "package.json"))) return { command: `npm install -g ${TRANSFORMERS_PKG}`, oce: "oce" };
   return { command: root === process.cwd() ? `npm install ${TRANSFORMERS_PKG}` : `npm install --prefix "${root}" ${TRANSFORMERS_PKG}`, oce: "npx oce" };

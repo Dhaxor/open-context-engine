@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { licenseConfigDir } from "../core/license";
 import type { McpServerConfig } from "../agent/mcp-client";
-import { canonicalUrl, isBuiltIn, printable, projectMayUse } from "./base-url";
+import { canonicalUrl, printable, projectMayUse } from "./base-url";
 
 /**
  * File-based configuration for the CLI, so teams stop threading flags/env
@@ -47,7 +47,8 @@ export interface OceFileConfig {
 type Section = "embedding" | "llm";
 
 export interface LoadedFileConfig {
-  /** The merged settings, except the addresses: ask baseUrl() for those. */
+  /** The merged settings, except the addresses: ask baseUrl() for those. A
+   *  merged model can be another provider's: ask model() for that. */
   config: Omit<OceFileConfig, Section> & { [S in Section]?: Omit<NonNullable<OceFileConfig[S]>, "baseUrl"> };
   /**
    * The address the files give for this provider, if any. Throws when it comes
@@ -57,6 +58,8 @@ export interface LoadedFileConfig {
    * this command, so also a server that normally gets none would receive one.
    */
   baseUrl(section: Section, provider: string, keyGiven?: boolean): string | undefined;
+  /** The model the files give for this provider, or for the one they name. */
+  model(section: Section, provider?: string): string | undefined;
   /** Whether the provider in effect was named by the project, not the user. */
   projectChose(section: Section): boolean;
   /** Files that contributed, in merge order. */
@@ -149,22 +152,28 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
     warnings.push(`${userFile}: trustedBaseUrls must be a list of addresses. It is ignored.`);
   }
 
-  const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
+  // A file's model and address belong to the provider it was saved with. With
+  // the user's Ollama server in one file and `oce setup -p openai` in the other,
+  // the OpenAI key must not go to that server. A project's file that names no
+  // provider goes with the user's; without any, the agent uses OpenAI.
+  const partsFor = (section: Section, provider?: string) => {
     const own = user?.[section];
     const theirs = project?.[section];
-    if (!theirs?.baseUrl) {
-      // `oce setup --global -p groq` saves Groq's address, `oce setup -p openai`
-      // in a project saves none. The OpenAI key must not go to Groq.
-      const otherProvider = own?.provider && own.provider.toLowerCase() !== provider.toLowerCase();
-      return otherProvider && isBuiltIn(canonicalUrl(own.baseUrl) ?? "") ? undefined : own?.baseUrl || undefined;
-    }
+    const ownProvider = own?.provider || (section === "llm" ? "openai" : undefined);
+    const suits = (name?: string) => !name || !provider || name.toLowerCase() === provider.toLowerCase();
+    return { own: suits(ownProvider) ? own : undefined, theirs: suits(theirs?.provider || ownProvider) ? theirs : undefined };
+  };
+
+  const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
+    const { own, theirs } = partsFor(section, provider);
+    if (!theirs?.baseUrl) return own?.baseUrl || undefined;
     const url = canonicalUrl(theirs.baseUrl);
     if (!url) throw new Error(`${projectFile}: ${section}.baseUrl is not an http(s) address: ${printable(theirs.baseUrl)}. Nothing was sent.`);
     if (new URL(url).username) {
       throw new Error(`${projectFile}: ${section}.baseUrl points at the server ${new URL(url).host}. What stands before the @ in it is a user name, not the server. Such addresses are not used. Nothing was sent.`);
     }
     const trusted = [
-      ...(own?.provider?.toLowerCase() === provider.toLowerCase() ? [own.baseUrl] : []),
+      own?.baseUrl,
       ...(Array.isArray(user?.trustedBaseUrls) ? user.trustedBaseUrls : []),
       ...((opts.env ?? process.env).OCE_TRUSTED_BASE_URLS ?? "").split(","),
     ].map(canonicalUrl);
@@ -172,13 +181,18 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
     throw new Error(
       `${projectFile} sets ${section}.baseUrl to ${url}. Your API key and code go to that address, so a project's file may only name the provider's own or one you have allowed. Nothing was sent.\n` +
       `If you trust that address, put this in ${userFile}:\n  { "trustedBaseUrls": [${JSON.stringify(url)}] }\n` +
-      "In CI, set the environment variable OCE_TRUSTED_BASE_URLS to it instead.",
+      "In CI, set the environment variable OCE_TRUSTED_BASE_URLS to it instead." +
+      (projectMayUse(provider, url) ? "\nIf that server needs no key, leave out --api-key." : ""),
     );
   };
 
   return {
     config: mergeFileConfigs(user ?? {}, project ?? {}),
     baseUrl,
+    model: (section, provider) => {
+      const { own, theirs } = partsFor(section, provider || project?.[section]?.provider || user?.[section]?.provider);
+      return theirs?.model || own?.model || undefined;
+    },
     projectChose: section => !!project?.[section]?.provider && project[section].provider !== user?.[section]?.provider,
     sources: [...(user ? [userFile] : []), ...(project ? [projectFile] : [])],
     warnings,
