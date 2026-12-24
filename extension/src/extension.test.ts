@@ -329,6 +329,33 @@ describe("an index that another process rebuilds while it is open here", { timeo
         expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" });
     });
 
+    it("is replaced when the user selects the same folder to index", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        await found("alpha");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+        vscode.window.showOpenDialog = async () => [vscode.Uri.file(root())];
+        await run("openContext.selectIndexWorkspace");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" });
+    });
+
+    it("stays when the user asked for a run before it was built", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        // The index is open and is the one for these settings, so this run opens none.
+        const generation = svc.getContextGeneration();
+        await run("openContext.indexWorkspace");
+        expect(svc.getContextGeneration()).toBe(generation);
+        await indexElsewhere(anotherModel);
+        const before = identity();
+        expect(before).toMatchObject({ populated: true, model: "another-model" });
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+        expect(identity()).toEqual(before);
+    });
+
     it("stays when a run is asked for while the other process is at work, and the watcher goes on", async () => {
         await choose({ "embedding.provider": "ollama", autoIndex: true });
         await run("openContext.indexWorkspace");

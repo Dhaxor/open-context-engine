@@ -392,6 +392,25 @@ describe("an index that another process is building with other settings", () => 
     expect(await svc.closeForSemanticRun()).toBe(true);
     expect((await svc.getStatus()).searchMode).toBe("hybrid");
   });
+
+  it("does not promise it either in a window that has files to index again", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    vscode.workspace._config = new Map<string, any>([]);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
+    await semanticIndex(root, "ollama:nomic-embed-text", 768);
+    busy = true;
+    await svc.indexWorkspace(); // by keyword, as long as there is no key
+    const changed = vi.fn(); svc.onEmbeddingKeyChanged(changed);
+    expect(await svc.setEmbeddingApiKey("pa-test")).toBe(false);
+    // There is a run to come, but it goes to the keyword index.
+    expect(changed).toHaveBeenCalledWith({ hasKey: true, rebuild: true });
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+    // Once the other process is done, the same key does bring it about.
+    busy = false;
+    expect(await svc.setEmbeddingApiKey("pa-test")).toBe(true);
+    expect((await svc.getStatus()).searchMode).toBe("hybrid");
+  });
 });
 
 it("leaves the index of another folder as it is when it searches there too", async () => {
