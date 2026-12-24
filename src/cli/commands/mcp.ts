@@ -4,6 +4,8 @@ import type { Command } from "commander";
 import { resolveConfig, withStoreOptions } from "../config";
 import { CliIo } from "../io";
 import { AuditLogger, defaultAuditDir } from "../../core/audit";
+import type { OpenContextConfig } from "../../core/types";
+import { failInitialize } from "../../mcp/startup-error";
 import { loadPolicy, policyRequiresAudit } from "../../core/policy";
 import { launch } from "../../core/program";
 import { MCP_CLIENTS, applyInstall, clientSpec, onPath, planInstall, serverCommand, snippet, type McpClient, type McpScope } from "../mcp-install";
@@ -23,7 +25,13 @@ export function registerMcpCommand(program: import("commander").Command, io: Cli
     .option("--no-embed-cache", "Disable the shared embedding cache")
     .action(async (opts: any) => {
       const { runMCPServer } = await import("../../mcp/server");
-      const config = resolveConfig(opts, io, { mayRebuild: true });
+      let config: OpenContextConfig;
+      try {
+        config = resolveConfig(opts, io, { mayRebuild: true });
+      } catch (err: any) {
+        if (!opts.http) await failInitialize(String(err?.message ?? err));
+        throw err;
+      }
       let audit: AuditLogger | undefined;
       const policy = loadPolicy(config.workspaceRoot);
       if (opts.audit || policyRequiresAudit(policy)) {
