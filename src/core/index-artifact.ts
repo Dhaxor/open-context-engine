@@ -109,7 +109,8 @@ export async function packArtifact(snapshotDb: string, destFile: string): Promis
  * provider on it.
  */
 async function assertInstallable(unpacked: string, manifest: IndexArtifactManifest, expected: InstallTarget): Promise<void> {
-  const keywordOnly = expected.keywordOnly ?? (expected.provider === "none" ? "explicit" : undefined);
+  // Library callers may pass only the model, and "none" is that provider's model.
+  const keywordOnly = expected.keywordOnly ?? ((expected.provider ?? expected.model) === "none" ? "explicit" : undefined);
   const { SqliteStore } = await import("./sqlite-store");
   const store = new SqliteStore(path.dirname(unpacked), expected.dimension, { readOnly: true, ...(keywordOnly ? { keywordOnly } : {}) });
   let hasVectors: boolean, readsVectors: boolean, staleReason: string | null;

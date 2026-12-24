@@ -311,12 +311,13 @@ export class SqliteStore {
   }
 
   /**
-   * Whether a vector index has chunks but not one vector, or a vector table of
+   * Whether a vector index has fewer vectors than chunks, or a vector table of
    * the wrong size under metadata that matches. add() writes chunk and vector
    * together, so this is damage: up to 0.9.0, a read-only open with another
    * provider dropped the vectors and recreated the table for that provider.
    * Nothing repairs it later. An incremental index finds every file up to
-   * date, and a full one cannot insert into the table.
+   * date, and a full one cannot insert into the table. Counting matters: files
+   * edited after the damage did get vectors, so the table is not always empty.
    */
   private hasLostVectors(): boolean {
     if (!this._vectorAvailable || this.getMeta("vector_state") === "fts-only") return false;
@@ -324,7 +325,14 @@ export class SqliteStore {
     const dim = table && /float\[(\d+)\]/i.exec(table.sql)?.[1];
     if (dim && Number(dim) !== this.expectedDim) return true;
     if (!this.hasIndexedChunks()) return false;
-    return !table || this.db.prepare("SELECT 1 FROM chunks_vec LIMIT 1").get() === undefined;
+    return !table || this.countVectors() < this.getChunkCount();
+  }
+
+  private countVectors(): number {
+    const count = (from: string) => (this.db.prepare(`SELECT COUNT(*) AS n FROM ${from}`).get() as { n: number }).n;
+    // vec0 keeps its row ids in a plain table. Counting that takes well under a
+    // millisecond on 60,000 vectors, where the virtual table takes over 100.
+    try { return count("chunks_vec_rowids"); } catch { return count("chunks_vec"); }
   }
 
   /** True when the persisted index was built in a different vector/keyword
