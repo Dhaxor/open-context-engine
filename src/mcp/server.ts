@@ -7,8 +7,8 @@ import { z } from "zod/v3";
 import { answerFromIndex, indexGap } from "../core/index-gap";
 import { OpenContext, defaultStorePath } from "../core/context";
 import { OpenContextConfig } from "../core/types";
-import { EmbeddingProvider, createEmbeddingProvider, localEmbeddingsInstalled, semanticSearchHint } from "../core/embedder";
-import { readStoreIdentity } from "../core/sqlite-store";
+import { EmbeddingProvider, createEmbeddingProvider, semanticSearchHint, testEmbedding } from "../core/embedder";
+import { SqliteStore, readStoreIdentity } from "../core/sqlite-store";
 import { checkEmbeddingPolicy, loadPolicy } from "../core/policy";
 import { errText } from "../core/log";
 import { liveIndex } from "../core/live-index";
@@ -22,6 +22,8 @@ import { packageVersion } from "../version";
 import { SessionMemory, looksLikeSecret, memoryTags, type MemoryKind } from "../agent/session-memory";
 
 export interface CreateMCPServerOptions {
+  /** Set by a server that also builds the index: see indexGap(). */
+  willIndex?: boolean;
   /** When set, every MCP tool invocation is appended to the audit log. */
   audit?: AuditLogger;
   /** Durable session memory backing the memory_* tools. When absent, one is
@@ -74,7 +76,7 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
     try {
       audit(tool, args);
       const context = await current();
-      const { text, empty } = await answerFromIndex(context, () => answer(context));
+      const { text, empty } = await answerFromIndex(context, () => answer(context), opts.willIndex);
       return { content: [{ type: "text" as const, text }], ...(empty ? { isError: true } : {}) };
     } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
   };
@@ -189,10 +191,10 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
       const status = context.getStatus();
       audit("index-status", {});
       const { state, failedFiles, reason, progress } = context.getIndexHealth();
-      const message = indexGap(context);
+      const message = indexGap(context, opts.willIndex);
       // Keyword search somebody chose needs no way out of it.
       const searchModeNote = opts.searchModeNote?.()
-        ?? (context.getStore().isKeywordFallback() && !localEmbeddingsInstalled() ? semanticSearchHint() : undefined);
+        ?? (context.getStore().isKeywordFallback() && SqliteStore.sqliteVecResolvable() ? semanticSearchHint() : undefined);
       const report = {
         ...status, ...(searchModeNote ? { searchModeNote } : {}), chunks: context.getChunkCount(),
         state, failedFiles, ...(reason ? { failedReason: reason } : {}), ...(progress ? { progress } : {}),
@@ -295,6 +297,9 @@ export interface RunMCPServerOptions {
   http?: HttpTransportOptions;
   /** Audit every tool invocation to the workspace audit log. */
   audit?: AuditLogger;
+  /** The configuration for an index that another process rebuilt while this
+   *  server was running. Default: the one the server started with. */
+  reload?: () => OpenContextConfig;
 }
 
 /** Browsers send Origin with every POST; MCP clients send none. A website can
@@ -438,9 +443,16 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
     ctx = await OpenContext.create(config);
   }
   let searchModeNote: string | undefined;
+  let live = config;
+  let closed = false;
   /** Pending while the index is being reopened, so no tool sees a closed one. */
   let reopening: Promise<OpenContext> | null = null;
-  const current = () => reopening ?? ctx;
+  const current = (): OpenContext | Promise<OpenContext> => {
+    if (!reopening && !closed && ctx.getStore().wasReplaced()) {
+      reopening = adopt().finally(() => { reopening = null; });
+    }
+    return reopening ?? ctx;
+  };
 
   // One memory store for the whole server lifecycle — shared across HTTP's
   // stateless per-request servers, so remembered facts survive requests.
@@ -449,11 +461,10 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
     embedder: upgrade ?? ctx.getEmbedder(),
   });
 
-  const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote };
+  const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote, willIndex: true };
 
   let httpServer: http.Server | null = null;
   let watcher: FileWatcher | null = null;
-  let closed = false;
   const shutdown = async () => {
     if (closed) return;
     closed = true;
@@ -488,30 +499,55 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
+  /** Closing an index stops the run on it, which is no failure to report. */
+  const report = (e: unknown) => { if (!closed && !reopening) diagnostics.error(`initial index failed: ${errText(e)}`); };
+
   /** Bring the index up to date and keep it live. */
   const goLive = async (): Promise<void> => {
-    const { result, watcher: w } = await liveIndex(ctx, config, {
+    const mine = ctx;
+    const { result, watcher: w } = await liveIndex(mine, live, {
       watch: opts.watch ?? true,
       onReindex: (r) => diagnostics.info(`reindexed: +${r.newlyIndexed.length} ~${r.removed.length} removed (${r.duration}ms)${r.failed?.length ? ` — ${r.failed.length} FAILED to embed (will retry next index): ${r.failedReason ?? ""}` : ""}`),
-      onError: (e) => diagnostics.error(`watch error: ${e.message}`),
+      onError: (e) => {
+        diagnostics.error(`watch error: ${e.message}`);
+        void Promise.resolve().then(current).catch(() => {}); // the next tool call says why
+      },
     });
+    if (mine !== ctx) { await w?.stop(); return; }
     watcher = w;
     const mode = ctx.getStatus().searchMode === "hybrid" ? "hybrid search" : "keyword search";
     diagnostics.info(`index ready: ${ctx.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w ? "; watching for changes" : ""}`);
     if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
   };
 
+  /** Go on with the index that another process, such as `oce index`, has put
+   *  in place of ours. Until it opens, tool calls wait and get its error. */
+  const adopt = async (): Promise<OpenContext> => {
+    const next = opts.reload?.() ?? { ...config, onMismatch: "refuse" as const };
+    const opened = await OpenContext.create(next);
+    const old = ctx, oldWatcher = watcher;
+    ctx = opened;
+    live = next;
+    searchModeNote = undefined;
+    watcher = null;
+    diagnostics.info("the index was rebuilt by another process; using the new one");
+    await oldWatcher?.stop();
+    old.close();
+    void goLive().catch(report);
+    return opened;
+  };
+
   /** Replace the keyword index with a semantic one, once the provider works. */
   const moveUp = async (embedder: EmbeddingProvider): Promise<void> => {
     const { provider } = config.embedding;
     try {
-      await embedder.embed(["open context"], "document");
+      await testEmbedding(embedder);
     } catch (e) {
       searchModeNote = `${provider} embeddings are not working, so search stays keyword-only. ${errText(e)}`;
       diagnostics.warn(searchModeNote);
       return;
     }
-    if (closed) return;
+    if (closed || reopening || ctx.getStore().wasReplaced()) return;
     diagnostics.info(`moving to semantic search with ${provider} embeddings; the index is rebuilt once`);
     await watcher?.stop();
     watcher = null;
@@ -523,7 +559,5 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
   };
 
   // Without blocking startup.
-  void goLive()
-    .then(() => (upgrade ? moveUp(upgrade) : undefined))
-    .catch((e) => { if (!closed) diagnostics.error(`initial index failed: ${errText(e)}`); });
+  void goLive().then(() => (upgrade ? moveUp(upgrade) : undefined)).catch(report);
 }

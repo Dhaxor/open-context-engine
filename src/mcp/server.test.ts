@@ -6,7 +6,7 @@ import type { AddressInfo } from "net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createMCPServer, runMCPServer, startHttpServer } from "./server";
+import { createMCPServer, runMCPServer, type RunMCPServerOptions, startHttpServer } from "./server";
 import { OpenContext } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import { EmbeddingProvider, __setTransformersInstalledForTests } from "../core/embedder";
@@ -417,14 +417,14 @@ describe("an index that does not cover the workspace", () => {
     });
 
     /** Start the real server over HTTP and return a way to call its tools. */
-    async function serve(config: Partial<OpenContextConfig>): Promise<(name: string, args?: Record<string, unknown>) => Promise<string>> {
+    async function serve(config: Partial<OpenContextConfig>, run: Partial<RunMCPServerOptions> = {}): Promise<(name: string, args?: Record<string, unknown>) => Promise<string>> {
       const probe = await startHttpServer(() => createMCPServer(ctx), { port: 0 }, () => {});
       const { port } = probe.address() as AddressInfo;
       await new Promise((resolve) => probe.close(resolve));
       const before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
       await runMCPServer({
         workspaceRoot: ws, embedding: { provider: "ollama", model: "mock", dimension: DIM, batchSize: 32 }, embedder, policy: false, embedCache: false, onMismatch: "verify", ...config,
-      }, { http: { port }, watch: false });
+      }, { http: { port }, watch: false, ...run });
       const own = (signal: "SIGINT" | "SIGTERM") => process.listeners(signal).filter(l => !before[signal].includes(l));
       stop = async () => {
         const shutdown = own("SIGTERM")[0] as any;
@@ -468,6 +468,35 @@ describe("an index that does not cover the workspace", () => {
       }, { timeout: 30000, interval: 50 });
       expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
       expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, keywordOnly: "fallback" });
+    });
+
+    it("uses the index that another process has built, without a restart", async () => {
+      await keywordIndex("fallback");
+      const none = { embedding: { provider: "none" as const, model: "none", dimension: DIM, batchSize: 32 }, embedder: undefined };
+      const semantic: OpenContextConfig = { workspaceRoot: ws, embedding: { provider: "ollama", model: "mock", dimension: DIM, batchSize: 32 }, embedder, policy: false, embedCache: false };
+      const call = await serve({ ...none, keywordOnly: "fallback" }, { reload: () => ({ ...semantic, onMismatch: "refuse" }) });
+      await vi.waitFor(() => expect(said.join("")).toMatch(/index ready.*keyword search/), { timeout: 30000 });
+      expect(JSON.parse(await call("index-status")).searchMode).toBe("keyword-only");
+
+      write("src/later.ts", "export function addedLater() {}\n");
+      const other = await OpenContext.create({ ...semantic, onMismatch: "rebuild" });
+      await other.indexWorkspace();
+      other.close();
+
+      expect(await call("find-symbol-definition", { symbol: "addedLater" })).toContain("src/later.ts");
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await call("index-status"))).toMatchObject({ searchMode: "hybrid", state: "ready", failedFiles: 0 });
+      }, { timeout: 30000, interval: 50 });
+      expect(said.join("")).not.toContain("failed");
+    });
+
+    it("says why when it cannot open the new index", async () => {
+      await keywordIndex("fallback");
+      const none = { embedding: { provider: "none" as const, model: "none", dimension: DIM, batchSize: 32 }, embedder: undefined };
+      const call = await serve({ ...none, keywordOnly: "fallback" }, { reload: () => { throw new Error("VOYAGE_API_KEY is required"); } });
+      const other = await OpenContext.create({ workspaceRoot: ws, embedding: { provider: "ollama", model: "mock", dimension: DIM, batchSize: 32 }, embedder, policy: false, embedCache: false });
+      other.close();
+      expect(await call("repo-map")).toContain("VOYAGE_API_KEY is required");
     });
 
     it("does not start with a provider the policy forbids, and keeps the index", async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -834,5 +834,45 @@ describe("readStoreIdentity", () => {
     const before = fs.readFileSync(path.join(dir, "context.db"));
     readStoreIdentity(dir);
     expect(fs.readFileSync(path.join(dir, "context.db")).equals(before)).toBe(true);
+  });
+});
+
+describe("an index that another process rebuilds while it is open", () => {
+  let dir: string;
+  const open = async (opts: SqliteStoreOptions): Promise<SqliteStore> => {
+    const store = new SqliteStore(dir, DIM, opts);
+    await store.initialize();
+    return store;
+  };
+  beforeEach(async () => { dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sqlite-store-other-")); });
+  afterEach(async () => { vi.restoreAllMocks(); await fs.promises.rm(dir, { recursive: true, force: true }); });
+
+  it("is noticed, and only then", async () => {
+    const mine = await open({ keywordOnly: "fallback" });
+    mine.addBatch([makeChunk("a")]);
+    const reader = await open({ keywordOnly: "fallback" });
+    expect(mine.wasReplaced()).toBe(false);
+    reader.close();
+    const other = await open({ embeddingModel: "ollama:mock" });
+    expect(mine.wasReplaced()).toBe(true);
+    expect(other.wasReplaced()).toBe(false);
+    mine.close(); other.close();
+  });
+
+  // Windows does not delete an open file. Elsewhere a folder nobody may change
+  // has the same effect, except for root.
+  it.skipIf(process.getuid?.() === 0)("gets no rows of the old kind when the file is shared, as on Windows", async () => {
+    const mine = await open({ keywordOnly: "fallback" });
+    mine.addBatch([makeChunk("a")]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    fs.chmodSync(dir, 0o555);
+    const other = await open({ embeddingModel: "ollama:mock" });
+    fs.chmodSync(dir, 0o755);
+    expect(mine.wasReplaced()).toBe(true);
+    expect(() => mine.addBatch([makeChunk("b")])).toThrow(/rebuilt by another process/);
+    expect(() => mine.upsertFile("src/b.ts", "h")).toThrow(/rebuilt by another process/);
+    expect(other.getChunkCount()).toBe(0);
+    expect(other.getFileHashes().size).toBe(0);
+    mine.close(); other.close();
   });
 });

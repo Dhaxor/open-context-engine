@@ -31,6 +31,8 @@ export function registerMcpCommand(program: import("commander").Command, io: Cli
       }
       await runMCPServer(config, {
         watch: opts.watch,
+        // As a reader: whoever rebuilt the index decided what it is.
+        reload: () => resolveConfig(opts, io),
         audit,
         ...(opts.http ? { http: { port: Number(opts.port), host: opts.host, authToken: opts.authToken || process.env.OCE_MCP_AUTH_TOKEN || undefined } } : {}),
       });

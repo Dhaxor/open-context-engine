@@ -226,6 +226,8 @@ export class SqliteStore {
   private _vectorDiagnosis?: NativeBindingDiagnosis;
   /** Set when a read-only open declined to rebuild a mismatched store. */
   private staleReason: string | null = null;
+  /** The file and the kind of index this store opened: see wasReplaced(). */
+  private opened = { file: 0n, builtAs: "" };
   private insertChunkStmt!: Statement<any[]>;
   private insertVecStmt?: Statement<any[]>;
   private insertFtsStmt!: Statement<any[]>;
@@ -312,6 +314,33 @@ export class SqliteStore {
     }
     this.ensureSchema();
     this.prepareStatements();
+    this.opened = { file: this.fileId(), builtAs: this.builtAs() };
+  }
+
+  private fileId(): bigint {
+    try { return fs.statSync(this.dbPath, { bigint: true }).ino; } catch { return 0n; }
+  }
+
+  private builtAs(): string {
+    return JSON.stringify(["vector_state", "embedding_model", "embedding_dimension"].map(key => this.getMeta(key)));
+  }
+
+  /**
+   * Whether another process has rebuilt the index for a different kind of
+   * search, or installed another one, since this store opened it. On Windows
+   * that happens inside the open file; elsewhere a new file takes its place.
+   */
+  wasReplaced(): boolean {
+    const file = this.fileId();
+    return (file !== 0n && this.opened.file !== 0n && file !== this.opened.file) || this.builtAs() !== this.opened.builtAs;
+  }
+
+  /** Rows of the old kind would look indexed to every later run: a chunk
+   *  without a vector next to its file's hash is never repaired. */
+  private assertNotRebuilt(): void {
+    if (this.opened.builtAs && this.builtAs() !== this.opened.builtAs) {
+      throw new Error("The index was rebuilt by another process, such as oce index. Nothing was written. Restart this one to use the new index.");
+    }
   }
 
   private openDatabase(Database: typeof import("better-sqlite3")): void {
@@ -695,6 +724,7 @@ export class SqliteStore {
 
   addBatch(chunks: Chunk[]): void {
     const tx = this.db.transaction((items: Chunk[]) => {
+      this.assertNotRebuilt();
       for (const c of items) this.add(c);
     });
     tx(chunks);
@@ -717,6 +747,7 @@ export class SqliteStore {
   }
 
   upsertFile(filePath: string, hash: string): void {
+    this.assertNotRebuilt();
     this.upsertFileStmt.run(filePath, hash, Date.now());
   }
 
