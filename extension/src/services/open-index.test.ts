@@ -5,6 +5,7 @@ import type { AddressInfo } from "net";
 import * as os from "os";
 import * as path from "path";
 import { OpenContext } from "../../../src/core/context";
+import { __setTransformersLoaderForTests } from "../../../src/core/embedder";
 import type { OpenContextConfig } from "../../../src/core/types";
 import { embeddingConfigFor } from "../shared/model-settings";
 import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs } from "./open-index";
@@ -19,6 +20,27 @@ describe("checkLocalEmbeddings", () => {
 
     const broken = Object.assign(new Error("Cannot find package 'onnxruntime-node' imported from /home/me/node_modules/@huggingface/transformers/dist/transformers.node.mjs"), { code: "ERR_MODULE_NOT_FOUND" });
     expect(await checkLocalEmbeddings(local, async () => { throw broken; })).toMatchObject({ kind: "local-failed", error: expect.stringContaining("onnxruntime-node") });
+  });
+});
+
+describe("checkLocalEmbeddings with the package installed", () => {
+  afterEach(() => __setTransformersLoaderForTests(null));
+  /** The package loads; `pipeline` is what loads the model. */
+  const check = (model: string, pipeline: () => Promise<unknown>) => {
+    __setTransformersLoaderForTests(async () => ({ env: {}, pipeline }));
+    return checkLocalEmbeddings({ ...local, model }, async () => ({}));
+  };
+
+  it("falls back when the model does not load", async () => {
+    // A name of its own for each case: the core keeps a model it has loaded.
+    expect(await check("test/offline", async () => { throw new Error("getaddrinfo ENOTFOUND huggingface.co\n    at x"); }))
+      .toEqual({ kind: "local-failed", error: "getaddrinfo ENOTFOUND huggingface.co" });
+    expect(await check("test/gated", async () => { throw new Error("Unauthorized access to file"); }))
+      .toEqual({ kind: "local-failed", error: expect.stringContaining("Set openContext.embedding.model to all-MiniLM-L6-v2") });
+  });
+
+  it("has nothing to say when it does", async () => {
+    expect(await check("test/works", async () => async (texts: string[]) => ({ tolist: () => texts.map(() => Array(384).fill(0.1)) }))).toBeUndefined();
   });
 });
 

@@ -78,6 +78,24 @@ describe("when the embedding provider can't be used", () => {
     expect(created[0].config.keywordOnly).toBeUndefined();
   });
 
+  it.each([["voyage", "VOYAGE_API_KEY"], ["openai", "OPENAI_API_KEY"]])("takes a %s key from %s", async (provider, name) => {
+    vi.stubEnv(name, "from-the-environment");
+    const { svc } = open([["embedding.provider", provider]]);
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid" });
+    expect(created[0].config.keywordOnly).toBeUndefined();
+    // The other provider's variable is not a key for this one.
+    await svc.dispose();
+    vscode.workspace._config = new Map([["embedding.provider", provider === "voyage" ? "openai" : "voyage"]]);
+    expect((await svc.getStatus()).keywordReason).toMatchObject({ kind: "no-key" });
+  });
+
+  it("falls back to keywords for `local` when the package is there but its model does not load", async () => {
+    vi.mocked(checkLocalEmbeddings).mockResolvedValue({ kind: "local-failed", error: "no network" });
+    const { svc } = open([["embedding.provider", "local"]]);
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "local-failed" }, degradedReason: expect.stringContaining("no network") });
+    expect(created[0].config.keywordOnly).toBe("fallback");
+  });
+
   it("falls back to keywords while Ollama is off, and moves up when it is back", async () => {
     vi.mocked(checkOllama).mockResolvedValue({ kind: "ollama-off", model: "nomic-embed-text" });
     const { svc } = open([["embedding.provider", "ollama"]]);
