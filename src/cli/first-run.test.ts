@@ -147,6 +147,18 @@ describe("commands that read never clear an index", () => {
     expect(await chunkRows()).toEqual(before);
   });
 
+  it("and status names a rebuild that works, also when the index does not say what built it", async () => {
+    __setTransformersInstalledForTests(true);
+    const store = new SqliteStore(storeDir(), 1024);
+    await store.initialize();
+    store.add({ id: "old", path: "auth.ts", startLine: 1, endLine: 3, contents: "function validateToken() {}", symbolName: "validateToken", vector: new Array(1024).fill(0.1) });
+    store.close();
+    const command = (await run("status")).match(/stale .* run 'oce ([^']+)' to rebuild/)![1];
+    await run(...command.split(" "));
+    expect(await run("status")).not.toContain("stale");
+    expect(await run("search", "validateToken")).toContain("auth.ts");
+  });
+
   it("while an index run given another provider still rebuilds", async () => {
     await semanticIndex("ollama:nomic-embed-text", 768);
     __setTransformersInstalledForTests(true);

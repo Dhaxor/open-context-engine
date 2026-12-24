@@ -87,7 +87,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
           : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
         if (status.staleReason) {
-          text(`⚠ stale    ${status.staleReason} — run 'oce index' to rebuild.`);
+          text(`⚠ stale    ${status.staleReason} — run 'oce index --provider ${report.embedding.provider}' to rebuild.`);
         }
         text(`embedding  ${report.embedding.provider === "none" ? "none" : `${report.embedding.provider}/${report.embedding.model} (${report.embedding.dimension}d)`}`);
         text(`policy     ${report.policy ? report.policy.summary : "(disabled)"}`);
