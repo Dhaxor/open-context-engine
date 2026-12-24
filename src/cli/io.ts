@@ -29,6 +29,28 @@ export interface CliIo {
   diagnosticsFor(opts: { json?: boolean }): Diagnostics;
 }
 
+/** 128 + SIGPIPE: what a shell reports for any program a closed pipe stopped. */
+const CLOSED_PIPE_EXIT = 141;
+
+/**
+ * `oce search x | head` closes the pipe while oce still has output. Node
+ * reports that as an 'error' event on the stream, and with no listener that is
+ * a crash and a stack trace. With stdout gone nobody is reading, so stop without
+ * a word. Losing stderr only loses diagnostics: the command carries on.
+ */
+export function stopOnClosedPipe(
+  stdout: NodeJS.EventEmitter = process.stdout,
+  stderr: NodeJS.EventEmitter = process.stderr,
+  exit: (code: number | string) => void = (code) => process.exit(code),
+): void {
+  const onError = (closed: () => void) => (err: NodeJS.ErrnoException) => {
+    if (err.code !== "EPIPE") throw err;
+    closed();
+  };
+  stdout.on("error", onError(() => exit(process.exitCode || CLOSED_PIPE_EXIT)));
+  stderr.on("error", onError(() => {}));
+}
+
 /** Callbacks shaped like the streams the diagnostics layer writes to. */
 type Sink = { out?: (s: string) => void; err?: (s: string) => void };
 

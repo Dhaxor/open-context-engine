@@ -2,7 +2,7 @@
 import "./require-node"; // first: explains an unsupported Node before a dependency crashes on it
 import { Command } from "commander";
 import { packageVersion } from "../version";
-import { createCliIo, CliFatalError, CliIo } from "./io";
+import { createCliIo, CliFatalError, CliIo, stopOnClosedPipe } from "./io";
 import { checkWorkspaces } from "./workspace";
 import { registerIndexingCommands } from "./commands/indexing";
 import { registerSearchCommands } from "./commands/search";
@@ -40,6 +40,7 @@ export function buildProgram(io: CliIo = createCliIo()): import("commander").Com
 // Only the real entry point parses argv and owns process exit codes. Tests
 // call buildProgram().parseAsync() with their own io and never get killed.
 if (require.main === module) {
+  stopOnClosedPipe();
   buildProgram().parseAsync().catch((err: any) => {
     // Every action is async. `parse()` left their rejections unhandled, so a
     // misconfiguration surfaced as a raw Node stack trace — the first thing a
