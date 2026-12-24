@@ -557,8 +557,10 @@ export class SqliteStore {
 
   /** Record the git branch/commit the index was last built against. */
   setIndexedGit(state: GitState | undefined): void {
-    this.setMeta("git_branch", state?.branch ?? "");
-    this.setMeta("git_commit", state?.commit ?? "");
+    this.write(() => {
+      this.setMeta("git_branch", state?.branch ?? "");
+      this.setMeta("git_commit", state?.commit ?? "");
+    });
   }
 
   /** The git state stored at the last index, or undefined if none was recorded. */
@@ -815,16 +817,15 @@ export class SqliteStore {
       INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
-    const tx = this.db.transaction((items: GraphEdge[]) => {
-      for (const e of items) {
+    this.write(() => {
+      for (const e of edges) {
         stmt.run(e.sourcePath, e.sourceSymbol ?? null, e.targetPath, e.targetSymbol ?? null, e.kind, e.confidence);
       }
     });
-    tx(edges);
   }
 
   removeGraphEdgesByPath(filePath: string): void {
-    this.db.prepare("DELETE FROM graph_edges WHERE source_path = ? OR target_path = ?").run(filePath, filePath);
+    this.write(() => { this.db.prepare("DELETE FROM graph_edges WHERE source_path = ? OR target_path = ?").run(filePath, filePath); });
   }
 
   getGraphEdgesFrom(path: string, symbol?: string, kinds?: EdgeKind[]): GraphEdge[] {
