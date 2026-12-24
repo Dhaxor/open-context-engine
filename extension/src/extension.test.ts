@@ -12,6 +12,7 @@ vi.mock("./services/NativeBindingSelector", () => ({ ensureNativeBinding: () => 
 
 import { activate } from "./extension";
 import { ContextService } from "./services/ContextService";
+import { EditReviewService } from "./services/EditReviewService";
 import { OpenContext } from "../../src/core/context";
 import { SqliteStore, readStoreIdentity } from "../../src/core/sqlite-store";
 import type { OpenContextConfig } from "../../src/core/types";
@@ -19,6 +20,7 @@ import type { OpenContextConfig } from "../../src/core/types";
 /** What activate() connects: the pieces have tests of their own. */
 const run = (command: string, ...args: unknown[]) => vscode.commands._handlers.get(command)(...args);
 const messages = () => (vscode.window as any)._messages.map((m: any) => m.message).join("\n");
+let context: any;
 
 beforeEach(async () => {
     const nothing = () => ({ dispose() {} });
@@ -39,10 +41,11 @@ beforeEach(async () => {
     await ContextService.getInstance().clearIndexWorkspaceRoot();
     const memory = () => { const kept = new Map<string, any>(); return { get: (k: string) => kept.get(k), update: async (k: string, v: any) => { kept.set(k, v); }, keys: () => [...kept.keys()] }; };
     const secrets = new Map<string, string>();
-    await activate({
+    context = {
         subscriptions: [], extensionUri: vscode.Uri.file(root), globalState: memory(), workspaceState: memory(), globalStorageUri: vscode.Uri.file(path.join(root, "storage")),
         secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => { secrets.set(k, v); }, delete: async (k: string) => { secrets.delete(k); } },
-    } as any);
+    };
+    await activate(context);
 });
 
 it("says why search uses keywords after the first search had to build the index", async () => {
@@ -82,12 +85,25 @@ it("says why search uses keywords when it finds such an index and builds nothing
 });
 
 describe("an index that another process rebuilds while it is open here", { timeout: 120_000 }, () => {
-    const svc = ContextService.getInstance();
+    let svc = ContextService.getInstance();
     const root = () => vscode.workspace.workspaceFolders[0].uri.fsPath as string;
     const storeDir = () => path.join(root(), ".open-context");
     const add = (name: string, word: string) => fs.writeFileSync(path.join(root(), name), `export function ${word}() { return 2; }\n`);
     const found = async (query: string) => (await svc.searchRaw(query)).map(r => r.chunk.path);
     const ollama = { provider: "ollama", model: "nomic-embed-text", dimension: 768 } as const;
+    const anotherModel = { embedding: { ...ollama, model: "another-model" } };
+    const besideDir = () => path.join(storeDir(), "keyword");
+    const choose = async (settings: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(settings)) vscode.workspace._config.set(k, v);
+        await svc.dispose(); // as the listener for changed settings does
+    };
+    /** The window is closed and opened again. What VS Code keeps for the folder is all that is left. */
+    async function reload(): Promise<void> {
+        await svc.dispose();
+        (ContextService as any)._instance = undefined;
+        svc = ContextService.getInstance();
+        await activate(context);
+    }
     let server: http.Server;
 
     /** `oce index` in a terminal: the same core, with a connection of its own. */
@@ -193,11 +209,132 @@ describe("an index that another process rebuilds while it is open here", { timeo
         await indexElsewhere({});
         const before = identity();
         add("c.ts", "gamma");
-        await vi.waitFor(async () => expect(await filesIn(path.join(storeDir(), "keyword"))).toContain("c.ts"), { timeout: 40_000, interval: 200 });
+        await vi.waitFor(async () => expect(await filesIn(besideDir())).toContain("c.ts"), { timeout: 40_000, interval: 200 });
         expect(identity()).toEqual(before);
         expect(await filesIn()).toEqual(["a.ts", "b.ts"]);
         expect(await found("gamma")).toEqual(["c.ts"]);
         expect((await found("alpha"))[0]).toBe("a.ts");
+    });
+
+    it.each([
+        ["another process rebuilds the index", () => indexElsewhere(anotherModel)],
+        ["a provider without a key is chosen", () => choose({ "embedding.provider": "voyage" })],
+    ])("brings a keyword index from an earlier time up to date when %s", async (_, then) => {
+        await indexElsewhere({});
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(await filesIn(besideDir())).toEqual(["a.ts"]);
+        await choose({ "embedding.provider": "ollama" });
+        fs.rmSync(path.join(root(), "a.ts"));
+        add("b.ts", "beta");
+        await run("openContext.indexWorkspace");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid" });
+
+        await then();
+        expect(await found("alpha")).toEqual([]);
+        expect(await found("beta")).toEqual(["b.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", indexedFiles: 1, keptIndex: {} });
+        // Once is enough: the watcher keeps it up to date from here.
+        const again = vi.spyOn(await svc.getContext(), "incrementalIndex");
+        await found("beta");
+        expect(again).not.toHaveBeenCalled();
+    });
+
+    it("goes back to the main one when that is rebuilt for this window's settings", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        await found("alpha");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keptIndex: { builtWith: "ollama:another-model" } });
+        const generation = svc.getContextGeneration();
+        await found("alpha");
+        expect(svc.getContextGeneration()).toBe(generation);
+
+        await indexElsewhere({ embedding: { ...ollama, model: "a-third-model" } });
+        await found("alpha");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keptIndex: { builtWith: "ollama:a-third-model" } });
+
+        // Only just made, with nothing in it: the keywords go on answering.
+        const other = new SqliteStore(storeDir(), 768, { embeddingModel: "ollama:nomic-embed-text" });
+        await other.initialize();
+        other.close();
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        await indexElsewhere({});
+        await found("alpha");
+        const status = await svc.getStatus();
+        expect(status).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        expect(status).not.toHaveProperty("keptIndex");
+    });
+
+    it.each([
+        ["at startup", true, "after a search"], ["when asked", false, "after a search"],
+        ["at startup", true, "at once"], ["when asked", false, "at once"],
+    ])("leaves one for other settings alone in a window that indexes %s (%s) and is reloaded %s", async (_, indexOnStartup, when) => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        const before = identity();
+        if (when === "after a search") await found("alpha");
+        vscode.workspace._config.set("indexOnStartup", indexOnStartup);
+        await reload();
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+        expect(identity()).toEqual(before);
+        expect(before).toMatchObject({ populated: true, model: "another-model" });
+        await run("openContext.indexWorkspace");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" });
+    });
+
+    it("follows another embedding model that is chosen before the window has seen it", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        // Any other setting leaves it alone.
+        await choose({ chunkSize: 60 });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        await choose({ "embedding.model": "the-users-choice" });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingModel: "the-users-choice" });
+    });
+
+    it("does not take one for another's that it made itself while the settings went back and forth", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await choose({ "embedding.model": "another-model" });
+        const opening = svc.getContext();
+        await choose({ "embedding.model": "nomic-embed-text" });
+        await opening;
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingModel: "nomic-embed-text" });
+    });
+
+    it("gets what undoing and redoing an edit changes into the new one", async () => {
+        const [before, after] = ["beta", "gamma"].map(name => `export function ${name}() { return 2; }\n`);
+        const review = new EditReviewService(async () => root());
+        review.record({ id: "edit", kind: "str-replace", path: "b.ts", oldContents: before, newContents: after, diff: "" } as any);
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        for (const [change, name] of [["undo", "beta"], ["redo", "gamma"]] as const) {
+            fs.rmSync(storeDir(), { recursive: true });
+            await indexElsewhere({ keywordOnly: "fallback" });
+            await review[change]("edit");
+            expect(await filesIn()).toEqual(["a.ts", "b.ts"]);
+            expect(await found(name)).toEqual(["b.ts"]);
+        }
+        review.dispose();
+    });
+
+    it("gets the code that an older version left out when the user asks for a run", async () => {
+        fs.writeFileSync(path.join(root(), "a.ts"), `export function alpha() {\n${"  work();\n".repeat(30)}}\n\nexport const TIMEOUT_SECONDS = 30;\n`);
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        const hasIt = async () => (await svc.searchRaw("TIMEOUT_SECONDS")).some(r => r.chunk.contents.includes("TIMEOUT_SECONDS"));
+        expect(await hasIt()).toBe(true);
+        ((await svc.getContext()).getStore() as any).db.exec("DELETE FROM chunks WHERE contents LIKE '%TIMEOUT_SECONDS%'; DELETE FROM meta WHERE key = 'chunk_version'");
+        await svc.dispose();
+        await run("openContext.indexWorkspace", "scheduled");
+        expect(await hasIt()).toBe(false);
+        await run("openContext.indexWorkspace");
+        expect(await hasIt()).toBe(true);
     });
 
     it("re-indexes and removes a single file in the new one", async () => {

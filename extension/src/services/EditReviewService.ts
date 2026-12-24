@@ -186,9 +186,8 @@ export class EditReviewService implements vscode.Disposable {
         const root = scope?.root ?? await this.resolveRoot();
         const applier = new VSCodeEditApplier(root);
         const reindex = scope?.reindex ?? (async (p: string, contents: string | null) => {
-            const ctx = await ContextService.getInstance().getContext();
-            if (contents === null) await ctx.removeFromIndex([p]);
-            else await ctx.addFiles([{ path: p, contents }]);
+            await ContextService.getInstance().write<unknown>(ctx =>
+                contents === null ? ctx.removeFromIndex([p]) : ctx.addFiles([{ path: p, contents }]));
         });
 
         const wantDeleted =

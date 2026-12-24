@@ -136,6 +136,6 @@ export async function opensUnchanged(config: Pick<OpenContextConfig, "workspaceR
     }
 }
 
-function storeDirOf(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">): string {
+export function storeDirOf(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">): string {
     return config.storePath || path.join(config.workspaceRoot, ".open-context");
 }

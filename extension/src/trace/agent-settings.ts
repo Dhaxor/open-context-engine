@@ -204,9 +204,15 @@ async function usesUnasked(provider: LLMProvider, url: string): Promise<boolean>
     // Another server on this machine can be anything, such as an LM Studio
     // that was set up as custom.
     if (isLoopback(address) && new URL(address).port === "11434") return true;
-    const server = (u: unknown) => canonicalUrl(u)?.replace(/\/v1$/, "");
     // Ollama needs no key, so if an old one would go along, the user should know.
-    return server(address) === server(process.env.OLLAMA_BASE_URL) && !(await ContextService.getInstance().usesOldLLMApiKey(provider));
+    return isOllamasOwn(provider, url) && (await ContextService.getInstance().keyForOllamasAddress()) !== "old";
+}
+
+/** Whether Ollama is asked at this address anyway: OLLAMA_BASE_URL is where it
+ *  goes without openContext.llm.baseUrl. */
+function isOllamasOwn(provider: LLMProvider, url: string): boolean {
+    const server = (u: unknown) => canonicalUrl(u)?.replace(/\/v1$/, "");
+    return provider === "ollama" && !!server(url) && server(url) === server(process.env.OLLAMA_BASE_URL);
 }
 
 /** Why no request can go out with this address, and what to do about it. */
@@ -253,16 +259,24 @@ function askSoon(question: string): void {
  * the custom endpoint, and works for a proxy in front of any other provider
  * too. Which of the two it is cannot be told: going there would hand a custom
  * server this provider's key, and going around it could bypass a proxy. So the
- * user says, once for each address and provider.
+ * user says, once for each address and provider. Where Ollama is anyway, only
+ * whether an old key goes along is theirs to say.
  */
 async function addressFor(provider: LLMProvider, url: string | undefined): Promise<string | undefined> {
     const problem = addressProblem(provider, url);
     if (problem) throw new SetupError({ kind: "llm-address", message: problem });
     if (!url || await usesUnasked(provider, url)) return url || undefined;
     const uses = ContextService.getInstance().usesAddress(provider, url);
-    if (uses !== undefined) return uses ? url : undefined;
+    const ollamasOwn = isOllamasOwn(provider, url);
+    if (uses !== undefined) return uses || ollamasOwn ? url : undefined;
     askSoon(questionOf(provider, url));
     const label = llmProviderLabel(provider);
+    if (ollamasOwn) {
+        throw new SetupError({
+            kind: "llm-address",
+            message: `openContext.llm.baseUrl is ${shown(url)}, where your Ollama is. Your saved API key could be meant for another provider, so nothing was sent. Run "Open Context: Choose Model Address" to say whether the key goes there.`,
+        });
+    }
     throw new SetupError({
         kind: "llm-address",
         message: `openContext.llm.baseUrl is ${shown(url)}. It could be meant for another provider, so nothing was sent. Run "Open Context: Choose Model Address" to say whether ${label} uses it.`,
@@ -288,10 +302,12 @@ export async function chooseAddress(): Promise<void> {
     // not know yet, and saving it again tells it.
     const answer = svc.usesAddress(provider, url);
     if (answer !== undefined) await svc.setUsesAddress(provider, url, answer);
-    const here = "Use This Address", direct = `Use ${label} Directly`;
-    const key = provider !== "ollama" ? `${label} key, ` : await svc.hasLLMApiKey(provider) ? "saved API key, " : "";
-    const pick = await vscode.window.showWarningMessage(`openContext.llm.baseUrl is ${shown(url)}. Should your ${key}messages and code go there?`, here, direct);
-    if (pick) await svc.setUsesAddress(provider, url, pick === here);
+    const key = provider !== "ollama" ? `${label} key, ` : await svc.keyForOllamasAddress() ? "saved API key, " : "";
+    const [ask, yes, no] = isOllamasOwn(provider, url)
+        ? [`${shown(url)}, where your Ollama is. Should your saved API key go there too?`, "Send the Key", "Do Not Send It"]
+        : [`${shown(url)}. Should your ${key}messages and code go there?`, "Use This Address", `Use ${label} Directly`];
+    const pick = await vscode.window.showWarningMessage(`openContext.llm.baseUrl is ${ask}`, yes, no);
+    if (pick) await svc.setUsesAddress(provider, url, pick === yes);
 }
 
 /** An address for a message. "https://api.openai.com@evil.test" is a server called evil.test. */

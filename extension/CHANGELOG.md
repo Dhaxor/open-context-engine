@@ -10,13 +10,16 @@
   log and the agent's limits.
 - **Security: each provider has its own API key.** There was one key for all of
   them, and after switching provider the old provider's key went to the new one.
-  The key you have stays with the provider you had selected, or with the one its
-  form names; add a key for any other provider you use.
+  The key you have stays with the provider selected in your user settings, or
+  with the one its form names. If that provider needs no key, such as Ollama on
+  this machine, and the form says nothing, no provider gets it. Add a key for any
+  other provider you use.
 - **Security: the agent asks before another provider uses the address in
   `openContext.llm.baseUrl`.** Switching from `custom` to `openai` used to send
   the OpenAI key to the custom server. If you use a proxy, you are asked once
   for each provider. **Open Context: Choose Model Address** changes the answer.
-  Ollama is no exception, unless the address is Ollama's own.
+  Ollama is no exception, unless the address is Ollama's own. There the question
+  is only whether an API key from an earlier version goes along, if you have one.
 - **`custom` without an address stops and says so.** It used to send its key,
   your messages and code to OpenAI.
 - **An approval mode picked in the composer is for the open folder only.** It was
@@ -42,8 +45,13 @@
   key or Ollama turned up.
 - **An index that `oce index` rebuilds in a terminal is picked up.** The
   extension went on with the old one until you reloaded the window. If the new
-  one was built with other embedding settings, it is left as it is, and search
-  uses keywords until you run **Open Context: Index Workspace**.
+  one was built with other embedding settings, it is left as it is, also after a
+  reload. Search then uses keywords until you run **Open Context: Index
+  Workspace** or change the embedding settings, or until `oce index` builds an
+  index for yours again.
+- **Code between functions can be found**, such as constants and class fields. An
+  index that 0.9.0 made with embeddings gets it when you run **Open Context:
+  Index Workspace**, which embeds every file again.
 - **The model list offers only current models.** New defaults: Claude Opus 5.6
   for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
   Until you set `openContext.agent.maxTokens`, models that think before
