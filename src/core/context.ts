@@ -26,7 +26,7 @@ import { ChunkWorkerPool, defaultPoolSize } from "./chunk-pool";
 import { ARTIFACT_MANIFEST_KEY, IndexArtifactManifest, packArtifact } from "./index-artifact";
 import { EmbedCache, contentHash } from "./embed-cache";
 import { declarationIn } from "./declarations";
-import { isTestPath } from "./repo-map";
+import { isTestPath, joinParts } from "./repo-map";
 import { isInTheWay } from "./index-run";
 import * as os from "os";
 
@@ -679,13 +679,15 @@ export class OpenContext {
   getIndexedPaths(): string[] { return this.store.getIndexedPaths(); }
 
   /** Definition lookup: the chunks with exactly this name, or else the
-   *  declarations of it among code that has no name. */
+   *  declarations of it among constants and the fields of classes. */
   findSymbolDefinitions(symbol: string, limit = 5): Chunk[] {
-    const named = this.store.getChunksBySymbol(symbol, limit);
-    if (named.length) return named;
-    return this.store.getChunksReferencingIdentifier(symbol, undefined, 200)
-      .map(chunk => declarationIn(chunk, symbol)).filter(c => c !== undefined)
-      .sort((a, b) => Number(isTestPath(a.path)) - Number(isTestPath(b.path))).slice(0, limit);
+    let found = joinParts(this.store.getChunksBySymbol(symbol, 100));
+    if (!found.length) {
+      const declared = this.store.getChunksReferencingIdentifier(symbol, undefined, 2000, true)
+        .map(c => declarationIn(c, symbol)).filter(c => c !== undefined);
+      found = [...new Map(declared.map(c => [`${c.path}:${c.startLine}`, c])).values()]; // chunks can overlap
+    }
+    return found.sort((a, b) => Number(isTestPath(a.path)) - Number(isTestPath(b.path))).slice(0, limit);
   }
 
   /** Chunks whose contents mention the identifier (FTS-accelerated, exact

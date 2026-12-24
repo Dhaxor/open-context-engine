@@ -307,6 +307,44 @@ describe("AstChunker keeps the whole file searchable", () => {
     expect(new Set(chunks.map(c => c.id)).size).toBe(12);
   });
 
+  it("cuts a long table into parts that a search result can show whole", async () => {
+    const rows = Array.from({ length: 400 }, (_, i) => `  { name: "country ${i}", capital: "city ${i}" },`);
+    const chunks = await chunker.chunkFile(file(["export const COUNTRIES = [", ...rows, "];", "export function find() { return 1; }"].join("\n"), "a.ts"));
+    const table = chunks.filter(c => c.symbolName === "COUNTRIES");
+    expect(table.length).toBeGreaterThan(3);
+    expect(Math.max(...table.map(c => c.contents.length))).toBeLessThanOrEqual(5_000);
+    expect(table.map(c => c.contents).join("\n").split("\n")).toHaveLength(402);
+    expect([table[0].startLine, table[table.length - 1].endLine]).toEqual([1, 402]);
+  });
+
+  it("makes no chunk of lines that say nothing, and leaves `template <…>` with its function", async () => {
+    const lines = ["#ifndef CART_H", "#pragma once", "namespace shop {", "template <typename T>", "T twice(T value) {", "  return value + value;", "}", "", "}  // namespace shop", "#endif  // CART_H"];
+    expect((await chunker.chunkFile(file(lines.join("\n"), "cart.hpp"))).map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["twice", 4, 7]]);
+    const rust = ["pub fn run() {}", "", "#[cfg(test)]", "mod tests {", "    #[test]", "    fn works() {}", "}"];
+    expect((await chunker.chunkFile(file(rust.join("\n"), "a.rs"))).map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["run", 1, 1], ["works", 5, 6]]);
+  });
+
+  it("puts what stands in two scopes into the inner one", async () => {
+    const lines = ["export namespace shop {", "  export class Cart {", "    add() {}", "", "    total = 1;", "  }", "  export const LIMIT = 2;", "}"];
+    const chunks = await chunker.chunkFile(file(lines.join("\n"), "a.ts"));
+    expect(chunks.filter(c => /total|LIMIT/.test(c.contents)).map(c => [c.contents.trim().split("\n")[0], c.parentSymbol])).toEqual([["total = 1;", "Cart"], ["export const LIMIT = 2;", "shop"]]);
+  });
+
+  it("does not name a group of Go constants after a single one beside it", async () => {
+    const lines = ["package main", "", "const (", "\tStatusOpen Status = iota", "\tStatusDone", ")", "", "var ErrGone = 1", "", "func run() {}"];
+    const chunks = await chunker.chunkFile(file(lines.join("\n"), "main.go"));
+    expect(chunks.map(c => c.symbolName)).toEqual(["run", undefined]);
+  });
+
+  it("takes time that grows with the file, not with its square", async () => {
+    const code = Array.from({ length: 8_000 }, (_, i) => `export const LIMIT_${i} = ${i};\nexport class Part${i} {\n  size = ${i};\n  grow() { return ${i}; }\n}`).join("\n");
+    const parsed = await chunker.parseFile(file(code, "big.ts"));
+    const start = Date.now();
+    expect((await chunker.chunkFile(file(code, "big.ts"), { parsed })).length).toBeGreaterThan(16_000);
+    parsed!.dispose();
+    expect(Date.now() - start).toBeLessThan(15_000); // it took a minute
+  }, 120_000);
+
   it("cuts one long line, also where its parts are the same", async () => {
     const data = `const ICON = "${"A".repeat(90_000)}";`;
     const chunks = await chunker.chunkFile(file(`function a() { return ICON; }\n${data}\n`, "a.ts"));

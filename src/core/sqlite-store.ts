@@ -1127,7 +1127,8 @@ export class SqliteStore {
     return rows.map(rowToChunk);
   }
 
-  getChunksReferencingIdentifier(identifier: string, pathFilter?: string, limit = 8): Chunk[] {
+  /** `outsideFunctions`: only chunks that are neither a function nor a method. */
+  getChunksReferencingIdentifier(identifier: string, pathFilter?: string, limit = 8, outsideFunctions = false): Chunk[] {
     // Use the FTS index instead of a full-table `contents LIKE '%x%'` scan. The
     // identifier is tokenized the same way the content was (unicode61), so an
     // exact-phrase match finds the same whole-word occurrences the regex below
@@ -1135,9 +1136,8 @@ export class SqliteStore {
     const words = identifier.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
     if (!words.length) return [];
     const match = `"${words.join(" ")}"`;
-    const sql = pathFilter
-      ? `SELECT c.* FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid WHERE chunks_fts MATCH ? AND c.path = ? LIMIT ?`
-      : `SELECT c.* FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid WHERE chunks_fts MATCH ? LIMIT ?`;
+    const sql = `SELECT c.* FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid WHERE chunks_fts MATCH ?
+      ${pathFilter ? "AND c.path = ?" : ""} ${outsideFunctions ? "AND COALESCE(c.symbol_kind, '') NOT IN ('function', 'method')" : ""} LIMIT ?`;
     let rows: ChunkRow[];
     try {
       rows = (pathFilter

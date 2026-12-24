@@ -6,7 +6,8 @@ import { OpenContext } from "./context";
 import { declarationIn } from "./declarations";
 import type { Chunk } from "./types";
 
-const chunk = (lines: string[], symbolName?: string): Chunk => ({ id: "c", path: "a", startLine: 11, endLine: 10 + lines.length, contents: lines.join("\n"), symbolName });
+const FILES: Record<string, string> = { TypeScript: "a.ts", Go: "a.go", Python: "a.py", Java: "A.java", C: "a.c", "C++": "a.cpp", "C#": "A.cs", Kotlin: "A.kt", PHP: "a.php", Rust: "a.rs" };
+const chunk = (language: string, lines: string[], more: Partial<Chunk> = {}): Chunk => ({ id: "c", path: FILES[language], startLine: 11, endLine: 10 + lines.length, contents: lines.join("\n"), ...more });
 
 describe("declarationIn", () => {
   it.each<[string, string, string[], [number, number]]>([
@@ -20,21 +21,48 @@ describe("declarationIn", () => {
     ["C", "BUFFER", ["#include <a.h>", "#define BUFFER 1024"], [12, 12]],
     ["C++", "kName", ["static const std::string kName = \"x\";"], [11, 11]],
     ["Kotlin", "name", ["val name by lazy { 1 }"], [11, 11]],
-  ])("finds one in %s (%s)", (_language, symbol, lines, [startLine, endLine]) => {
-    expect(declarationIn(chunk(lines), symbol)).toMatchObject({ symbolName: symbol, startLine, endLine, contents: lines.slice(startLine - 11, endLine - 10).join("\n") });
+    ["Go", "StatusOpen", ["\tStatusOpen Status = iota", "\tStatusDone", ")"], [11, 11]],
+    ["Go", "StatusDone", ["\tStatusOpen Status = iota", "\tStatusDone", ")"], [12, 12]],
+    ["C", "counter", ["#include <a.h>", "static unsigned long counter;"], [12, 12]],
+    ["C++", "table", ["std::vector<int> table = make();"], [11, 11]],
+    ["Rust", "LIMIT", ["use a::b;", "pub(crate) const LIMIT: usize = 3;"], [12, 12]],
+  ])("finds one in %s (%s)", (language, symbol, lines, [startLine, endLine]) => {
+    expect(declarationIn(chunk(language, lines), symbol)).toMatchObject({ symbolName: symbol, startLine, endLine, contents: lines.slice(startLine - 11, endLine - 10).join("\n") });
   });
 
-  it.each([
-    ["a use", "total", ["show(total);", "if (total == 1) go();", "x.total = 2;", "order => total => 1"]],
-    ["a type", "Cart", ["const cart: Cart = load();", "const cart = new Cart();"]],
-    ["part of a name", "item", ["const items = 1;", "const item$ = 2;", "const my_item = 3;"]],
-    ["a comment", "limit", ["// const limit = 1", " * let limit = 2", "# limit = 3"]],
-  ])("does not take %s for one", (_what, symbol, lines) => {
-    expect(declarationIn(chunk(lines), symbol)).toBeUndefined();
+  it.each<[string, string, string[], number]>([
+    ["TypeScript", "limit", ["@Injectable()", "export class Cart {", "  private readonly limit = 3;", "  total?: number;"], 13],
+    ["TypeScript", "total", ["export class Cart {", "  private readonly limit = 3;", "  total?: number;"], 13],
+    ["TypeScript", "seen", ["class Cart {", "  #seen = new Set();"], 12],
+    ["Python", "retries", ["class Cart(Base):", "    limit = 3", "    retries: int = 5"], 13],
+    ["Java", "MAX", ["public class Cart {", "    private static final int MAX = 3;"], 12],
+    ["Java", "count", ["public class Cart {", "    private int count;"], 12],
+    ["C#", "Name", ["public class Cart {", '    public static readonly string Name = "x";'], 12],
+    ["Kotlin", "TAG", ["class Cart {", "    val open = 1", "    companion object {", '        const val TAG = "x"'], 14],
+    ["PHP", "MAX", ["class Cart {", "    public const MAX = 3;"], 12],
+  ])("finds a field of a class in %s (%s)", (language, symbol, lines, startLine) => {
+    expect(declarationIn(chunk(language, lines, { symbolName: "Cart", symbolKind: "class" }), symbol)).toMatchObject({ symbolName: symbol, parentSymbol: "Cart", startLine });
   });
 
-  it("leaves chunks alone that have a name, where it could only be a local variable", () => {
-    expect(declarationIn(chunk(["function pay() {", "  const total = 1;", "}"], "pay"), "total")).toBeUndefined();
+  it.each<[string, string, string, string[]]>([
+    ["a use", "TypeScript", "total", ["show(total);", "if (total == 1) go();", "x.total = 2;", "order => total => 1"]],
+    ["a type", "TypeScript", "Cart", ["const cart: Cart = load();", "const cart = new Cart();"]],
+    ["part of a name", "TypeScript", "item", ["const items = 1;", "const item$ = 2;", "const my_item = 3;"]],
+    ["a comment", "TypeScript", "limit", ["// const limit = 1", "/*", "const limit = 2", "*/"]],
+    ["a comment", "Python", "limit", ["# limit = 3", '"""', "limit = 4", '"""']],
+    ["a string", "TypeScript", "total", ["const cases = [", '  "export const total = 1;",', "];", "const code = `", "const total = 1;", "`;"]],
+    ["a local variable", "TypeScript", "total", ['it("adds", () => {', "  const total = 1;", "});", "for (const total of all) show(total);"]],
+    ["a value in a table", "TypeScript", "price", ["const cart = {", "  price: 1,", "  sum: price,", "};"]],
+    ["a field of a value", "Go", "Name", ["var cart = Cart{", "\tName: x,", "\tName", "}"]],
+    ["a value that is returned", "C", "total", ["return total;", "goto total;"]],
+  ])("does not take %s for one (%s)", (_what, language, symbol, lines) => {
+    expect(declarationIn(chunk(language, lines), symbol)).toBeUndefined();
+  });
+
+  it("leaves functions alone, where it could only be a local variable, and prose", () => {
+    const lines = ["function pay() {", "  const total = 1;", "}"];
+    expect(declarationIn(chunk("TypeScript", lines, { symbolName: "pay", symbolKind: "function" }), "total")).toBeUndefined();
+    expect(declarationIn({ ...chunk("TypeScript", ["const total = 1;"]), path: "README.md" }, "total")).toBeUndefined();
   });
 });
 

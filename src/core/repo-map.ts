@@ -69,6 +69,19 @@ export function buildRepoMap(store: SqliteStore, opts: RepoMapOptions = {}): str
   return out.join(NL);
 }
 
+/** Puts what was cut because of its length back together. */
+export function joinParts(chunks: Chunk[]): Chunk[] {
+  const out: Chunk[] = [];
+  for (const c of chunks) {
+    const before = out[out.length - 1];
+    const goesOn = before && c.symbolName && before.path === c.path && before.endLine + 1 === c.startLine
+      && before.symbolName === c.symbolName && before.symbolKind === c.symbolKind && before.parentSymbol === c.parentSymbol;
+    if (goesOn) out[out.length - 1] = { ...before, endLine: c.endLine, contents: `${before.contents}\n${c.contents}` };
+    else out.push(c);
+  }
+  return out;
+}
+
 export function isTestPath(p: string): boolean {
   return /(^|[\/])(tests?|__tests__)([\/]|$)|\.(test|spec)\.[a-z]+$|_test\.go$/i.test(p);
 }
@@ -84,7 +97,7 @@ function collectFiles(store: SqliteStore, pathPrefix?: string): RepoMapFile[] {
     // can share a name.
     const symbols: RepoMapFile["symbols"] = [];
     const seen = new Set<string>();
-    for (const c of chunks) {
+    for (const c of joinParts(chunks)) {
       if (!c.symbolName || seen.has(c.symbolName)) continue;
       seen.add(c.symbolName);
       symbols.push({ name: c.symbolName, kind: c.symbolKind, startLine: c.startLine, endLine: c.endLine });

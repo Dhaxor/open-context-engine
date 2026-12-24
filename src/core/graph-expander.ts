@@ -2,6 +2,7 @@ import { SearchResult, Chunk } from "./types";
 import { CodeGraph, GraphEdge, EdgeKind } from "./code-graph";
 import { SqliteStore, underPrefix } from "./sqlite-store";
 import { isTestPath } from "./repo-map";
+import { commentsAndStrings } from "./source-text";
 
 export interface GraphExpansionOptions {
   maxResults?: number;
@@ -214,16 +215,11 @@ function escape(name: string): string {
   return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const PYTHON_TEXT = /#.*|[A-Za-z]{0,2}("""|''')[\s\S]*?\1|[A-Za-z]{0,2}(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/g;
-const SCRIPT_TEXT = /\/\/.*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
-const OTHER_TEXT = /\/\/.*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'/g; // 'a is a lifetime in Rust
-
 /** A chunk without its comments and strings, which can name anything. The code
  *  inside a template or an f-string stays. A method's own name goes too: `tax(n) {`
  *  looks like a call of an imported tax. */
 function codeOf({ path, contents, symbolName, parentSymbol }: Chunk): string {
-  const text = path.endsWith(".py") ? PYTHON_TEXT : /\.(?:rs|java)$/.test(path) ? OTHER_TEXT : SCRIPT_TEXT;
-  const code = contents.replace(text, found => {
+  const code = contents.replace(commentsAndStrings(path), found => {
     if (!/^(?:`|[A-Za-z]?[fF][A-Za-z]?["'])/.test(found)) return /^[#/]/.test(found) ? " " : '""';
     return ` ${Array.from(found.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}/g), m => `(${m[1]})`).join(" ")} `;
   });

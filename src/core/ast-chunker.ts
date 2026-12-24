@@ -53,6 +53,11 @@ const DECORATOR = /^(?:decorator|attribute_item)$/;
 const IMPORT = /^(?:import_statement|import_from_statement|future_import_statement|import_declaration|import_list|import_header|package_clause|package_declaration|package_header|use_declaration|extern_crate_declaration|using_directive|preproc_include|namespace_use_declaration|php_tag)$/;
 /** A line that only closes what is above it, or opens a group in Go. */
 const CLOSER = /^(?:[\s})\];,]*|end;?|(?:const|var|type) \()$/;
+/** A line that says nothing without the code around it. */
+const NOISE = /^(?:[})\];,][\s})\];,]*(?:(?:\/\/|\/\*).*)?|#\s*(?:endif|else|elif|if|ifdef|ifndef|pragma)\b.*|namespace [\w.\\:]+;|template\s*<[^;{(]*>|#!?\[[^\]]*\])$/;
+/** A long table is found by its rows. It is cut into parts of this many
+ *  characters, which the packer can show whole (see maxFileChars there). */
+const TABLE_CHARS = 5_000;
 /** Comments for lawyers and linters. */
 const BOILERPLATE = /copyright|licen[sc]ed under|SPDX-|all rights reserved|eslint-|prettier-ignore|@ts-(?:nocheck|ignore|expect)|pylint:|noqa/i;
 /** From this many words on, a comment is a chunk of its own: a question in plain
@@ -146,7 +151,8 @@ export class AstChunker {
       const taken = this.layOut(parts, lines);
       for (const c of parts.pieces) {
         const body = lines.slice(c.start - 1, c.end).join("\n");
-        for (const piece of this.splitOversize(body, c.start, c.end)) {
+        const max = c.kind === "function" || c.kind === "method" ? this.opts.maxChunkChars : Math.min(TABLE_CHARS, this.opts.maxChunkChars);
+        for (const piece of this.splitOversize(body, c.start, c.end, max)) {
           add(this.mk(file, piece.body, piece.start, piece.end, c.name, c.kind, c.parent, lang));
         }
       }
@@ -154,7 +160,8 @@ export class AstChunker {
         const contents = lines.slice(rest.start - 1, rest.end).join("\n");
         for (const c of this.opts.fallback.chunkFile({ path: file.path, contents })) {
           const start = rest.start + c.startLine - 1, end = rest.start + c.endLine - 1;
-          const names = [...parts.constants].filter(([line]) => line >= start && line <= end).map(([, name]) => name);
+          const names: string[] = [];
+          for (let line = start; line <= end; line++) if (parts.constants.has(line)) names.push(parts.constants.get(line)!);
           const only = names.length === 1 ? names[0] : undefined;
           add(this.mk(file, c.contents, start, end, only, only ? "variable" : undefined, rest.parent, lang));
         }
@@ -179,6 +186,11 @@ export class AstChunker {
       if (alone) {
         if (this.startsLine(child) && (alone !== parts.skipped || this.endsLine(child))) for (let i = start; i <= end; i++) alone.add(i);
         continue;
+      }
+      // The line `template <typename T>` belongs to what is below it.
+      if (child.type === "template_declaration") {
+        const templated = child.namedChildren[child.namedChildren.length - 1];
+        for (let i = start; templated && i <= templated.startPosition.row; i++) parts.decorators.add(i);
       }
       // `struct x *next;` and `class X;` name a type that is defined elsewhere.
       if (/^(?:class|struct|union|enum)_specifier$/.test(child.type) && !child.childForFieldName("body")) continue;
@@ -249,10 +261,12 @@ export class AstChunker {
       if (wordsIn(lines.slice(top - 1, first - 1)) < LONG_COMMENT) first = top;
       while (p.start > first) taken.add(--p.start);
     }
-    for (const p of parts.pieces) {
+    for (const [i, p] of parts.pieces.entries()) {
       if (p.classEnd === undefined) continue;
-      const members = parts.pieces.filter(m => m !== p && m.start > p.start && m.start <= p.classEnd!);
-      p.end = Math.min(p.classEnd, ...members.map(m => m.start - 1));
+      // Pieces stand in the order of the file, so its members come next.
+      let next = i + 1;
+      while (next < parts.pieces.length && parts.pieces[next].start <= p.start) next++;
+      p.end = Math.min(p.classEnd, (parts.pieces[next]?.start ?? Infinity) - 1);
       while (p.end > p.start && (!lines[p.end - 1].trim() || parts.comments.has(p.end))) p.end--;
       for (let i = p.start; i <= p.end; i++) taken.add(i);
     }
@@ -263,7 +277,9 @@ export class AstChunker {
   private rest(parts: Parts, lines: string[], taken: Set<number>): { start: number; end: number; parent: string | null }[] {
     const edges = new Set(parts.scopes.flatMap(s => [s.start, s.end + 1]));
     const out: { start: number; end: number; parent: string | null }[] = [];
-    for (let i = 1; i <= lines.length; i++) {
+    const scopes = [...parts.scopes].sort((a, b) => a.start - b.start || b.end - a.end);
+    const open: typeof scopes = []; // the innermost is last
+    for (let i = 1, next = 0; i <= lines.length; i++) {
       if (taken.has(i)) continue;
       let start = i;
       while (i < lines.length && !taken.has(i + 1) && !edges.has(i + 1)) i++;
@@ -273,9 +289,14 @@ export class AstChunker {
       while (end > start && empty(end) && !lines[end - 1].trim()) end--;
       if (start > end) continue;
       const text = lines.slice(start - 1, end);
+      if (text.every(t => !t.trim() || NOISE.test(t.trim()))) continue;
       if (text.every((t, n) => !t.trim() || parts.comments.has(start + n)) && (wordsIn(text) < LONG_COMMENT || BOILERPLATE.test(text.join(" ")))) continue;
-      const inside = parts.scopes.filter(s => s.start <= start && s.end >= end).pop();
-      out.push({ start, end, parent: inside?.name ?? null });
+      while (next < scopes.length && scopes[next].start <= start) {
+        while (open.length && open[open.length - 1].end < scopes[next].start) open.pop();
+        open.push(scopes[next++]);
+      }
+      while (open.length && open[open.length - 1].end < end) open.pop();
+      out.push({ start, end, parent: open[open.length - 1]?.name ?? null });
     }
     return out;
   }
@@ -301,9 +322,9 @@ export class AstChunker {
     return id?.text || undefined;
   }
 
-  private splitOversize(body: string, start: number, end: number): { body: string; start: number; end: number }[] {
-    if (body.length <= this.opts.maxChunkChars) return [{ body, start, end }];
-    return splitByChars(body.split("\n"), start, this.opts.maxChunkChars).map(p => ({ body: p.lines.join("\n"), start: p.start, end: p.end }));
+  private splitOversize(body: string, start: number, end: number, max: number): { body: string; start: number; end: number }[] {
+    if (body.length <= max) return [{ body, start, end }];
+    return splitByChars(body.split("\n"), start, max).map(p => ({ body: p.lines.join("\n"), start: p.start, end: p.end }));
   }
 
   private mk(file: File, contents: string, startLine: number, endLine: number, name: string | undefined, kind: SymbolKind | undefined, parent: string | null, lang: string): Chunk {
@@ -408,7 +429,8 @@ function goSpec(): LanguageSpec {
     containers: new Set(["source_file"]),
     nameFields: ["name"],
     declares: (node, parent) => {
-      const spec = parent.type === "source_file" && /^(?:const|var)_declaration$/.test(node.type) && node.namedChildren.length === 1 ? node.namedChildren[0] : null;
+      const inGroup = /^(?:const|var)_spec$/.test(node.type);
+      const spec = inGroup ? node : parent.type === "source_file" && /^(?:const|var)_declaration$/.test(node.type) && node.namedChildren.length === 1 ? node.namedChildren[0] : null;
       const name = spec?.childForFieldName("name")?.text;
       return name ? { name, kind: "variable" } : undefined;
     },
