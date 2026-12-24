@@ -245,7 +245,7 @@
       {
         "id": "gettingStarted",
         "title": "Get Started with Open Context",
-        "description": "Index your codebase, configure API keys, and start chatting with context-aware AI.",
+        "description": "Index your codebase, connect a model, and start chatting with context-aware AI.",
         "steps": [
           {
             "id": "openChat",
@@ -262,7 +262,7 @@
           {
             "id": "indexWorkspace",
             "title": "Index your workspace",
-            "description": "Build a local semantic index of your codebase. Indexing runs on your machine — your code never leaves your device.\n\n[Index Workspace](command:openContext.indexWorkspace)",
+            "description": "Build a search index of your codebase, stored on your machine. It needs no API key and no download: search works by keyword from the start.\n\n[Index Workspace](command:openContext.indexWorkspace)",
             "media": {
               "image": "media/walkthrough/index.svg",
               "altText": "Index workspace command"
@@ -273,8 +273,8 @@
           },
           {
             "id": "configureKeys",
-            "title": "Set up API keys",
-            "description": "Add your LLM and embedding API keys so search and chat can run. Keys are stored securely via VS Code SecretStorage.\n\n[Open Settings](command:openContext.openSettings)",
+            "title": "Connect a model",
+            "description": "Chat needs a model: add the API key of a provider you use. An embedding key is optional and adds semantic search. Keys are kept in VS Code SecretStorage.\n\n[Open Settings](command:openContext.openSettings)",
             "media": {
               "image": "media/walkthrough/settings.svg",
               "altText": "Open Context settings"
@@ -420,13 +420,13 @@
             "local"
           ],
           "enumDescriptions": [
-            "OpenAI embeddings",
-            "Voyage AI embeddings (recommended for code, supports voyage-code-3)",
-            "Ollama local embeddings (requires a running Ollama server)",
-            "In-process local embeddings (ONNX — no API key, no server; needs the optional @huggingface/transformers package)"
+            "OpenAI. Needs an OpenAI API key; until one is set, search works by keyword.",
+            "Voyage AI, recommended for code (voyage-code-3). Needs a Voyage API key; until one is set, search works by keyword.",
+            "Ollama on your machine, no API key. Needs Ollama running and its model: ollama pull nomic-embed-text.",
+            "Inside the extension, no API key. Needs the @huggingface/transformers npm package (several hundred MB), which the extension does not include; without it, search works by keyword. Ollama is easier to set up."
           ],
           "default": "voyage",
-          "description": "Embedding provider (voyage-code-3 recommended for code)",
+          "markdownDescription": "Where semantic search gets its embeddings. Optional: until the provider you choose has what it needs, search works by keyword, with no key and no download. For `voyage` and `openai`, run **Open Context: Set Embedding API Key**. For `local`, run `npm install @huggingface/transformers` in your home folder and reload the window; the first use downloads the model.",
           "order": 1
         },
         "openContext.embedding.model": {
@@ -444,8 +444,8 @@
             "OpenAI text-embedding-3-large (3072 dim)",
             "OpenAI text-embedding-3-small (1536 dim)",
             "Nomic embed text via Ollama (768 dim)",
-            "Jina embeddings v2 base code — in-process local, code-tuned (768 dim; gated on Hugging Face — downloads fail with 401 until access is granted)",
-            "all-MiniLM-L6-v2 — in-process local, small and fast (384 dim; ungated, the local default)"
+            "Jina embeddings v2 base code — for the local provider, code-tuned (768 dim; gated on Hugging Face — needs access to the model and HF_TOKEN set)",
+            "all-MiniLM-L6-v2 — for the local provider, small and fast (384 dim; ungated, its default)"
           ],
           "default": "voyage-code-3",
           "description": "Embedding model name",

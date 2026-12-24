@@ -24,7 +24,7 @@ export function modelKeysFormHtml(): string {
       </div>
       <div class="panel-section embedding-card">
         <div class="panel-section-hdr emb-title">${icon("sparkle")} Embeddings</div>
-        <div class="emb-blurb">Powers codebase indexing and semantic search across your workspace.</div>
+        <div class="emb-blurb">Optional. Indexing and search work without a key, by keyword; embeddings add semantic search.</div>
         <div class="emb-meta muted" id="embeddingMeta">—</div>
         <div class="row"><label for="embeddingKey">API key</label><input id="embeddingKey" type="password" placeholder="Embedding API key" /><span id="embeddingStatus" class="key-status"></span></div>
       </div>

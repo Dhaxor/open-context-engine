@@ -9,6 +9,8 @@ import { OpenContextConfig, EmbeddingConfig, IndexingResult, EMBEDDING_MODELS, S
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
 import { resolveEmbeddingModel } from "../shared/model-settings";
+import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
+import { checkLocalEmbeddings, openIndex } from "./open-index";
 
 export interface LicenseStatusView { valid: boolean; plan: string; reason: string; inGrace: boolean; daysLeft?: number; org?: string; seats?: number; exp?: number; }
 
@@ -31,12 +33,17 @@ export interface ContextStatus {
     embeddingModel: string;
     lastSynced: string;
     workspaceRoot: string;
-    /** "keyword-only" when search runs on BM25 alone: no embedding key yet, or sqlite-vec couldn't load. */
+    /** "keyword-only" when search runs on BM25 alone: the embedding provider
+     *  can't be used yet (keywordReason), or sqlite-vec couldn't load. */
     searchMode: "hybrid" | "keyword-only";
     degradedReason?: string;
-    /** Why it is keyword-only: "keyword_only" means no embedding key (a choice
-     *  the user can undo); anything else is a platform failure. */
+    /** "keyword_only" when keyword search was chosen or fallen back to;
+     *  anything else is a platform failure. */
     degradedKind?: string;
+    /** Set when the chosen embedding provider is missing something the user can fix. */
+    keywordReason?: KeywordReason;
+    /** The semantic index left alone while search uses a keyword one. */
+    keptIndex?: KeptIndex;
 }
 
 export interface IndexHealthReport {
@@ -112,37 +119,39 @@ export class ContextService implements vscode.Disposable {
         if (!this._opening) {
             const generation = this._generation;
             const opening = (async () => {
-                const ctx = await OpenContext.create(await this.getWorkspaceConfig());
+                const { config, keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
+                const { ctx, kept } = await openIndex(config);
                 if (generation !== this._generation) {
                     // Disposed while opening: built from stale settings.
                     ctx.close();
                     return null;
                 }
                 this._context = ctx;
+                this._keywordReason = keywordReason;
+                this._keptIndex = kept;
                 return ctx;
             })();
             this._opening = opening;
             // Cleared on success and failure alike, so a failed open is retried.
             // Registered before any caller awaits, so it runs first.
-            opening.finally(() => { if (this._opening === opening) this._opening = null; }).catch((err) => {
-                // A refused keyword fallback means an index exists on disk (built
-                // with a key that isn't set now): the workspace wants one, and it
-                // may be behind by whatever changed meanwhile.
-                if (err?.name === "KeywordFallbackRefusedError") { this._indexIntent = true; this._indexIncomplete = true; }
-            });
+            opening.finally(() => { if (this._opening === opening) this._opening = null; }).catch(() => {});
         }
         const ctx = await this._opening;
         return ctx ?? this.getContext(); // disposed mid-open: open a current one
     }
 
     private _opening: Promise<OpenContext | null> | null = null;
+    /** Why the open store runs on keywords, and the semantic index it left alone. */
+    private _keywordReason: KeywordReason | undefined;
+    private _keptIndex: KeptIndex | undefined;
 
     // Whether this workspace should have an index, and whether it is complete.
-    // Row counts alone can't tell: an index refused on open, a first index
-    // still running, or a rebuild that failed all show zero rows.
-    /** An index existed, was built, attempted, or found (refused) this session. */
+    // Row counts alone can't tell: a first index still running, a rebuild that
+    // failed, and an index never asked for all show zero rows.
+    /** An index existed, was built, attempted, or found (kept) this session. */
     private _indexIntent = false;
-    /** The last full run failed or was cut off, or the store was refused. */
+    /** The last full run failed or was cut off, or went to a keyword index
+     *  while the semantic one fell behind. */
     private _indexIncomplete = false;
     /** Files the store held after the last completed run, or when it was last
      *  closed holding some (a workspace with none stays 0). */
@@ -294,7 +303,18 @@ export class ContextService implements vscode.Disposable {
             searchMode: inner.searchMode,
             ...(inner.degradedReason ? { degradedReason: inner.degradedReason } : {}),
             ...(inner.degradedKind ? { degradedKind: inner.degradedKind } : {}),
+            // The core only knows that keyword search was asked for; say why.
+            ...(this._keywordReason ? { degradedReason: describeKeywordSearch(this._keywordReason, this._keptIndex), keywordReason: this._keywordReason } : {}),
+            ...(this._keptIndex ? { keptIndex: this._keptIndex } : {}),
         };
+    }
+
+    /** An index or search failure, in terms of what the user can do about it. */
+    public explainError(err: unknown): string {
+        const cfg = vscode.workspace.getConfiguration("openContext");
+        const provider = cfg.get<string>("embedding.provider", "voyage");
+        const message = err instanceof Error ? err.message : String(err ?? "");
+        return explainEmbeddingError(message, provider, resolveEmbeddingModel(cfg, provider));
     }
 
     public async search(query: string): Promise<string> {
@@ -333,7 +353,7 @@ export class ContextService implements vscode.Disposable {
             if (root === mainRoot) {
                 ctx = await this.getContext();
             } else {
-                ctx = this._multiContexts.get(root) ?? await OpenContext.create(await this.getConfigForPath(root));
+                ctx = this._multiContexts.get(root) ?? (await openIndex(await this.getConfigForPath(root))).ctx;
                 if (!this._multiContexts.has(root)) { this._multiContexts.set(root, ctx); await ctx.incrementalIndex(); }
             }
             const name = path.basename(root);
@@ -398,13 +418,13 @@ export class ContextService implements vscode.Disposable {
         else await this._extContext.secrets.delete("openContext.embedding.apiKey");
         // The key decides between keyword-only and semantic search, so an open
         // context is stale either way — from the command or the settings panel.
-        // Watch whenever autoIndex is on, not only if a watcher was running: a
-        // store refused at startup (no key) never got one.
+        // Watch whenever autoIndex is on, not only if a watcher was running:
+        // one whose store failed to open at startup never started.
         const autoIndex = vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true);
         const watching = autoIndex || this._watcher !== null || this._startingWatch !== null;
         await this.dispose();
         if (watching) await this.startWatching().catch(() => {});
-        // The store reopens empty in the new mode (or behind, if it was refused);
+        // The store reopens empty in the new mode (or behind, if it was kept);
         // the watcher only picks up files as they change.
         let rebuild = false;
         if (value) {
@@ -480,8 +500,7 @@ export class ContextService implements vscode.Disposable {
         const selectedWorkspaceRoot = this._extContext?.globalState.get<string>(INDEX_WORKSPACE_ROOT_KEY);
         const vscodeWorkspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         const provider = config?.embedding.provider ?? "voyage";
-        const storeDir = config?.storePath || (workspaceRoot ? path.join(workspaceRoot, ".open-context") : "");
-        const dbPath = storeDir ? path.join(storeDir, "context.db") : "";
+        let storeDir = config?.storePath || (workspaceRoot ? path.join(workspaceRoot, ".open-context") : "");
         const notes: string[] = [];
         const embeddingKeyPresent = provider === "ollama" || provider === "local" || Boolean(await this.getEmbeddingApiKey());
         let contextReady = false, initializationError: string | undefined, indexedFiles: number | undefined, totalChunks: number | undefined, freshness: FreshnessReport | undefined, activeFile: IndexHealthReport["activeFile"];
@@ -490,9 +509,12 @@ export class ContextService implements vscode.Disposable {
                 const ctx = await this.getContext();
                 const status = await this.getStatus();
                 contextReady = true; indexedFiles = status.indexedFiles; totalChunks = status.totalChunks;
-                if (status.searchMode === "keyword-only") {
+                storeDir = ctx.getStorePath();
+                if (status.keywordReason) {
+                    notes.push(explainKeywordSearch(status.keywordReason, status.keptIndex));
+                } else if (status.searchMode === "keyword-only") {
                     notes.push(status.degradedKind === "keyword_only"
-                        ? "Keyword-only (BM25) search: no embedding API key is set. Set one for semantic search (Open Context: Set Embedding API Key)."
+                        ? `${status.degradedReason}.`
                         : `sqlite-vec unavailable on this platform — keyword-only (BM25) search; semantic ranking disabled. ${status.degradedReason ?? ""}`.trim());
                 }
                 freshness = await ctx.checkFreshness();
@@ -502,9 +524,9 @@ export class ContextService implements vscode.Disposable {
         let fileScan: FilterStats | undefined;
         try { if (workspaceRoot && config) fileScan = await new FileFilter(config.maxFileSize).collectStats(workspaceRoot); }
         catch (err: any) { notes.push(`File scan failed: ${err?.message ?? String(err)}`); }
+        const dbPath = storeDir ? path.join(storeDir, "context.db") : "";
         const dbStat = statMaybe(dbPath);
         if (!workspaceRoot) notes.push("No index workspace is selected and no VS Code workspace folder is open.");
-        if (!embeddingKeyPresent) notes.push(`Missing ${provider} embedding API key.`);
         if (selectedWorkspaceRoot && vscodeWorkspaceRoot && selectedWorkspaceRoot !== vscodeWorkspaceRoot) notes.push("Index workspace differs from the first VS Code workspace folder.");
         if (initializationError) {
             const diag = classifyNativeBindingError(initializationError);
@@ -531,6 +553,11 @@ export class ContextService implements vscode.Disposable {
         // later is not an empty workspace).
         const indexed = this.peekIndexedFiles() ?? 0;
         if (indexed > 0) { this._indexIntent = true; this._lastIndexedFiles = indexed; }
+        // The kept semantic index missed whatever changed while the keyword one
+        // was in use, and it may be the one that opens next.
+        if (this._keptIndex) { this._indexIntent = true; this._indexIncomplete = true; }
+        this._keywordReason = undefined;
+        this._keptIndex = undefined;
         await this.stopWatching();
         this._context?.close();
         this._context = null;
@@ -539,14 +566,40 @@ export class ContextService implements vscode.Disposable {
     }
 
     public async getWorkspaceConfig(): Promise<OpenContextConfig> {
+        return this.getConfigForPath(this.requireWorkspaceRoot());
+    }
+
+    private requireWorkspaceRoot(): string {
         const workspaceRoot = this.resolveWorkspaceRoot();
         if (!workspaceRoot) throw new Error("No workspace folder found. Please open a folder first.");
-        return this.getConfigForPath(workspaceRoot);
+        return workspaceRoot;
     }
 
     /** The index config this window would use for `workspaceRoot` — also how a
-     *  parallel agent session indexes its own worktree. */
+     *  parallel agent session indexes its own worktree. Open it with openIndex. */
     public async getConfigForPath(workspaceRoot: string): Promise<OpenContextConfig> {
+        return (await this.resolveConfig(workspaceRoot)).config;
+    }
+
+    /** One check per open store: the watcher and the panels ask again, and the
+     *  check loads the model. A reopened store checks anew. */
+    private _localCheck: { key: string; reason: Promise<KeywordReason | undefined> } | undefined;
+
+    /** Why the chosen provider can't embed anything yet, if it can't. Ollama is
+     *  not checked: it may simply not be running yet, and its index is still good. */
+    private async findKeywordReason(embedding: EmbeddingConfig): Promise<KeywordReason | undefined> {
+        const { provider, model, apiKey } = embedding;
+        if (provider === "local") {
+            const key = `${this._generation}:${model}`;
+            if (this._localCheck?.key !== key) this._localCheck = { key, reason: checkLocalEmbeddings(embedding) };
+            return this._localCheck.reason;
+        }
+        if (provider !== "voyage" && provider !== "openai") return undefined;
+        const envKey = provider === "voyage" ? process.env.VOYAGE_API_KEY : process.env.OPENAI_API_KEY;
+        return apiKey || envKey ? undefined : { kind: "no-key", provider };
+    }
+
+    private async resolveConfig(workspaceRoot: string): Promise<{ config: OpenContextConfig; keywordReason?: KeywordReason }> {
         const cfg = vscode.workspace.getConfiguration("openContext");
         const provider = cfg.get<"openai" | "voyage" | "ollama" | "local">("embedding.provider", "voyage");
         // Not cfg.get: package.json's default ("voyage-code-3") would follow the
@@ -557,23 +610,16 @@ export class ContextService implements vscode.Disposable {
         const model = modelInfo?.model ?? modelKey;
         const dimension = modelInfo?.dimension ?? (provider === "openai" ? 1536 : provider === "voyage" ? 1024 : 768);
         const batchSize = modelInfo?.batchSize ?? (provider === "voyage" ? 32 : 100);
-        const apiKey = await this.getEmbeddingApiKey();
-        // A hosted provider with no key would fail every index and search. Start
-        // on keyword search (BM25) instead, as the CLI does; "fallback" never
-        // wipes an index that was built with vectors.
-        const envKey = provider === "voyage" ? process.env.VOYAGE_API_KEY : provider === "openai" ? process.env.OPENAI_API_KEY : undefined;
-        const missingKey = (provider === "voyage" || provider === "openai") && !apiKey && !envKey;
+        const embedding = { provider, model, apiKey: await this.getEmbeddingApiKey(), dimension, batchSize } as EmbeddingConfig;
+        // A provider that can't embed would fail every index and search. Use
+        // keyword search (BM25) instead, as the CLI does; "fallback" never wipes
+        // an index that was built with vectors.
+        const keywordReason = await this.findKeywordReason(embedding);
 
-        return {
+        const config: OpenContextConfig = {
             workspaceRoot,
-            ...(missingKey ? { keywordOnly: "fallback" as const } : {}),
-            embedding: {
-                provider,
-                model,
-                apiKey,
-                dimension,
-                batchSize,
-            } as EmbeddingConfig,
+            ...(keywordReason ? { keywordOnly: "fallback" as const } : {}),
+            embedding,
             embedCache: cfg.get<boolean>("embedding.cache.enabled", true),
             search: {
                 topK: cfg.get<number>("search.topK", 20),
@@ -582,6 +628,7 @@ export class ContextService implements vscode.Disposable {
             chunkSize: cfg.get<number>("chunkSize", 80),
             chunkOverlap: cfg.get<number>("chunkOverlap", 15),
         };
+        return { config, ...(keywordReason ? { keywordReason } : {}) };
     }
 
     private resolveWorkspaceRoot(): string {

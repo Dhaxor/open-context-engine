@@ -5,15 +5,21 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 const created: any[] = [];
-vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { const ctx = { config, incrementalIndex: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles: 1, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", searchMode: "hybrid" }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
+/** The core refuses a keyword fallback over an index built with vectors. */
+let semanticIndexOnDisk = false;
+vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); const ctx = { config, incrementalIndex: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles: 1, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "voyage:voyage-code-3" }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
 vi.mock("../../../src/core/file-watcher", () => ({ FileWatcher: class { constructor(public ctx: any, public config: any) {} start = vi.fn(async () => {}); stop = vi.fn(async () => {}); } }));
 vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructor(public max: number) {} collectStats = vi.fn(async () => ({ includedFiles: 1 })); } }));
+// The real check imports @huggingface/transformers, which this repository has as
+// a dev dependency and an installed extension does not.
+vi.mock("./open-index", async (original) => ({ ...(await original<typeof import("./open-index")>()), checkLocalEmbeddings: vi.fn(async () => undefined) }));
 
 import { ContextService } from "./ContextService";
+import { checkLocalEmbeddings } from "./open-index";
 
 function extCtx() { const state = new Map<string, any>(); const secrets = new Map<string, string>(); return { globalState: { get: (k: string) => state.get(k), update: async (k: string, v: any) => v === undefined ? state.delete(k) : state.set(k, v) }, secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => secrets.set(k, v), delete: async (k: string) => secrets.delete(k) } } as any; }
 
-beforeEach(async () => { created.length = 0; vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
+beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
 
 describe("ContextService", () => {
   it("builds workspace config from VS Code settings and secret storage", async () => {
@@ -35,5 +41,60 @@ describe("ContextService", () => {
     vscode.window.visibleTextEditors = [vscode.window.activeTextEditor];
     await ContextService.getInstance().searchRaw("q");
     expect(created[0].searchRaw.mock.calls[0][2]).toMatchObject({ activePath: "src/a.ts", openPaths: ["src/a.ts"], contextText: "selected" });
+  });
+});
+
+describe("when the embedding provider can't be used", () => {
+  const open = (settings: [string, any][], secrets: Record<string, string> = {}) => {
+    vscode.workspace._config = new Map(settings);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-")); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    const ec = extCtx(); for (const [k, v] of Object.entries(secrets)) void ec.secrets.store(k, v);
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(ec);
+    return { svc, root };
+  };
+
+  it("searches by keyword with no settings and no key, and says why", async () => {
+    const { svc } = open([]);
+    const status = await svc.getStatus();
+    expect(created[0].config).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "voyage" } });
+    expect(status).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "no-key", provider: "voyage" } });
+    expect(status.degradedReason).toBe("Keyword-only (BM25) search: no Voyage API key is set.");
+  });
+
+  it("uses the key when there is one", async () => {
+    const { svc } = open([["embedding.provider", "openai"]], { "openContext.embedding.apiKey": "sk-test" });
+    expect((await svc.getStatus()).searchMode).toBe("hybrid");
+    expect(created[0].config.keywordOnly).toBeUndefined();
+  });
+
+  it("falls back to keywords for `local` without the package, and checks once per open store", async () => {
+    vi.mocked(checkLocalEmbeddings).mockClear().mockResolvedValue({ kind: "local-missing" });
+    const { svc } = open([["embedding.provider", "local"]]);
+    const status = await svc.getStatus();
+    await svc.getWorkspaceConfig();
+    expect(created[0].config).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "local" } });
+    expect(status.keywordReason).toEqual({ kind: "local-missing" });
+    expect(status.degradedReason).toContain("@huggingface/transformers");
+    expect(checkLocalEmbeddings).toHaveBeenCalledTimes(1);
+
+    // Installed since: a reopened store checks again.
+    vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined);
+    await svc.dispose();
+    expect((await svc.getStatus()).searchMode).toBe("hybrid");
+  });
+
+  it("keeps a semantic index it can't use, searches a keyword one, and catches up once there is a key", async () => {
+    semanticIndexOnDisk = true;
+    const { svc, root } = open([]);
+    const status = await svc.getStatus();
+    expect(status).toMatchObject({ searchMode: "keyword-only", keptIndex: { builtWith: "voyage:voyage-code-3" } });
+    expect((await svc.getContext()).getStorePath()).toBe(path.join(root, ".open-context", "keyword"));
+    expect((await svc.getIndexHealthReport()).index.storeDir).toBe(path.join(root, ".open-context", "keyword"));
+    await svc.indexWorkspace();
+
+    // The semantic index missed every change made meanwhile.
+    expect(await svc.setEmbeddingApiKey("pa-test")).toBe(true);
+    expect((await svc.getContext()).getStorePath()).toBe(path.join(root, ".open-context"));
+    expect((await svc.getStatus()).keptIndex).toBeUndefined();
   });
 });

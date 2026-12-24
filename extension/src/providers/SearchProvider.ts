@@ -9,8 +9,8 @@ export class SearchProvider {
         });
         if (!query) return;
 
+        const svc = ContextService.getInstance();
         try {
-            const svc = ContextService.getInstance();
             const results = await svc.searchRaw(query);
             if (!results.length) {
                 vscode.window.showInformationMessage("No results found.");
@@ -25,7 +25,7 @@ export class SearchProvider {
 
             await vscode.window.showQuickPick(items, { title: "Search Results" });
         } catch (err: any) {
-            vscode.window.showErrorMessage("Search failed: " + err.message);
+            vscode.window.showErrorMessage("Search failed: " + svc.explainError(err));
         }
     }
 }

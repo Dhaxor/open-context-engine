@@ -74,8 +74,9 @@ code --install-extension ../artifacts/open-context-engine-linux-x64-*.vsix
 
 `npm run package -- <target>` runs `scripts/package-vsix.mjs`, the command
 CI runs on every leg. It keeps only that target's `better-sqlite3` prebuild.
-`verify-vsix.mjs` checks the packaged binaries' architecture and, on a host
-of the same platform, runs a real store through the unpacked VSIX
+`verify-vsix.mjs` checks the packaged binaries' architecture and that the
+files the README links to exist in the repository and, on a host of the same
+platform, runs a real store through the unpacked VSIX
 (`scripts/smoke-native.cjs`: WAL, sqlite-vec KNN, FTS5). To try the binding
 under a specific Electron:
 

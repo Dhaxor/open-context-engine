@@ -1,6 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { OpenContext } from "../../../src/core/context";
+import type { OpenContext } from "../../../src/core/context";
 import { AuditLogger, defaultAuditDir } from "../../../src/core/audit";
 import { policyRequiresAudit } from "../../../src/core/policy";
 import { getLicense, isEntitled } from "../../../src/core/license";
@@ -18,6 +18,7 @@ import { SessionRegistry, type BuiltSessionHandle } from "../../../src/trace/reg
 import { WorktreeManager } from "../../../src/trace/worktree";
 import type { TraceSession } from "../../../src/trace/session";
 import { ContextService } from "../services/ContextService";
+import { openIndex } from "../services/open-index";
 import type { EditReviewService, EditScope } from "../services/EditReviewService";
 import { VSCodeEditApplier } from "../services/VSCodeEditApplier";
 import { configuredApprovalMode, readAgentSettings, saveApprovalMode, SetupError, type AgentSettings } from "./agent-settings";
@@ -566,7 +567,7 @@ export class TraceHost implements vscode.Disposable {
     ): Promise<BuiltSessionHandle> {
         const settings = await readAgentSettings().catch(() => initial);
         const svc = ContextService.getInstance();
-        const ctx = await OpenContext.create(await svc.getConfigForPath(spec.workspace));
+        const { ctx } = await openIndex(await svc.getConfigForPath(spec.workspace));
         try {
             // The shared embedding cache makes this mostly cache hits: a fresh
             // worktree is the same files the main index already embedded.
