@@ -58,6 +58,25 @@ jobs:
       - if: matrix.os == 'ubuntu-22.04' && matrix.node == '22.22.0'
         run: npm run check:web
 
+  # The package as a new user gets it: installed from the tarball, no keys, none
+  # of the optional packages, and the documented first commands without flags.
+  quick-start:
+    name: Quick start from the package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+      - run: npm ci
+      - run: npm run build
+      - run: bash scripts/release-check.sh
+        shell: bash
+
   core-on-extension-sqlite:
     # The extension ships better-sqlite3 13 (Node-API, one binary for every
     # Electron) while the npm package stays on 12, whose prebuilds still load

@@ -61,8 +61,7 @@
 - **OS-sandboxed shell** (opt-in, or required by policy): Seatbelt on macOS
   (no network, writes limited to the workspace), bubblewrap on Linux
   (network isolated).
-- **`oce review`** and a reusable GitHub Action (`uses:
-  Dhaxor/open-context-engine@v0`) that reviews a PR diff grounded in the
+- **`oce review`** and a reusable GitHub Action (usage in `action.yml`) that reviews a PR diff grounded in the
   indexed codebase.
 - Index commands fail loudly on a nonexistent workspace root.
 

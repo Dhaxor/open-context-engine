@@ -58,6 +58,9 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
+      # The package as a new user gets it. 0.9.0 passed its tests, and its first
+      # `oce index` failed for everyone.
+      - run: npm run build && npm run release:check
       - run: npm publish --provenance --access public
 
   mcp-registry:

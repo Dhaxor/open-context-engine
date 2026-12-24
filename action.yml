@@ -3,15 +3,23 @@
 #
 # Usage in another repo's workflow:
 #
-#   - uses: Dhaxor/open-context-engine@v0
-#     with:
-#       github-token: ${{ secrets.GITHUB_TOKEN }}
-#       llm-provider: openai
-#       llm-api-key: ${{ secrets.OPENAI_API_KEY }}
+#   on: pull_request
+#   permissions:
+#     contents: read
+#     pull-requests: write
+#   jobs:
+#     review:
+#       runs-on: ubuntu-latest
+#       steps:
+#         - uses: Dhaxor/open-context-engine@v0.9.1
+#           with:
+#             github-token: ${{ secrets.GITHUB_TOKEN }}
+#             llm-provider: openai
+#             llm-api-key: ${{ secrets.OPENAI_API_KEY }}
 #
-# The action installs the OCE CLI, indexes the checkout (local MiniLM by
-# default — no key needed), pulls the PR diff, runs `oce review`, and posts
-# the markdown output as a PR comment.
+# The action installs the OCE CLI, indexes the checkout (keyword search by
+# default: no key, nothing to download), pulls the PR diff, runs `oce review`,
+# and posts the markdown output as a PR comment.
 name: 'OCE Review'
 description: 'Review a pull request with the OCE agent, grounded in an indexed codebase.'
 branding:
@@ -30,9 +38,9 @@ inputs:
     description: 'API key for the LLM provider.'
     required: true
   embedding-provider:
-    description: 'Embedding provider for the index (local by default — no key).'
+    description: 'Embedding provider for the index. Keyword search by default; "voyage" or "openai" also need their API key in the job environment.'
     required: false
-    default: 'local'
+    default: 'none'
   max-files:
     description: 'Cap on reviewed files per PR.'
     required: false
@@ -59,7 +67,9 @@ runs:
 
     - name: Index the workspace
       shell: bash
-      run: oce index -p "${{ inputs.embedding-provider }}"
+      env:
+        EMBEDDING_PROVIDER: ${{ inputs.embedding-provider }}
+      run: oce index -p "$EMBEDDING_PROVIDER"
 
     - name: Pull the PR diff
       shell: bash
