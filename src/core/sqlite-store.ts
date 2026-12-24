@@ -3,7 +3,7 @@ import * as path from "path";
 import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
-import type { GraphEdge, EdgeKind } from "./code-graph";
+import { moduleFiles, type GraphEdge, type EdgeKind } from "./code-graph";
 import { ensureStoreDir } from "./store-dir";
 import { classifyNativeBindingError, type NativeBindingDiagnosis } from "./native-binding-error";
 
@@ -701,6 +701,7 @@ export class SqliteStore {
   }
 
   removeByPath(filePath: string): number {
+    this.removeGraphEdgesByPath(filePath);
     const rows = this.deleteByPathStmt.all(filePath) as { rowid: number }[];
     if (!rows.length) return 0;
     const tx = this.db.transaction((items: { rowid: number }[]) => {
@@ -815,8 +816,10 @@ export class SqliteStore {
     return r ? rowToChunk(r) : null;
   }
 
-  getChunksBySymbol(symbolName: string, limit = 5): Chunk[] {
-    const rows = this.db.prepare("SELECT * FROM chunks WHERE symbol_name = ? LIMIT ?").all(symbolName, limit) as ChunkRow[];
+  getChunksBySymbol(symbolName: string, limit = 5, pathName?: string): Chunk[] {
+    const rows = (pathName
+      ? this.db.prepare("SELECT * FROM chunks WHERE symbol_name = ? AND path = ? LIMIT ?").all(symbolName, pathName, limit)
+      : this.db.prepare("SELECT * FROM chunks WHERE symbol_name = ? LIMIT ?").all(symbolName, limit)) as ChunkRow[];
     return rows.map(rowToChunk);
   }
 
@@ -897,8 +900,27 @@ export class SqliteStore {
     tx(edges);
   }
 
+  /** Drops what a file says about others. What others say about it stays: they
+   *  are not read again when only this file changes. */
   removeGraphEdgesByPath(filePath: string): void {
-    this.db.prepare("DELETE FROM graph_edges WHERE source_path = ? OR target_path = ?").run(filePath, filePath);
+    this.db.prepare("DELETE FROM graph_edges WHERE source_path = ?").run(filePath);
+  }
+
+  /**
+   * Points import edges at the files they mean. Extraction sees one file at a
+   * time, so it can only record `./b` as "src/b", which no lookup by path finds.
+   */
+  resolveGraphTargets(): void {
+    const indexed = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
+    const targets = this.db.prepare("SELECT DISTINCT target_path AS p FROM graph_edges").all() as { p: string }[];
+    const update = this.db.prepare("UPDATE graph_edges SET target_path = ? WHERE target_path = ?");
+    this.db.transaction(() => {
+      for (const { p } of targets) {
+        if (indexed.has(p)) continue;
+        const file = moduleFiles(p).find(f => indexed.has(f));
+        if (file) update.run(file, p);
+      }
+    })();
   }
 
   getGraphEdgesFrom(path: string, symbol?: string, kinds?: EdgeKind[]): GraphEdge[] {
@@ -906,7 +928,7 @@ export class SqliteStore {
     const params: any[] = [path];
     if (symbol) { sql += " AND source_symbol = ?"; params.push(symbol); }
     if (kinds?.length) { sql += ` AND kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
-    sql += " LIMIT 50";
+    sql += " LIMIT 500";
     return (this.db.prepare(sql).all(...params) as any[]).map(rowToEdge);
   }
 
@@ -916,7 +938,7 @@ export class SqliteStore {
     if (path) { sql += " AND target_path = ?"; params.push(path); }
     if (symbol) { sql += " AND target_symbol = ?"; params.push(symbol); }
     if (kinds?.length) { sql += ` AND kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
-    sql += " LIMIT 50";
+    sql += " LIMIT 500";
     return (this.db.prepare(sql).all(...params) as any[]).map(rowToEdge);
   }
 

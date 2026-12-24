@@ -405,6 +405,7 @@ export class OpenContext {
       onProgress?.("indexing", filesDone, files.length);
     }
     for (const p of failed) this.failedFiles.set(p, failedReason ?? "embedding failed");
+    this.store.resolveGraphTargets();
     return { failed, failedReason };
   }
 

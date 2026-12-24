@@ -1,6 +1,7 @@
 import { SearchResult, Chunk } from "./types";
 import { CodeGraph, GraphEdge, EdgeKind } from "./code-graph";
 import { SqliteStore } from "./sqlite-store";
+import { isTestPath } from "./repo-map";
 
 export interface GraphExpansionOptions {
   maxResults?: number;
@@ -10,111 +11,101 @@ export interface GraphExpansionOptions {
 }
 
 const DEFAULTS: Required<GraphExpansionOptions> = {
-  maxResults: 15,
+  maxResults: 10,
   maxDepth: 2,
   decayPerHop: 0.55,
   kinds: ["imports", "exports", "calls", "called_by", "implements", "extends", "type_of"],
 };
 
+/** Neighbours one result may add in each direction, so that the first result
+ *  does not use up the room of the others. */
+const MAX_PER_RESULT = 3;
+
+interface Neighbour { chunk: Chunk; confidence: number; reason: string }
+
+/**
+ * Adds the neighbours of the top results: the definitions a result uses from
+ * other files, and the code in other files that uses what a result defines.
+ */
 export class GraphExpander {
   constructor(
     private graph: CodeGraph,
     private store: SqliteStore,
   ) {}
 
-  expand(results: SearchResult[], query: string, opts: GraphExpansionOptions = {}): { results: SearchResult[]; reasons: Map<string, string> } {
+  expand(results: SearchResult[], _query: string, opts: GraphExpansionOptions = {}): { results: SearchResult[]; reasons: Map<string, string> } {
     const cfg = { ...DEFAULTS, ...opts };
     const seen = new Set(results.map(r => r.chunk.id));
     const reasons = new Map<string, string>();
     const extras: SearchResult[] = [];
-
-    const topResults = results.slice(0, 5);
-
-    for (const result of topResults) {
-      if (extras.length >= cfg.maxResults) break;
-      const chunk = result.chunk;
-
-      // Get edges from this chunk's file+symbol
-      const outgoing = this.graph.getOutgoing(chunk.path, chunk.symbolName, cfg.kinds);
-      const incoming = this.graph.getIncoming(chunk.path, chunk.symbolName, cfg.kinds);
-
-      // Process outgoing edges (what this code depends on)
-      for (const edge of outgoing) {
-        if (extras.length >= cfg.maxResults) break;
-        const expanded = this.resolveEdge(edge, "outgoing", result.score, cfg.decayPerHop, seen, reasons);
-        if (expanded) extras.push(expanded);
-      }
-
-      // Process incoming edges (what depends on this code)
-      for (const edge of incoming) {
-        if (extras.length >= cfg.maxResults) break;
-        const expanded = this.resolveEdge(edge, "incoming", result.score, cfg.decayPerHop, seen, reasons);
-        if (expanded) extras.push(expanded);
-      }
-
-      // Depth 2: follow edges from first-hop results
-      if (cfg.maxDepth >= 2 && extras.length < cfg.maxResults) {
-        for (const extra of [...extras].slice(0, 3)) {
-          if (extras.length >= cfg.maxResults) break;
-          const deepOutgoing = this.graph.getOutgoing(extra.chunk.path, extra.chunk.symbolName, cfg.kinds);
-          for (const edge of deepOutgoing.slice(0, 3)) {
-            if (extras.length >= cfg.maxResults) break;
-            const expanded = this.resolveEdge(edge, "depth-2", extra.score, cfg.decayPerHop, seen, reasons);
-            if (expanded) extras.push(expanded);
-          }
+    const follow = (from: SearchResult[], neighboursOf: (chunk: Chunk) => Iterable<Neighbour>) => {
+      for (const { chunk, score } of from) {
+        let added = 0;
+        for (const next of neighboursOf(chunk)) {
+          if (extras.length >= cfg.maxResults) return;
+          if (seen.has(next.chunk.id)) continue;
+          seen.add(next.chunk.id);
+          reasons.set(next.chunk.id, next.reason);
+          extras.push({ chunk: next.chunk, score: score * cfg.decayPerHop * next.confidence });
+          if (++added >= MAX_PER_RESULT) break;
         }
       }
-    }
+    };
+
+    const top = results.slice(0, 5);
+    follow(top, chunk => this.definitionsUsedBy(chunk, cfg.kinds));
+    const definitions = extras.slice(0, 3);
+    follow(top, chunk => this.usersOf(chunk, cfg.kinds));
+    if (cfg.maxDepth >= 2) follow(definitions, chunk => this.definitionsUsedBy(chunk, cfg.kinds));
 
     return { results: [...results, ...extras], reasons };
   }
 
-  private resolveEdge(
-    edge: GraphEdge,
-    direction: string,
-    parentScore: number,
-    decay: number,
-    seen: Set<string>,
-    reasons: Map<string, string>,
-  ): SearchResult | null {
-    const targetPath = direction === "incoming" ? edge.sourcePath : edge.targetPath;
-    const targetSymbol = direction === "incoming" ? edge.sourceSymbol : edge.targetSymbol;
-
-    // Try to find the chunk by symbol in that file
-    let chunks: Chunk[] = [];
-    if (targetSymbol) {
-      chunks = this.store.getChunksBySymbol(targetSymbol, 2);
-      chunks = chunks.filter(c => c.path === targetPath || !targetPath);
+  private *definitionsUsedBy(chunk: Chunk, kinds: EdgeKind[]): Generator<Neighbour> {
+    const used = importEdges(this.graph.getOutgoing(chunk.path, undefined, ["imports"]))
+      .filter(edge => mentions(chunk.contents, edge.sourceSymbol))
+      .map(edge => ({ edge, kind: isCalled(chunk.contents, edge.sourceSymbol) ? "calls" as const : "imports" as const }))
+      .filter(({ kind }) => kinds.includes(kind));
+    for (const { edge, kind } of firstWhere(used, u => u.kind === "calls")) {
+      const name = edge.sourceSymbol;
+      const [definition] = this.store.getChunksBySymbol(edge.targetSymbol ?? name, 1, edge.targetPath);
+      if (definition) yield { chunk: definition, confidence: edge.confidence, reason: `${kind} ${edge.targetPath}:${edge.targetSymbol ?? name}` };
     }
-    if (!chunks.length && targetPath) {
-      chunks = this.store.getChunksByPath(targetPath, 2);
+  }
+
+  private *usersOf(chunk: Chunk, kinds: EdgeKind[]): Generator<Neighbour> {
+    if (!chunk.symbolName) return;
+    const importers = importEdges(this.graph.getIncoming(chunk.path, chunk.symbolName, ["imports"]));
+    for (const edge of firstWhere(importers, e => !isTestPath(e.sourcePath))) {
+      const name = edge.sourceSymbol;
+      // Not the import line: the code that does something with the name.
+      const user = this.store.getChunksReferencingIdentifier(name, edge.sourcePath, 4)
+        .find(c => isCalled(c.contents, name) || (c.symbolName && c.symbolName !== name));
+      if (!user) continue;
+      const kind = isCalled(user.contents, name) ? "calls" : "imports";
+      if (!kinds.includes(kind)) continue;
+      yield { chunk: user, confidence: edge.confidence, reason: `${edge.sourcePath}${user.symbolName ? `:${user.symbolName}` : ""} ${kind} this` };
     }
-    if (!chunks.length) return null;
-
-    const chunk = chunks[0];
-    if (seen.has(chunk.id)) return null;
-    seen.add(chunk.id);
-
-    const score = parentScore * decay * edge.confidence;
-    const reason = formatReason(edge, direction);
-    reasons.set(chunk.id, reason);
-
-    return { chunk, score };
   }
 }
 
-function formatReason(edge: GraphEdge, direction: string): string {
-  const verb = edge.kind === "imports" ? "imports" :
-    edge.kind === "calls" ? "calls" :
-    edge.kind === "called_by" ? "called by" :
-    edge.kind === "implements" ? "implements" :
-    edge.kind === "extends" ? "extends" :
-    edge.kind === "exports" ? "exports" :
-    edge.kind === "type_of" ? "type of" :
-    edge.kind;
+/** Named imports from one file to another. */
+function importEdges(edges: GraphEdge[]): (GraphEdge & { sourceSymbol: string })[] {
+  return edges.filter((e): e is GraphEdge & { sourceSymbol: string } => !!e.sourceSymbol && e.sourcePath !== e.targetPath);
+}
 
-  if (direction === "incoming") {
-    return `${edge.sourcePath}${edge.sourceSymbol ? `:${edge.sourceSymbol}` : ""} ${verb} this`;
-  }
-  return `${verb} ${edge.targetPath}${edge.targetSymbol ? `:${edge.targetSymbol}` : ""}`;
+function firstWhere<T>(items: T[], first: (item: T) => boolean): T[] {
+  return [...items.filter(first), ...items.filter(i => !first(i))];
+}
+
+function mentions(code: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${escape(name)}(?![\\w$])`).test(code);
+}
+
+function isCalled(code: string, name: string): boolean {
+  return new RegExp(`(?<![\\w$])${escape(name)}(?:\\.\\w+)*(?:<[^<>()]*>)?\\(`).test(code);
+}
+
+function escape(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

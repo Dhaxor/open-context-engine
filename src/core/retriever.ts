@@ -9,6 +9,7 @@ import { expandQuery } from "./query-expander";
 import { fusionProfile } from "./query-profile";
 import { QueryCache } from "./query-cache";
 import { GraphExpander } from "./graph-expander";
+import { moduleFiles } from "./code-graph";
 import { createLogger, errText } from "./log";
 
 const log = createLogger("retriever");
@@ -457,11 +458,9 @@ export function extractRelativeImportSpecifiers(text: string): string[] {
 export function resolveRelativeImportPaths(fromPath: string, specs: string[], indexedPaths: string[]): string[] {
   const indexed = new Set(indexedPaths);
   const out: string[] = [];
-  const exts = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs"];
   for (const spec of specs) {
     const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
-    const candidates = exts.flatMap(ext => [`${base}${ext}`, `${base}/index${ext}`]);
-    for (const c of candidates) if (indexed.has(c) && !out.includes(c)) { out.push(c); break; }
+    for (const c of moduleFiles(base)) if (indexed.has(c) && !out.includes(c)) { out.push(c); break; }
   }
   return out;
 }

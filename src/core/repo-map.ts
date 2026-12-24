@@ -68,7 +68,7 @@ export function buildRepoMap(store: SqliteStore, opts: RepoMapOptions = {}): str
   return out.join(NL);
 }
 
-function isTestPath(p: string): boolean {
+export function isTestPath(p: string): boolean {
   return /(^|[\/])(tests?|__tests__)([\/]|$)|\.(test|spec)\.[a-z]+$|_test\.go$/i.test(p);
 }
 

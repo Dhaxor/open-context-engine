@@ -11,6 +11,23 @@ export interface GraphEdge {
   confidence: number;
 }
 
+const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs"];
+
+/**
+ * The files an import path can mean, most likely first: "src/b" is src/b.ts or
+ * src/b/index.ts, and TypeScript code writes "src/b.js" for src/b.ts.
+ */
+export function moduleFiles(target: string): string[] {
+  const stem = target.replace(/\.[cm]?js(x?)$/, "");
+  return [...new Set([target, stem])].flatMap(base => [
+    base,
+    ...MODULE_EXTENSIONS.map(ext => base + ext),
+    ...MODULE_EXTENSIONS.map(ext => `${base}/index${ext}`),
+    `${base}/__init__.py`,
+    `${base}/mod.rs`,
+  ]);
+}
+
 export class CodeGraph {
   private store: SqliteStore;
 
