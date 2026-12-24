@@ -87,9 +87,9 @@ describe("oce commands, end to end", () => {
       { id: "helper", query: "zeta helper constant", expectedPaths: ["other.ts"] },
     ]));
     out = "";
-    await run("eval", "-w", dir, "--cases", cases, "-k", "5", "--json", "--no-packed");
+    await run("eval", "-w", dir, "-p", "none", "--cases", cases, "-k", "5", "--json", "--no-packed");
     const report = JSON.parse(out);
-    expect(["hybrid", "keyword-only"]).toContain(report.searchMode);
+    expect(report.searchMode).toBe("keyword-only");
     expect(report.aggregate.cases).toBe(2);
     expect(report.aggregate.hitRate).toBeGreaterThan(0);
   });

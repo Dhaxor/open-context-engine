@@ -107,9 +107,13 @@ indexed, and Debug Retrieval shows why a query ranked what it did.
    OpenAI-compatible endpoint via `custom` — in **Open Context Settings**, or
    run **Open Context: Set LLM API Key**. Ollama needs no key.
 3. Optional, for semantic search: set `openContext.embedding.provider` to
-   `local` (in-process embeddings, no key), `ollama` (`ollama pull
-   nomic-embed-text`), `voyage` (the default) or `openai`, and run
-   **Open Context: Set Embedding API Key** for the hosted ones.
+   `ollama` for free embeddings on your machine (with Ollama running, `ollama
+   pull nomic-embed-text`), or to `voyage` (the default) or `openai` and run
+   **Open Context: Set Embedding API Key**. `local` runs them inside the
+   extension, but needs a package the extension does not include: run `npm
+   install @huggingface/transformers` in your home folder (several hundred MB)
+   and reload the window. Until the provider you choose is ready, search works
+   by keyword.
 
 Keys are kept in VS Code's SecretStorage.
 
@@ -124,15 +128,16 @@ Keys are kept in VS Code's SecretStorage.
 ## Privacy
 
 Indexing, the store, and keyword search run on your machine. Code leaves it
-only for the embedding and LLM providers you configure; use Ollama (or local
-embeddings) to stay fully offline. There is no telemetry.
+only for the embedding and LLM providers you configure. Use Ollama for both to
+stay fully offline; with no embedding provider, search is by keyword and
+nothing is sent. There is no telemetry.
 
 ## Settings
 
 | Setting | Default | |
 |---|---|---|
 | `openContext.llm.provider` | `openai` | `openai`, `anthropic`, `google`, `ollama`, or `custom` |
-| `openContext.embedding.provider` | `voyage` | `voyage`, `openai`, `ollama`, or `local` |
+| `openContext.embedding.provider` | `voyage` | `voyage`, `openai`, `ollama`, or `local`. Search works by keyword until it is set up |
 | `openContext.agent.approvalMode` | `auto-edit` | `suggest` (ask first), `auto-edit`, or `full-auto` |
 | `openContext.agent.allowEdits` | `true` | Lets the agent edit, create and delete files |
 | `openContext.agent.shell.enabled` | `true` | Lets the agent run commands (they ask first outside Full auto) |
