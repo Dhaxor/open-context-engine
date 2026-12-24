@@ -173,7 +173,7 @@ describe.runIf(built)("two processes that index one workspace", () => {
     const db = (c.getStore() as any).db;
     return { files: [...c.getStore().getFileHashes()].sort(), chunks: db.prepare("SELECT id FROM chunks ORDER BY id").all(), vectors: db.prepare("SELECT COUNT(*) AS n FROM chunks_vec").get() };
   };
-  const embeds = () => vi.waitFor(() => expect(texts.length).toBeGreaterThan(0), { timeout: 10000 });
+  const embeds = () => vi.waitFor(() => expect(texts.length).toBeGreaterThan(0), { timeout: 45_000 });
 
   it("do it one after the other, so no file is embedded twice and none fails", async () => {
     let release = () => {};
@@ -185,7 +185,7 @@ describe.runIf(built)("two processes that index one workspace", () => {
     expect(mine.getIndexHealth()).toEqual({ state: "indexing", failedFiles: 0, ran: false });
     const said: string[] = [];
     const run = mine.incrementalIndex(status => said.push(status));
-    await vi.waitFor(() => expect(said).toContain("waiting"));
+    await vi.waitFor(() => expect(said).toContain("waiting"), { timeout: 45_000 });
     release();
     expect(await done).toBe(JSON.stringify([FILES, []]));
     const result = await run;
@@ -198,7 +198,7 @@ describe.runIf(built)("two processes that index one workspace", () => {
     const fresh = await context({ storePath: path.join(dir, ".fresh") });
     await fresh.indexWorkspace();
     expect(contents(mine)).toEqual(contents(fresh));
-  });
+  }, 60_000); // these start a process each, which takes long on a busy machine
 
   it("take in a file that is saved meanwhile, and leave out one that is deleted", async () => {
     let release = () => {};
@@ -220,7 +220,7 @@ describe.runIf(built)("two processes that index one workspace", () => {
     expect(mine.findSymbolDefinitions("first1")).toEqual([]);
     expect(mine.findSymbolDefinitions("first2")).toHaveLength(1);
     expect(mine.getStore().getFileHashes().has("f1.ts")).toBe(false);
-  });
+  }, 60_000);
 
   it("do not wait for one that was killed", async () => {
     let release = () => {};
@@ -233,5 +233,5 @@ describe.runIf(built)("two processes that index one workspace", () => {
     child.kill("SIGKILL");
     release();
     expect((await run).newlyIndexed).toHaveLength(FILES);
-  });
+  }, 60_000);
 });

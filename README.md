@@ -198,7 +198,7 @@ oce mcp --workspace ./my-project
 oce mcp --workspace ./my-project --http --port 8940 --auth-token "$TOKEN"
 ```
 
-The MCP server indexes the workspace on startup and then **watches for changes**, so the index stays live without a manual re-index. Pass `--no-watch` to disable the watcher. (The MCP handshake is established before indexing begins, so the first index of a large repo won't block your client from connecting.)
+The MCP server indexes the workspace on startup and then **watches for changes**, so the index stays live without a manual re-index. You can run `oce index` beside it: the server moves to the new index when that is finished. Pass `--no-watch` to disable the watcher. (The MCP handshake is established before indexing begins, so the first index of a large repo won't block your client from connecting.)
 
 In HTTP mode the server speaks MCP's Streamable HTTP transport, binds to loopback by default, answers `GET /health`, and — when `--auth-token` (or `OCE_MCP_AUTH_TOKEN`) is set — requires `Authorization: Bearer <token>` on every request.
 

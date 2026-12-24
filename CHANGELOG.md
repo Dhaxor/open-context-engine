@@ -15,7 +15,7 @@
 - **One provider's key could go to another's server.** With your own server
   saved for one provider, a project that uses another one sent that one's key
   there. A saved address and model now belong to the provider they were saved
-  with.
+  with. If an embedding address has no provider next to it, `oce` asks for one.
 - **On Windows, a repository could run its own programs.** A `git.exe` or
   `rg.exe` in the project folder was started instead of the installed one.
 - `oce mcp --http` without a token refuses requests that come from a website,
@@ -36,7 +36,8 @@
 - **Reading never clears an index.** A plain `oce search` after
   `oce index -p none` emptied it. Only `oce index`, `oce watch`, `oce mcp`,
   `push-index` and `pull-index` may rebuild one; the other commands use the
-  index as it was built, or stop and name the command to run.
+  index as it was built, or stop and name the command to run. That includes an
+  index that has just been begun and has nothing in it yet.
 - **Working default models.** Google, Groq, Cerebras and OpenRouter had retired
   the models `oce setup` recommended. Setup picks current ones, a saved config
   that names one shut down for everyone switches over with a notice, and the
@@ -46,16 +47,16 @@
   model, `oce` names it and says how to pick another. Cerebras is listed as
   paid: its trial needs a payment method.
 - Local and Ollama embedding models that `oce` does not list can be used:
-  it asks the model how long its vectors are.
+  it asks the model how long its vectors are. `pull-index` takes them too, and
+  an empty index that 0.9.0 left behind needs no `oce clean`.
 
 **Fixed: search**
 
 - **Code that no search could find is in the index.** In a file with functions,
   the rest was left out: constants, tables, class fields, statements, and
   functions held by a constant (`export const run = () => ...`). That was 3% to
-  9% of the code in the four projects we measured. `find-symbol-definition`
-  finds such functions and constants too. Comments are searched too, and decorators stay with the
-  code below them.
+  9% of the code in the four projects we measured. Comments are searched too,
+  and decorators stay with the code below them.
   A keyword index is read again on the next run. One with embeddings needs
   `oce index`, or "Index Workspace" in VS Code, because its files have to be
   embedded again; until then, files are added as they change.
@@ -64,13 +65,23 @@
   nothing. It follows relative imports in TypeScript and JavaScript, `require`
   too, and imports of the project's own modules in Python, also through an
   `index.ts` or `__init__.py` that passes them on. Path aliases such as
-  `@/lib/x`, and imports in other languages, are not followed yet. Existing
+  `@/lib/x`, default exports without a name, and imports in other languages are
+  not followed yet. Existing
   indexes are repaired on the next index run, without embedding anything again.
 - A minified file without `.min.` in its name took minutes and up to 500 times
   its size in the index, because every function in it was stored with the whole
   line. It now takes under a second, and its own size.
+- `find-symbol-definition` finds constants, fields of classes, and functions
+  held by a constant.
+- A result over 8,000 characters was left out of the answer, even the best one.
+  It is now cut, and a long table is found by the rows that match. Lines after a
+  gap in the code have their right numbers.
 - When a query cannot be embedded (no network, Ollama stopped), search answers
   from keywords and says so.
+- **Two processes can work on one folder.** One of them indexes at a time, and
+  the other waits and says for which. Both could end in "UNIQUE constraint
+  failed" or "database is locked" before. A process that was killed holds nobody
+  up. Files saved while the first index is built are in it.
 - An index run that is stopped, or whose provider goes down, no longer leaves
   the index empty: old results stay until the new ones are there.
 - Files made to stall the import parser no longer do.
@@ -79,13 +90,16 @@
 
 - Tools say when the index is empty, still being built or incomplete, instead
   of "not found". `index-status` has the details. The built-in agent's tools do
-  the same.
-- A running server uses an index that another `oce` command has rebuilt. It used
-  to need a restart, and on Windows files edited before that could lose semantic
-  search.
+  the same. Files that failed are remembered in the index, so a new process
+  knows about them.
+- A running server uses an index that another `oce` command has rebuilt, and
+  answers from the old one until then. On Windows it says that the index is
+  being built instead. It used to need a restart, and on Windows files edited
+  before that could lose semantic search.
 - The server stops when its client closes the connection. It used to stay
   behind after every closed editor window.
-- When the server cannot start, the client is told why.
+- When the server cannot start, the client is told why, also when an option of
+  `oce mcp` is mistyped.
 - Tool descriptions reach the client also in projects that have their own `zod`.
 
 **Fixed: the CLI**
