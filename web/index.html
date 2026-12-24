@@ -94,11 +94,11 @@
           <a href="/claude-desktop">Claude Desktop</a>
         </nav>
         <div class="hero-stats num" aria-label="Measured retrieval quality">
-          <span class="stat"><span class="k">recall@10</span><span class="v">0.943</span></span>
-          <span class="stat"><span class="k">nDCG@10</span><span class="v">0.812</span></span>
-          <span class="stat"><span class="k">mean latency</span><span class="v">251<em>ms</em></span></span>
+          <span class="stat"><span class="k">recall@10, Flask</span><span class="v">1.000</span></span>
+          <span class="stat"><span class="k">recall@10, gin</span><span class="v">0.962</span></span>
+          <span class="stat"><span class="k">mean latency, Flask</span><span class="v">14<em>ms</em></span></span>
           <span class="stat"><span class="k">languages</span><span class="v">13</span></span>
-          <span class="stat"><span class="k">tests</span><span class="v">1,842</span></span>
+          <span class="stat"><span class="k">tests</span><span class="v">1,846</span></span>
         </div>
       </div>
       <div class="term reveal" role="img" aria-label="An oce agent session answering a codebase question with retrieved files">
@@ -163,10 +163,10 @@ oce search "how does the auth middleware work?"</pre></div>
       <h2 class="reveal">Retrieval that ranks like it means it</h2>
       <p class="lede reveal">One query fans out across dense vectors and BM25, fuses with reciprocal-rank fusion, reranks, then expands along the code graph — so callers and callees ride along with every hit.</p>
       <div class="results">
-        <div class="result reveal"><span class="rank num">01</span><h3>Hybrid search</h3><p>Vector similarity and porter-stemmed keyword search run together and fuse — semantically relevant and lexically precise, in one ranking.</p><span class="score num">0.963 ext.</span></div>
+        <div class="result reveal"><span class="rank num">01</span><h3>Hybrid search</h3><p>Vector similarity and porter-stemmed keyword search run together and fuse — semantically relevant and lexically precise, in one ranking.</p><span class="score num">1.000 Flask</span></div>
         <div class="result reveal"><span class="rank num">02</span><h3>AST-aware chunking</h3><p>Tree-sitter splits code along real boundaries — functions, classes, methods — across TypeScript, Python, Go, Rust, Java, C#, C, C++, Ruby, PHP, Kotlin, and Swift.</p><span class="score num">13 langs</span></div>
         <div class="result reveal"><span class="rank num">03</span><h3>Code graph expansion</h3><p>Import, call, and inheritance edges are extracted at index time. Top results pull in their callers and definitions automatically, in TypeScript, JavaScript and Python.</p><span class="score num">3 edge kinds</span></div>
-        <div class="result reveal"><span class="rank num">04</span><h3>Streaming stages</h3><p>Keyword hits stream back before the query embedding round-trip even starts. UIs paint first results in milliseconds and refine as stages land.</p><span class="score num">&lt;5ms first</span></div>
+        <div class="result reveal"><span class="rank num">04</span><h3>Streaming stages</h3><p>Keyword hits stream back before the query embedding round-trip even starts. UIs paint first results in milliseconds and refine as stages land.</p><span class="score num">keyword first</span></div>
         <div class="result reveal"><span class="rank num">05</span><h3>Measured, not guessed</h3><p>A committed gold set scores every ranking change: recall, MRR, nDCG, context-recall — with before/after deltas in CI. Run <code>oce eval</code> on your own repo.</p><span class="score num">44 cases</span></div>
       </div>
     </div>

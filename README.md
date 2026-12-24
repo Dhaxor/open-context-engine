@@ -40,7 +40,7 @@ Whether you're building a coding assistant, automating PR reviews, or just want 
 | 👥 **Team Index Sync** | Build the index once in CI, publish it as an artifact (S3/HTTP/shared drive), and teammates `oce pull-index` it — only their local diff re-embeds. A content-hash embedding cache means identical code never bills twice. |
 | 🚀 **Parallel Indexing** | Worker-thread parse/chunk pool kicks in automatically on large repos; `oce bench` measures throughput on yours. |
 | 🛟 **Degrades, Never Dies** | No embedding model, or no sqlite-vec build for your platform? The engine runs keyword-only (BM25) instead of crashing — indexing and search keep working, and every surface tells you which mode you're in. |
-| 📏 **Measured, Not Guessed** | Retrieval quality is scored against committed gold sets — this repo's own and an external codebase — in **both** search modes, with **adaptive fusion** that tilts BM25/semantic weights per query shape: **hybrid recall@10 0.943 · keyword-only 0.886** here, **parity (0.926) on Flask** where hybrid previously lost. Ranking changes ship with before/after deltas. The coding agent itself is scored too: `oce eval-agent` runs end-to-end tasks graded by verification scripts. |
+| 📏 **Measured, Not Guessed** | Retrieval quality is scored against committed gold sets — this repo's own, Flask and gin — in **both** search modes, with **adaptive fusion** that tilts BM25/semantic weights per query shape: with the free local model, **hybrid recall@10 1.000 on Flask and 0.962 on gin**. Ranking changes ship with before/after deltas. The coding agent itself is scored too: `oce eval-agent` runs end-to-end tasks graded by verification scripts. |
 
 ## 🚀 Quick Start
 
@@ -602,23 +602,23 @@ oce eval --cases eval/oce.eval.json --no-expand --baseline baseline.json
 
 Reports **recall@k**, **MRR**, **nDCG@k**, **hit-rate**, and per-query latency, plus per-case deltas (improved / regressed) against a saved baseline. Metrics are file-granular: a case passes when the gold file ranks in the top-k unique files returned.
 
-Current numbers, measured fresh on this repo's committed 44-case gold set ([`eval/oce.eval.json`](eval/oce.eval.json)) and the external 27-case Flask set ([`eval/external/flask.eval.json`](eval/external/flask.eval.json)) — baselines committed beside them:
+The committed baselines, with the free local model for hybrid search:
 
-| gold set | keyword-only (BM25) | hybrid (voyage-code-3) | hybrid (local MiniLM, adaptive fusion) |
-|---|---|---|---|
-| this repo — recall@10 / MRR / nDCG@10 | 0.886 / 0.676 / 0.716 | **0.943 / 0.759 / 0.792** | 0.932 / 0.691 / 0.743 |
-| Flask 3.1.2 (external) — recall@10 / MRR / nDCG@10 | 0.926 / 0.605 / 0.685 | 0.889 / 0.604 / 0.676 | **0.926 / 0.641 / 0.711** |
+| gold set, recall@10 / MRR / nDCG@10 | keyword-only (BM25) | hybrid (local MiniLM) |
+|---|---|---|
+| [Flask 3.1.2](eval/external/flask.eval.json), 27 cases | 0.963 / 0.901 / 0.917 | **1.000 / 0.907 / 0.932** |
+| [gin 1.10.0](eval/external/gin.eval.json), 26 cases | 0.962 / 0.672 / 0.741 | **0.962 / 0.697 / 0.762** |
+| [this repo](eval/oce.eval.json), 44 cases | 0.864 / 0.668 / 0.699 | **0.920 / 0.640 / 0.695** |
 
-Two honest readings, and both matter:
+How to read them:
 
-- **Hybrid earns its keep where queries paraphrase intent** — +6 points of recall on this repo's set, and it's the mode the agent actually runs in.
-- **Adaptive fusion closed the definition-query gap.** Equal-weight RRF used to demote confident BM25 hits below vector-preferred docs/tests (MiniLM hybrid scored 0.852 on Flask, losing to keyword-only's 0.926). Queries are now classified by shape — identifier spellings, quoted code and file paths lean BM25; paraphrases lean semantic (`src/core/query-profile.ts`) — and the local-MiniLM hybrid reaches **parity with keyword-only (0.926) on the Flask set while keeping hybrid's edge on paraphrase queries**. The voyage columns predate adaptive fusion (query-time change only; the committed baselines remain the equal-weight reference). Re-run any of it yourself: `oce eval --no-adaptive-fusion` A/Bs the old behavior.
-
-The June baseline this section used to quote (hybrid 0.977) no longer reproduces on today's engine (0.943) — drift the harness now catches on every run instead of silently shipping.
+- **gin is the cleanest test.** The fusion weights were tuned partly on Flask, before the gin set existed.
+- **The scores on this repo move with its code.** Every change to the source or the website changes what is searched, so compare runs of the same commit.
+- **Fusion adapts to the query.** Identifier spellings, quoted code and file paths lean on BM25; paraphrases lean on the vectors (`src/core/query-profile.ts`). `oce eval --no-adaptive-fusion` scores the old equal weighting.
 
 Reports record which search mode produced them (`hybrid` vs `keyword-only`), and baseline comparisons warn loudly on a mode mismatch.
 
-**Cross-repo validation:** the bundled set only proves retrieval on this repository. [`eval/external/`](eval/external/) holds gold sets for codebases OCE has never seen — starting with Flask 3.1.2 (Python, 27 cases, recall@10 0.926 keyword-only) — with committed baselines and a workflow for adding more. A ranking change that wins on `eval/oce.eval.json` should be re-run there before it counts as progress.
+**Cross-repo validation:** a gold set for this repository only proves retrieval on this repository. A ranking change that wins on `eval/oce.eval.json` should also hold on Flask and gin before it counts as progress; [`eval/external/`](eval/external/) has both, their baselines, and how to add another.
 
 A case file is a JSON array (or `{ cases: [...] }`):
 

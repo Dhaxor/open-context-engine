@@ -3,18 +3,18 @@
 `../oce.eval.json` scores OCE retrieving from its own source — necessary, but
 not sufficient: a retrieval change that overfits this repository's vocabulary
 and file layout looks like progress on that set and regresses everywhere else.
-These sets score OCE against codebases it has never seen, in other languages.
+These sets score OCE on other people's code, in other languages. The fusion
+weights were tuned partly on Flask; the gin set was added afterwards.
 
 ## Sets
 
 | Set | Codebase | License | Cases | Mode | recall@10 | MRR |
 |---|---|---|---|---|---|---|
-| `flask.eval.json` | [Flask](https://github.com/pallets/flask) `3.1.2` (Python) | BSD-3-Clause | 27 | keyword-only | **0.926** | 0.605 |
-| `flask.eval.json` | 〃 | 〃 | 27 | hybrid (voyage-code-3) | 0.889 | 0.604 |
-| `flask.eval.json` | 〃 | 〃 | 27 | hybrid (openai-3-small / MiniLM) | 0.852 | 0.619 |
-| `flask.eval.json` | 〃 | 〃 | 27 | hybrid (MiniLM, **adaptive fusion**) | **0.963** | **0.757** |
-| `gin.eval.json` | [gin](https://github.com/gin-gonic/gin) `v1.10.0` (Go) | MIT | 26 | keyword-only | **0.846** | 0.634 |
-| `gin.eval.json` | 〃 | 〃 | 26 | hybrid (MiniLM, adaptive fusion) | **0.846** | **0.691** |
+| `flask.eval.json` | [Flask](https://github.com/pallets/flask) `3.1.2` (Python) | BSD-3-Clause | 27 | keyword-only | 0.963 | 0.901 |
+| `flask.eval.json` | 〃 | 〃 | 27 | hybrid (voyage-code-3, equal-weight fusion) | 0.889 | 0.604 |
+| `flask.eval.json` | 〃 | 〃 | 27 | hybrid (MiniLM) | **1.000** | **0.907** |
+| `gin.eval.json` | [gin](https://github.com/gin-gonic/gin) `v1.10.0` (Go) | MIT | 26 | keyword-only | 0.962 | 0.672 |
+| `gin.eval.json` | 〃 | 〃 | 26 | hybrid (MiniLM) | **0.962** | **0.697** |
 
 Each baseline records the search mode it was measured in — compare like with
 like (`oce eval` warns on a mode mismatch).
@@ -53,29 +53,21 @@ embedders (openai text-embedding-3-small, local MiniLM) dropped further to
 **Adaptive fusion closed that gap.** Queries are now classified by shape
 (identifier spellings, quoted code, file paths → definition; paraphrase →
 intent) and the fusion weights tilt accordingly (see
-`src/core/query-profile.ts`). Measured with local MiniLM on this set:
-
-| configuration | recall@10 | MRR | nDCG@10 |
-|---|---|---|---|
-| keyword-only | 0.926 | 0.605 | 0.685 |
-| hybrid, equal-weight RRF (`--no-adaptive-fusion`) | 0.852 | 0.619 | 0.678 |
-| hybrid, adaptive fusion | **0.926** | 0.641 | 0.711 |
-
-Hybrid reaches parity with keyword-only on definition-shaped ground and keeps
-its edge on paraphrase-shaped ground (this repo's own set: hybrid 0.943 vs
-keyword 0.886 with voyage; adaptive was neutral there with MiniLM,
-0.932 → 0.932). The earlier voyage numbers predate adaptive fusion and will
-be re-measured when a key is at hand; the mechanism is query-time only, so
-the committed baselines remain valid equal-weight references.
+`src/core/query-profile.ts`). With local MiniLM, hybrid went from 0.852 to
+1.000 recall@10 here, ahead of keyword-only's 0.963. The voyage baseline
+predates the change and will be measured again when a key is at hand.
 
 ## Known misses
 
-Three of 27 cases miss in keyword-only, all the same way: the defining module
-is textually sparse, so files that *import* the name outrank the file that
-*defines* it (`wrappers.py`, `globals.py` — and `app.py`'s size dilutes it).
-Hybrid does not rescue them either — the semantic leg ranks tests and docs
-high on these queries too. Fixes for these belong in ranking (symbol-boost on
-definition chunks is the obvious lever), not in rephrasing the gold.
+Two cases have no expected file in the first ten results:
+
+- `globals-proxy` (Flask), in keyword-only search: `globals.py` defines the
+  proxies in a few lines, and files that use or describe them rank above it.
+  Hybrid search finds it.
+- `deprecated-handler` (gin), in both modes: `deprecated.go` holds one short
+  method, and the question describes it without its name.
+
+Fixes for these belong in ranking, not in rephrasing the gold.
 
 ## Adding a set
 

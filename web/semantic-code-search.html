@@ -99,7 +99,7 @@
       "name": "How is semantic code search quality measured?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "With committed gold sets scored on recall@k, MRR, and nDCG in CI. Open Context Engine publishes its numbers: hybrid recall@10 of 0.943 on its own codebase and 0.886 keyword-only, with adaptive fusion that tilts weights per query shape."
+        "text": "With committed gold sets scored on recall@k, MRR, and nDCG in CI. Open Context Engine publishes its numbers: with its free local model, hybrid recall@10 is 1.000 on Flask and 0.962 on gin, against 0.963 and 0.962 for keyword search alone."
       }
     }
   ]
@@ -200,7 +200,7 @@ oce index && oce search "how does login validation work?"</pre>
     <p>The second package is optional. With it, OCE embeds with an in-process MiniLM model — no API key, and no network once the model is downloaded — and keeps vectors plus keyword indexes in local SQLite. Remote providers like Voyage are a drop-in upgrade for a higher ceiling. Without either, OCE searches by keyword, and every surface tells you which mode you're in.</p>
 
     <h2>Don't trust it unmeasured</h2>
-    <p>The uncomfortable question for any search tool: <em>what's your recall@10?</em> OCE scores committed gold sets in CI — <strong>hybrid recall@10 0.943, keyword-only 0.886</strong> on its own codebase, with per-query-shape adaptive fusion — and publishes the method and numbers on the <a href="/benchmarks">benchmarks page</a>. The <a href="/code-rag">code RAG guide</a> covers the full retrieval pipeline, and <a href="/mcp-server">the MCP server guide</a> shows how to serve the same search to Claude Code or Cursor.</p>
+    <p>The uncomfortable question for any search tool: <em>what's your recall@10?</em> OCE scores committed gold sets in CI — <strong>hybrid recall@10 1.000 on Flask and 0.962 on gin</strong> with the free local model — and publishes the method and numbers on the <a href="/benchmarks">benchmarks page</a>. The <a href="/code-rag">code RAG guide</a> covers the full retrieval pipeline, and <a href="/mcp-server">the MCP server guide</a> shows how to serve the same search to Claude Code or Cursor.</p>
 
     <h2 id="faq">Frequently asked questions</h2>
     <div class="faq">
