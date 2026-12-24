@@ -8,7 +8,10 @@
  * Run from a CI matrix leg after `scripts/package-vsix.mjs <target>`:
  *   node scripts/verify-vsix.mjs ../artifacts/open-context-engine-<target>.vsix <target>
  *
- * Expected: exit 0 with one OK line per checked binary.
+ * It also checks what is easy to break without noticing: the .vscodeignore
+ * pruning, that runtime modules load, and that the README's links exist.
+ *
+ * Expected: exit 0 with one OK line per check.
  *           Any architecture mismatch is exit 1 with a clear "expected X, got Y".
  */
 import * as fs from "node:fs";
@@ -217,8 +220,62 @@ try {
     console.log(`SKIP  native smoke: this host is ${hostTarget}, the VSIX is ${target}.`);
   }
 
+  // 5) README links: the Marketplace and Open VSX render the packaged README, so
+  //    each relative link must have become a URL that exists. Checked against
+  //    this checkout, not the network: an offline build, a fork, or a file that
+  //    is not on main yet must not fail here.
+  for (const problem of readmeLinkProblems(extensionRoot)) {
+    console.error(`FAIL  README link: ${problem}`);
+    failed = true;
+  }
+
   if (failed) process.exit(1);
   console.log(`\nVerified ${path.basename(vsixPath)} against target ${target}.`);
 } finally {
   try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
+}
+
+/** What is wrong with the packaged README's links; also logs what was checked. */
+function readmeLinkProblems(extensionRoot) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const readme = fs.readdirSync(extensionRoot).find(f => /^readme\.md$/i.test(f)); // vsce lowercases it
+  if (!readme) return ["the VSIX has no README."];
+  const text = fs.readFileSync(path.join(extensionRoot, readme), "utf8");
+  const manifest = JSON.parse(fs.readFileSync(path.join(extensionRoot, "package.json"), "utf8"));
+  const repository = manifest.repository.url.replace(/\.git$/, "") + "/";
+
+  // Every link target -> whether it is shown as an image.
+  const links = new Map();
+  for (const [, url] of text.matchAll(/\]\(\s*<?([^)\s>]+)/g)) links.set(url, false);
+  for (const [, url] of text.matchAll(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm)) links.set(url, false);
+  for (const [, url] of text.matchAll(/<a\b[^>]*?\bhref=["']([^"']+)["']/gi)) links.set(url, false);
+  for (const [, url] of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) links.set(url, true);
+  for (const [, url] of text.matchAll(/<(?:img|video|source)\b[^>]*?\bsrc=["']([^"']+)["']/gi)) links.set(url, true);
+
+  const problems = [];
+  let inRepository = 0;
+  for (const [url, image] of links) {
+    if (url.startsWith("#") || /^(mailto|data):/i.test(url)) continue;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+      problems.push(`"${url}" is still relative, so it is broken on the listing page.`);
+      continue;
+    }
+    const file = url.startsWith(repository) && /^(raw|blob|tree)\/HEAD\/([^?#]+)/.exec(url.slice(repository.length));
+    if (!file) continue; // another site: nothing to check without the network
+    inRepository++;
+    if (image && file[1] !== "raw") problems.push(`${url} is a GitHub page, not an image; images need /raw/.`);
+    if (!existsInCheckout(repoRoot, decodeURIComponent(file[2]))) problems.push(`${url} is a 404: the repository has no ${decodeURIComponent(file[2])}.`);
+  }
+  if (!problems.length) console.log(`OK    README links: ${inRepository} of ${links.size} point into the repository, and those files exist.`);
+  return problems;
+}
+
+/** Compared name by name: GitHub is case-sensitive, macOS and Windows are not. */
+function existsInCheckout(repoRoot, relative) {
+  let dir = repoRoot;
+  for (const name of path.posix.normalize(relative).split("/").filter(Boolean)) {
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory() || !fs.readdirSync(dir).includes(name)) return false;
+    dir = path.join(dir, name);
+  }
+  return true;
 }

@@ -42,10 +42,25 @@ const require = createRequire(import.meta.url);
 const vscePkg = require.resolve("@vscode/vsce/package.json", { paths: [extRoot] });
 const vsce = path.join(path.dirname(vscePkg), JSON.parse(fs.readFileSync(vscePkg, "utf8")).bin.vsce);
 
+// The README's relative images and links have to be absolute on the Marketplace
+// and Open VSX pages. Left to itself, vsce resolves them against the repository
+// root, but this package lives one folder down: every screenshot was a 404.
+// verify-vsix.mjs checks the result.
+const manifest = JSON.parse(fs.readFileSync(path.join(extRoot, "package.json"), "utf8"));
+const repository = manifest.repository.url.replace(/\.git$/, "");
+const folder = path.basename(extRoot);
+
 const out = path.resolve(extRoot, outDir);
 fs.mkdirSync(out, { recursive: true });
 try {
-  execFileSync(process.execPath, [vsce, "package", "--target", target, "--ignoreFile", ignoreFile, "--out", out + path.sep], {
+  execFileSync(process.execPath, [
+    vsce, "package",
+    "--target", target,
+    "--ignoreFile", ignoreFile,
+    "--baseContentUrl", `${repository}/blob/HEAD/${folder}`,
+    "--baseImagesUrl", `${repository}/raw/HEAD/${folder}`,
+    "--out", out + path.sep,
+  ], {
     cwd: extRoot,
     stdio: "inherit",
   });
