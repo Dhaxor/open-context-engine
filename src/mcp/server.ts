@@ -4,8 +4,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 // A v3 schema carries its own descriptions. v4 keeps them in a registry, which
 // the MCP SDK reads as empty when a project makes npm install a second zod.
 import { z } from "zod/v3";
-import { OpenContext } from "../core/context";
+import { OpenContext, defaultStorePath } from "../core/context";
 import { OpenContextConfig } from "../core/types";
+import { EmbeddingProvider, createEmbeddingProvider, localEmbeddingsInstalled, semanticSearchHint } from "../core/embedder";
+import { readStoreIdentity } from "../core/sqlite-store";
+import { checkEmbeddingPolicy, loadPolicy } from "../core/policy";
+import { errText } from "../core/log";
 import { liveIndex } from "../core/live-index";
 import { FileWatcher } from "../core/file-watcher";
 import { AuditLogger } from "../core/audit";
@@ -22,6 +26,8 @@ export interface CreateMCPServerOptions {
   /** Durable session memory backing the memory_* tools. When absent, one is
    *  created beside the index store (lexical recall only — no embedder). */
   memory?: SessionMemory;
+  /** Why search is keyword-only and what would change that, for index-status. */
+  searchModeNote?: () => string | undefined;
 }
 
 /** LSP symbol lookup, best-effort. Returns null whenever no language server
@@ -55,11 +61,47 @@ function renderLspHit(context: OpenContext, hit: { path: string; startLine: numb
   return `${tag}\n  [LSP-verified]`;
 }
 
-export async function createMCPServer(context: OpenContext, opts: CreateMCPServerOptions = {}): Promise<McpServer> {
+/**
+ * What a tool must say when the index does not cover the workspace, or null
+ * when it does. Without it an agent reads "nothing found" as "does not exist".
+ */
+function indexGap(context: OpenContext): string | null {
+  const { state, reason, failedFiles, progress, ran } = context.getIndexHealth();
+  if (state === "ready") return null;
+  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const soFar = progress?.total ? ` (${progress.done} of ${files(progress.total)} done)` : "";
+  const why = reason ? ` Reason: ${reason}` : "";
+  if (context.getChunkCount()) {
+    return state === "indexing"
+      ? `Note: the index is being updated${soFar}, so something missing here may still exist.`
+      : `Note: the index is incomplete${failedFiles ? `, ${files(failedFiles)} could not be indexed` : ""}, so something missing here may still exist.${why}`;
+  }
+  const instead = "This does not mean the code does not exist: read or search the files directly.";
+  if (state === "indexing") return `The index is still being built${soFar}. Try again shortly. ${instead}`;
+  if (reason) return `The index is empty because indexing failed${failedFiles ? ` for ${files(failedFiles)}` : ""}.${why}\n${instead}`;
+  if (ran) return `The index is empty: no files to index were found in ${context.getWorkspaceRoot()}.`;
+  return `The index is empty: ${context.getWorkspaceRoot()} has not been indexed yet. Run 'oce index' there. ${instead}`;
+}
+
+/** `source` is a function when the index can be reopened while the server runs
+ *  (see runMCPServer); every call then answers from the current one. */
+export async function createMCPServer(source: OpenContext | (() => OpenContext | Promise<OpenContext>), opts: CreateMCPServerOptions = {}): Promise<McpServer> {
+  const current = async (): Promise<OpenContext> => (typeof source === "function" ? source() : source);
   const server = new McpServer({ name: "open-context-engine", version: packageVersion() });
   const audit = (tool: string, args: Record<string, unknown>) =>
     opts.audit?.log("mcp", { tool, arguments: JSON.stringify(args) });
-  const memory = opts.memory ?? new SessionMemory({ storePath: context.getStorePath() });
+  /** Run a tool that answers from the index, and say so when the index cannot. */
+  const fromIndex = async (tool: string, args: Record<string, unknown>, answer: (context: OpenContext) => string | Promise<string>) => {
+    try {
+      audit(tool, args);
+      const context = await current();
+      const gap = indexGap(context);
+      if (gap && !context.getChunkCount()) return { content: [{ type: "text" as const, text: gap }], isError: true };
+      const text = await answer(context);
+      return { content: [{ type: "text" as const, text: gap ? `${text}\n\n${gap}` : text }] };
+    } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
+  };
+  const memory = opts.memory ?? new SessionMemory({ storePath: (await current()).getStorePath() });
 
   server.registerTool("codebase-retrieval", {
     description: "Search the codebase using natural language. Returns code snippets with file paths and line numbers.",
@@ -67,13 +109,8 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
       information_request: z.string().describe("What code you're looking for"),
       max_output_length: z.number().optional().describe("Max output length"),
     },
-  } as any, async (p: any) => {
-    try {
-      audit("codebase-retrieval", { information_request: p.information_request });
-      return { content: [{ type: "text" as const, text: await context.search(p.information_request, p.max_output_length) }] };
-    }
-    catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
-  });
+  } as any, (p: any) => fromIndex("codebase-retrieval", { information_request: p.information_request },
+    (context) => context.search(p.information_request, p.max_output_length)));
 
   server.registerTool("list-files", {
     description: "List indexed files",
@@ -81,13 +118,8 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
       directory: z.string().optional().describe("Directory prefix"),
       pattern: z.string().optional().describe("Glob pattern"),
     },
-  } as any, async (p: any) => {
-    try {
-      audit("list-files", { directory: p.directory, pattern: p.pattern });
-      return { content: [{ type: "text" as const, text: (await context.listFiles(p.directory, p.pattern)).join("\n") || "No files" }] };
-    }
-    catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
-  });
+  } as any, (p: any) => fromIndex("list-files", { directory: p.directory, pattern: p.pattern },
+    async (context) => (await context.listFiles(p.directory, p.pattern)).join("\n") || "No files"));
 
   server.registerTool("read-file", {
     description: "Read file contents",
@@ -99,7 +131,7 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
   } as any, async (p: any) => {
     try {
       audit("read-file", { path: p.path, start_line: p.start_line, end_line: p.end_line });
-      const c = await context.readFile(p.path, p.start_line, p.end_line);
+      const c = await (await current()).readFile(p.path, p.start_line, p.end_line);
       if (c === null) return { content: [{ type: "text" as const, text: `Not found: ${p.path}` }], isError: true };
       const isPathOutsideWorkspace = c.includes("path is outside the workspace");
       return {
@@ -115,23 +147,20 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
       symbol: z.string().describe("Exact symbol name, e.g. 'HybridRetriever'. Case-sensitive."),
     },
   } as any, async (p: any) => {
-    try {
-      const symbol = String(p.symbol ?? "").trim();
-      audit("find-symbol-definition", { symbol });
-      if (!symbol) return { content: [{ type: "text" as const, text: "No symbol given." }], isError: true };
+    const symbol = String(p.symbol ?? "").trim();
+    return fromIndex("find-symbol-definition", { symbol }, async (context) => {
+      if (!symbol) throw new Error("no symbol given.");
       const lspHits = await withLsp(context, f => f.definition(symbol));
       if (lspHits) {
-        const text = lspHits.length
+        return lspHits.length
           ? lspHits.map(h => renderLspHit(context, h, symbol, "definition")).join("\n\n")
           : `No definition found for '${symbol}' (language server).`;
-        return { content: [{ type: "text" as const, text }] };
       }
       const defs = context.findSymbolDefinitions(symbol, 5);
-      const text = defs.length
+      return defs.length
         ? defs.map(c => renderDefinition(c)).join("\n\n")
         : `No definition found for '${symbol}'. The name must match the declared identifier exactly (case-sensitive) — try codebase-retrieval for fuzzy lookup.`;
-      return { content: [{ type: "text" as const, text }] };
-    } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
+    });
   });
 
   server.registerTool("find-symbol-references", {
@@ -141,26 +170,23 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
       path: z.string().optional().describe("Optional: restrict to one indexed file path."),
     },
   } as any, async (p: any) => {
-    try {
-      const symbol = String(p.symbol ?? "").trim();
-      audit("find-symbol-references", { symbol, path: p.path });
-      if (!symbol) return { content: [{ type: "text" as const, text: "No symbol given." }], isError: true };
+    const symbol = String(p.symbol ?? "").trim();
+    return fromIndex("find-symbol-references", { symbol, path: p.path }, async (context) => {
+      if (!symbol) throw new Error("no symbol given.");
       // Path-filtered lookups stay on the index: LSP results are workspace-wide.
       if (!p.path) {
         const lspHits = await withLsp(context, f => f.references(symbol, 12));
         if (lspHits) {
-          const text = lspHits.length
+          return lspHits.length
             ? lspHits.map(h => renderLspHit(context, h, symbol, "reference")).join("\n")
             : `No references to '${symbol}' found (language server).`;
-          return { content: [{ type: "text" as const, text }] };
         }
       }
       const refs = context.findSymbolReferences(symbol, p.path ? String(p.path) : undefined, 12);
-      const text = refs.length
+      return refs.length
         ? refs.map(c => renderReference(c, symbol)).join("\n")
         : `No references to '${symbol}' found${p.path ? ` in ${p.path}` : ""} (exact, case-sensitive match).`;
-      return { content: [{ type: "text" as const, text }] };
-    } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
+    });
   });
 
   server.registerTool("repo-map", {
@@ -169,24 +195,33 @@ export async function createMCPServer(context: OpenContext, opts: CreateMCPServe
       pathPrefix: z.string().optional().describe("Optional: restrict the map to files under this path prefix (e.g. 'src/core/')."),
       maxChars: z.number().optional().describe("Optional character budget for the map (default 4000)."),
     },
-  } as any, async (p: any) => {
-    try {
-      const prefix = p.pathPrefix ? String(p.pathPrefix) : undefined;
-      const maxChars = p.maxChars ? Math.max(200, Math.min(20000, Number(p.maxChars))) : undefined;
-      audit("repo-map", { pathPrefix: prefix, maxChars });
-      const map = buildRepoMap(context.getStore(), { pathPrefix: prefix, maxChars });
-      return { content: [{ type: "text" as const, text: map || "The index is empty — run an index first." }] };
-    } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
+  } as any, (p: any) => {
+    const prefix = p.pathPrefix ? String(p.pathPrefix) : undefined;
+    const maxChars = p.maxChars ? Math.max(200, Math.min(20000, Number(p.maxChars))) : undefined;
+    return fromIndex("repo-map", { pathPrefix: prefix, maxChars }, (context) =>
+      buildRepoMap(context.getStore(), { pathPrefix: prefix, maxChars })
+        || (prefix ? `No indexed files under '${prefix}'.` : "No declared symbols in the indexed files."));
   });
 
   server.registerTool("index-status", {
-    description: "Report index health: chunk count, indexed file count, search mode (hybrid vs keyword-only), and embedding model.",
+    description: "Report index health: whether the index is complete (state, failedFiles and why), chunk count, indexed file count, search mode (hybrid vs keyword-only), and embedding model.",
     inputSchema: {},
   } as any, async () => {
     try {
+      const context = await current();
       const status = context.getStatus();
       audit("index-status", {});
-      return { content: [{ type: "text" as const, text: JSON.stringify({ ...status, chunks: context.getChunkCount() }, null, 2) }] };
+      const { state, failedFiles, reason, progress } = context.getIndexHealth();
+      const message = indexGap(context);
+      // Keyword search somebody chose needs no way out of it.
+      const searchModeNote = opts.searchModeNote?.()
+        ?? (context.getStore().isKeywordFallback() && !localEmbeddingsInstalled() ? semanticSearchHint() : undefined);
+      const report = {
+        ...status, ...(searchModeNote ? { searchModeNote } : {}), chunks: context.getChunkCount(),
+        state, failedFiles, ...(reason ? { failedReason: reason } : {}), ...(progress ? { progress } : {}),
+        ...(message ? { message } : {}),
+      };
+      return { content: [{ type: "text" as const, text: JSON.stringify(report, null, 2) }] };
     } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
   });
 
@@ -371,33 +406,65 @@ export async function startHttpServer(serverFactory: () => Promise<McpServer>, o
   return httpServer;
 }
 
+/**
+ * The provider that can move this workspace's keyword index up to semantic
+ * search, or null when the index does not need it. Loading a local model for
+ * the first time downloads it, which can outlast a client's patience with a
+ * server that has not answered yet, so runMCPServer serves the keyword index
+ * first and only then finds out whether the provider works.
+ */
+function semanticUpgrade(config: OpenContextConfig): EmbeddingProvider | null {
+  if (config.onMismatch !== "verify" || config.keywordOnly || config.embedding.provider === "none") return null;
+  const existing = readStoreIdentity(config.storePath || defaultStorePath(config.workspaceRoot));
+  if (!existing?.populated || existing.hasVectors) return null;
+  // A provider the policy forbids must not see anything, memories included.
+  // OpenContext.create says so and stops the server.
+  const policy = config.policy === false ? undefined : config.policy ?? loadPolicy(config.workspaceRoot);
+  if (checkEmbeddingPolicy(policy, config.embedding.provider)) return null;
+  return config.embedder ?? createEmbeddingProvider(config.embedding);
+}
+
 export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServerOptions = {}): Promise<void> {
-  const ctx = await OpenContext.create(config);
   const diagnostics = createMcpStderrDiagnostics();
+  const upgrade = semanticUpgrade(config);
+  let ctx: OpenContext;
+  if (upgrade) {
+    const embedding: OpenContextConfig["embedding"] = { ...config.embedding, provider: "none", model: "none" };
+    ctx = await OpenContext.create({ ...config, embedding, embedder: createEmbeddingProvider(embedding), keywordOnly: "fallback", onMismatch: "refuse" });
+  } else {
+    ctx = await OpenContext.create(config);
+  }
+  let searchModeNote: string | undefined;
+  /** Pending while the index is being reopened, so no tool sees a closed one. */
+  let reopening: Promise<OpenContext> | null = null;
+  const current = () => reopening ?? ctx;
 
   // One memory store for the whole server lifecycle — shared across HTTP's
   // stateless per-request servers, so remembered facts survive requests.
   const memory = new SessionMemory({
     storePath: ctx.getStorePath(),
-    embedder: ctx.getEmbedder(),
+    embedder: upgrade ?? ctx.getEmbedder(),
   });
+
+  const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote };
 
   // Connect before indexing so the MCP initialize handshake isn't blocked by a
   // potentially slow first index. stdout is the protocol channel — all logs go to stderr.
   let httpServer: http.Server | null = null;
   if (opts.http) {
-    httpServer = await startHttpServer(() => createMCPServer(ctx, { audit: opts.audit, memory }), opts.http, diagnostics);
+    httpServer = await startHttpServer(() => createMCPServer(current, serverOpts), opts.http, diagnostics);
   } else {
-    const server = await createMCPServer(ctx, { audit: opts.audit, memory });
+    const server = await createMCPServer(current, serverOpts);
     await server.connect(new StdioServerTransport());
   }
 
   // Mode is known as soon as the store opened — warn now, not only after a
   // successful index (the initial index can fail while degraded search keeps
-  // serving, and that path used to skip the warning entirely).
+  // serving, and that path used to skip the warning entirely). Keyword search
+  // that was chosen, or that runs for want of a provider, is not a fault.
   {
     const status = ctx.getStatus();
-    if (status.searchMode === "keyword-only") {
+    if (status.searchMode === "keyword-only" && status.degradedKind !== "keyword_only") {
       diagnostics.warn(`WARNING: sqlite-vec unavailable — running keyword-only (BM25) search without semantic ranking. ${status.degradedReason ?? ""}`);
     }
   }
@@ -415,16 +482,42 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
-  // Bring the index up to date and keep it live, without blocking startup.
-  void liveIndex(ctx, config, {
-    watch: opts.watch ?? true,
-    onReindex: (r) => diagnostics.info(`reindexed: +${r.newlyIndexed.length} ~${r.removed.length} removed (${r.duration}ms)${r.failed?.length ? ` — ${r.failed.length} FAILED to embed (will retry next index): ${r.failedReason ?? ""}` : ""}`),
-    onError: (e) => diagnostics.error(`watch error: ${e.message}`),
-  })
-    .then(({ result, watcher: w }) => {
-      watcher = w;
-      diagnostics.info(`index ready: ${ctx.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files${w ? "; watching for changes" : ""}`);
-      if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
-    })
-    .catch((e) => diagnostics.error(`initial index failed: ${e instanceof Error ? e.message : String(e)}`));
+  /** Bring the index up to date and keep it live. */
+  const goLive = async (): Promise<void> => {
+    const { result, watcher: w } = await liveIndex(ctx, config, {
+      watch: opts.watch ?? true,
+      onReindex: (r) => diagnostics.info(`reindexed: +${r.newlyIndexed.length} ~${r.removed.length} removed (${r.duration}ms)${r.failed?.length ? ` — ${r.failed.length} FAILED to embed (will retry next index): ${r.failedReason ?? ""}` : ""}`),
+      onError: (e) => diagnostics.error(`watch error: ${e.message}`),
+    });
+    watcher = w;
+    const mode = ctx.getStatus().searchMode === "hybrid" ? "hybrid search" : "keyword search";
+    diagnostics.info(`index ready: ${ctx.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w ? "; watching for changes" : ""}`);
+    if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
+  };
+
+  /** Replace the keyword index with a semantic one, once the provider works. */
+  const moveUp = async (embedder: EmbeddingProvider): Promise<void> => {
+    const { provider } = config.embedding;
+    try {
+      await embedder.embed(["open context"], "document");
+    } catch (e) {
+      searchModeNote = `${provider} embeddings are not working, so search stays keyword-only. ${errText(e)}`;
+      diagnostics.warn(searchModeNote);
+      return;
+    }
+    if (closed) return;
+    diagnostics.info(`moving to semantic search with ${provider} embeddings; the index is rebuilt once`);
+    await watcher?.stop();
+    watcher = null;
+    ctx.close();
+    reopening = OpenContext.create({ ...config, embedder, onMismatch: "rebuild" });
+    ctx = await reopening;
+    reopening = null;
+    await goLive();
+  };
+
+  // Without blocking startup.
+  void goLive()
+    .then(() => (upgrade ? moveUp(upgrade) : undefined))
+    .catch((e) => { if (!closed) diagnostics.error(`initial index failed: ${errText(e)}`); });
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -6,9 +6,11 @@ import type { AddressInfo } from "net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createMCPServer, startHttpServer } from "./server";
+import { createMCPServer, runMCPServer, startHttpServer } from "./server";
 import { OpenContext } from "../core/context";
-import { EmbeddingProvider } from "../core/embedder";
+import { OpenContextConfig } from "../core/types";
+import { EmbeddingProvider, __setTransformersInstalledForTests } from "../core/embedder";
+import { readStoreIdentity } from "../core/sqlite-store";
 import { AuditLogger, readAuditEvents } from "../core/audit";
 
 const DIM = 4;
@@ -47,8 +49,8 @@ afterAll(async () => {
   await fs.promises.rm(dir, { recursive: true, force: true });
 });
 
-async function connectedClient(audit?: AuditLogger): Promise<Client> {
-  const server = await createMCPServer(ctx, { audit });
+async function connectedClient(audit?: AuditLogger, context = ctx): Promise<Client> {
+  const server = await createMCPServer(context, { audit });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test-client", version: "0.0.0" });
@@ -271,5 +273,224 @@ describe("memory tools over the MCP server", () => {
     expect(res.content[0].text).toContain("vite");
     expect(res.content[0].text).not.toContain("webpack");
     await client.close();
+  });
+});
+
+describe("an index that does not cover the workspace", () => {
+  let ws: string;
+  let context: OpenContext | undefined;
+  const broken: EmbeddingProvider = { ...embedder, embed: async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:11434"); } };
+  const INDEX_TOOLS: Array<[string, Record<string, unknown>]> = [
+    ["codebase-retrieval", { information_request: "where are tokens validated" }],
+    ["list-files", {}],
+    ["find-symbol-definition", { symbol: "validateToken" }],
+    ["find-symbol-references", { symbol: "validateToken" }],
+    ["repo-map", {}],
+  ];
+
+  beforeEach(async () => { ws = await fs.promises.mkdtemp(path.join(os.tmpdir(), "oce-mcp-gap-")); });
+  afterEach(async () => {
+    context?.close();
+    context = undefined;
+    __setTransformersInstalledForTests(null);
+    await fs.promises.rm(ws, { recursive: true, force: true });
+  });
+  function write(file: string, contents: string): void {
+    fs.mkdirSync(path.dirname(path.join(ws, file)), { recursive: true });
+    fs.writeFileSync(path.join(ws, file), contents);
+  }
+  async function open(config: Partial<OpenContextConfig> = {}): Promise<OpenContext> {
+    context = await OpenContext.create({
+      workspaceRoot: ws, embedding: { provider: "ollama", model: "mock", dimension: DIM, batchSize: 32 }, embedder, policy: false, embedCache: false, ...config,
+    });
+    return context;
+  }
+  async function call(name: string, args: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean }> {
+    const client = await connectedClient(undefined, context);
+    const res: any = await client.callTool({ name, arguments: args });
+    return { text: res.content[0].text, isError: !!res.isError };
+  }
+
+  it.each(INDEX_TOOLS)("%s says that nothing has been indexed yet", async (name, args) => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    await open();
+    const { text, isError } = await call(name, args);
+    expect(isError).toBe(true);
+    expect(text).toContain("index is empty");
+    expect(text).toContain("oce index");
+    expect(text).not.toMatch(/No definition|No references|No files/);
+  });
+
+  it.each(INDEX_TOOLS)("%s says why indexing failed", async (name, args) => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    await (await open({ embedder: broken })).incrementalIndex();
+    const { text, isError } = await call(name, args);
+    expect(isError).toBe(true);
+    expect(text).toMatch(/index is empty because indexing failed for 1 file\..*ECONNREFUSED/);
+  });
+
+  it("says when the workspace has nothing to index", async () => {
+    await (await open()).incrementalIndex();
+    expect((await call("repo-map")).text).toContain(`no files to index were found in ${ws}`);
+  });
+
+  it.each(INDEX_TOOLS)("%s answers, and says that files are missing", async (name, args) => {
+    write("src/main.ts", "export function main() {}\n");
+    let fail = false;
+    const flaky: EmbeddingProvider = { ...embedder, embed: async (texts, type) => (fail && type !== "query" ? broken.embed(texts) : embedder.embed(texts)) };
+    await (await open({ embedder: flaky })).incrementalIndex();
+    write("src/auth.ts", "export function validateToken() {}\n");
+    fail = true;
+    await context!.incrementalIndex();
+
+    const missing = await call(name, args);
+    expect(missing.isError).toBe(false);
+    expect(missing.text).toMatch(/index is incomplete, 1 file could not be indexed, so something missing here may still exist\. Reason: .*ECONNREFUSED/);
+
+    fail = false;
+    await context!.incrementalIndex();
+    expect((await call(name, args)).text).not.toContain("incomplete");
+  });
+
+  it("says that the index is still being built", async () => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    let release = () => {};
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    let started = () => {};
+    const embedding = new Promise<void>((resolve) => { started = resolve; });
+    await open({ embedder: { ...embedder, embed: async (texts) => { started(); await blocked; return embedder.embed(texts); } } });
+    const run = context!.incrementalIndex();
+    await embedding;
+    const { text, isError } = await call("find-symbol-definition", { symbol: "validateToken" });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/still being built \(0 of 1 file done\)/);
+    expect(JSON.parse((await call("index-status")).text)).toMatchObject({ state: "indexing", chunks: 0, progress: { done: 0, total: 1 } });
+    release();
+    await run;
+    expect((await call("find-symbol-definition", { symbol: "validateToken" })).text).toContain("src/auth.ts");
+  });
+
+  it("does not call the index empty when only the path prefix matches nothing", async () => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    await (await open()).incrementalIndex();
+    expect(await call("repo-map", { pathPrefix: "lib/" })).toEqual({ text: "No indexed files under 'lib/'.", isError: false });
+  });
+
+  it("index-status reports the failures and their reason, and none when there are none", async () => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    await (await open({ embedder: broken })).incrementalIndex();
+    expect(JSON.parse((await call("index-status")).text)).toMatchObject({
+      state: "empty", failedFiles: 1, chunks: 0, failedReason: expect.stringContaining("ECONNREFUSED"),
+    });
+    context!.close();
+    await (await open()).incrementalIndex();
+    const clean = JSON.parse((await call("index-status")).text);
+    expect(clean).toMatchObject({ state: "ready", failedFiles: 0, searchMode: "hybrid" });
+    expect(clean.failedReason ?? clean.message ?? clean.searchModeNote).toBeUndefined();
+  });
+
+  it("index-status says how to leave a keyword fallback, and leaves a choice alone", async () => {
+    write("src/auth.ts", "export function validateToken() {}\n");
+    __setTransformersInstalledForTests(false);
+    const none = { embedding: { provider: "none" as const, model: "none", dimension: DIM, batchSize: 32 }, embedder: undefined };
+    await (await open({ ...none, keywordOnly: "fallback" })).incrementalIndex();
+    expect(JSON.parse((await call("index-status")).text)).toMatchObject({
+      searchMode: "keyword-only", state: "ready", searchModeNote: expect.stringMatching(/semantic search.*npm install.*@huggingface\/transformers/),
+    });
+    context!.close();
+    await open({ ...none, keywordOnly: "explicit" });
+    expect(JSON.parse((await call("index-status")).text).searchModeNote).toBeUndefined();
+  });
+
+  describe("runMCPServer", () => {
+    let stop: (() => Promise<void>) | undefined;
+    let said: string[];
+    beforeEach(() => {
+      said = [];
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk: any) => { said.push(String(chunk)); return true; });
+      vi.spyOn(process, "exit").mockImplementation((() => undefined) as any);
+    });
+    afterEach(async () => {
+      await stop?.();
+      stop = undefined;
+      vi.restoreAllMocks();
+    });
+
+    /** Start the real server over HTTP and return a way to call its tools. */
+    async function serve(config: Partial<OpenContextConfig>): Promise<(name: string, args?: Record<string, unknown>) => Promise<string>> {
+      const probe = await startHttpServer(() => createMCPServer(ctx), { port: 0 }, () => {});
+      const { port } = probe.address() as AddressInfo;
+      await new Promise((resolve) => probe.close(resolve));
+      const before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
+      await runMCPServer({
+        workspaceRoot: ws, embedding: { provider: "ollama", model: "mock", dimension: DIM, batchSize: 32 }, embedder, policy: false, embedCache: false, onMismatch: "verify", ...config,
+      }, { http: { port }, watch: false });
+      const own = (signal: "SIGINT" | "SIGTERM") => process.listeners(signal).filter(l => !before[signal].includes(l));
+      stop = async () => {
+        const shutdown = own("SIGTERM")[0] as any;
+        for (const signal of ["SIGINT", "SIGTERM"] as const) for (const l of own(signal)) process.removeListener(signal, l);
+        await shutdown?.();
+      };
+      const client = new Client({ name: "live", version: "0.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+      return async (name, args = {}) => ((await client.callTool({ name, arguments: args })) as any).content[0].text;
+    }
+    async function keywordIndex(keywordOnly: "fallback" | "explicit"): Promise<void> {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      const store = await OpenContext.create({
+        workspaceRoot: ws, embedding: { provider: "none", model: "none", dimension: DIM, batchSize: 32 }, keywordOnly, policy: false,
+      });
+      await store.incrementalIndex();
+      store.close();
+    }
+    const storeDir = () => path.join(ws, ".open-context");
+
+    it("answers from the keyword index at once and moves up when the provider works", async () => {
+      await keywordIndex("fallback");
+      let release = () => {};
+      const loading = new Promise<void>((resolve) => { release = resolve; });
+      const call = await serve({ embedder: { ...embedder, embed: async (texts) => { await loading; return embedder.embed(texts); } } });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(JSON.parse(await call("index-status")).searchMode).toBe("keyword-only");
+      release();
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await call("index-status"))).toMatchObject({ searchMode: "hybrid", state: "ready", failedFiles: 0 });
+      }, { timeout: 30000, interval: 50 });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(readStoreIdentity(storeDir())).toMatchObject({ hasVectors: true, provider: "ollama", model: "mock" });
+    });
+
+    it("keeps the keyword index when the provider does not work, and says so", async () => {
+      await keywordIndex("fallback");
+      const call = await serve({ embedder: broken });
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await call("index-status")).searchModeNote).toMatch(/ollama embeddings are not working.*ECONNREFUSED/);
+      }, { timeout: 30000, interval: 50 });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, keywordOnly: "fallback" });
+    });
+
+    it("does not start with a provider the policy forbids, and keeps the index", async () => {
+      await keywordIndex("fallback");
+      await expect(serve({
+        embedding: { provider: "voyage", model: "mock", apiKey: "k", dimension: DIM, batchSize: 32 }, embedder: undefined,
+        policy: { embedding: { localOnly: true }, sources: [], locked: false, warnings: [] },
+      })).rejects.toThrow(/"voyage" is blocked/);
+      expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, keywordOnly: "fallback" });
+    });
+
+    it.each(["fallback", "explicit"] as const)("does not report keyword search as a fault (%s)", async (keywordOnly) => {
+      await keywordIndex(keywordOnly);
+      const call = await serve({ embedding: { provider: "none", model: "none", dimension: DIM, batchSize: 32 }, embedder: undefined, keywordOnly });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      await vi.waitFor(() => expect(said.join("")).toMatch(/index ready.*keyword search/), { timeout: 30000 });
+      expect(said.join("")).not.toContain("sqlite-vec");
+    });
+
+    it("still warns when sqlite-vec does not load", async () => {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      await serve({ resolveVecPath: () => { throw new Error("Could not locate sqlite-vec native extension. (test stub)"); } });
+      expect(said.join("")).toContain("sqlite-vec unavailable");
+    });
   });
 });
