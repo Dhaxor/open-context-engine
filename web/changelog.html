@@ -93,6 +93,7 @@
       <li><strong><code>oce index</code> with no settings works.</strong> It needed a package that npm does not install, so every file failed and search found nothing. With nothing set up, <code>oce</code> now uses keyword search and prints how to add semantic search. Install the package and the next <code>oce index</code> moves the index up.</li>
       <li><strong>Reading never clears an index.</strong> A plain <code>oce search</code> after <code>oce index -p none</code> emptied it. Only <code>oce index</code>, <code>oce watch</code>, <code>oce mcp</code>, <code>push-index</code> and <code>pull-index</code> may rebuild one; the other commands use the index as it was built, or stop and name the command to run.</li>
       <li><strong>Working default models.</strong> Google, Groq, Cerebras and OpenRouter had retired the models <code>oce setup</code> recommended. Setup picks current ones, a saved config that names one shut down for everyone switches over with a notice, and the defaults are looked up every week. Configs saved for Groq, Cerebras and OpenRouter find their key, and the one for Ollama reaches the server. Gemini 3 and later can use tools over several steps. When a provider no longer has your model, <code>oce</code> names it and says how to pick another. Cerebras is listed as paid: its trial needs a payment method.</li>
+      <li>Local and Ollama embedding models that <code>oce</code> does not list can be used: it asks the model how long its vectors are.</li>
     </ul>
     <p><strong>Fixed: search</strong></p>
     <ul>
@@ -103,7 +104,8 @@
     </ul>
     <p><strong>Fixed: MCP</strong></p>
     <ul>
-      <li>Tools say when the index is empty, still being built or incomplete, instead of &quot;not found&quot;. <code>index-status</code> has the details.</li>
+      <li>Tools say when the index is empty, still being built or incomplete, instead of &quot;not found&quot;. <code>index-status</code> has the details. The built-in agent's tools do the same.</li>
+      <li>A running server uses an index that another <code>oce</code> command has rebuilt. It used to need a restart, and on Windows files edited before that could lose semantic search.</li>
       <li>The server stops when its client closes the connection. It used to stay behind after every closed editor window.</li>
       <li>When the server cannot start, the client is told why.</li>
       <li>Tool descriptions reach the client also in projects that have their own <code>zod</code>.</li>

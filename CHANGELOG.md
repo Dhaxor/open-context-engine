@@ -35,6 +35,8 @@
   and later can use tools over several steps. When a provider no longer has your
   model, `oce` names it and says how to pick another. Cerebras is listed as
   paid: its trial needs a payment method.
+- Local and Ollama embedding models that `oce` does not list can be used:
+  it asks the model how long its vectors are.
 
 **Fixed: search**
 
@@ -50,7 +52,11 @@
 **Fixed: MCP**
 
 - Tools say when the index is empty, still being built or incomplete, instead
-  of "not found". `index-status` has the details.
+  of "not found". `index-status` has the details. The built-in agent's tools do
+  the same.
+- A running server uses an index that another `oce` command has rebuilt. It used
+  to need a restart, and on Windows files edited before that could lose semantic
+  search.
 - The server stops when its client closes the connection. It used to stay
   behind after every closed editor window.
 - When the server cannot start, the client is told why.
