@@ -19,6 +19,9 @@ export function tsSpec(): LanguageGraphSpec {
           visitTsDynamicImportLike(node, ctx);
           if (ctx.anyImports) visitTsCall(node, ctx);
           return;
+        case "assignment_expression":
+          if (fieldText(node, "left") === "module.exports") pushDefaultExport(ctx, node.childForFieldName("right"));
+          return;
       }
     },
   };
@@ -111,6 +114,10 @@ function visitTsExport(node: TsNode, ctx: Ctx): void {
     return;
   }
 
+  if (node.children.some((c) => c && c.type === "default")) {
+    pushDefaultExport(ctx, node.childForFieldName("declaration") ?? node.childForFieldName("value"));
+  }
+
   // Local exports — `export const X = ...`, `export function f(){}`, etc.
   for (const child of node.namedChildren) {
     if (!child) continue;
@@ -134,6 +141,12 @@ function visitTsExport(node: TsNode, ctx: Ctx): void {
     const name = fieldText(child, "name");
     if (name) pushExport(ctx, name);
   }
+}
+
+/** Which of a file's names `import x from "./file"` gets. */
+function pushDefaultExport(ctx: Ctx, what: TsNode | null): void {
+  const name = what?.type === "identifier" ? what.text : what && fieldText(what, "name");
+  if (name) ctx.edges.push({ sourcePath: ctx.filePath, sourceSymbol: "default", targetPath: ctx.filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
 }
 
 function visitTsClass(node: TsNode, ctx: Ctx): void {
@@ -175,7 +188,16 @@ function visitTsDynamicImportLike(node: TsNode, ctx: Ctx): void {
   if (!specifierRaw) return;
   const targetPath = resolveRelative(ctx.filePath, specifierRaw);
   if (!targetPath) return;
+  // const b = require("./b"), const { a, c: d } = await import("./b")
+  const holder = node.parent?.type === "await_expression" ? node.parent.parent : node.parent;
+  const names = holder?.type === "variable_declarator" ? holder.childForFieldName("name") : null;
+  if (names?.type === "identifier") return pushImport(ctx, targetPath, { sourceSymbol: names.text, confidence: 0.9 });
   pushImport(ctx, targetPath, { confidence: 0.7 });
+  if (names?.type !== "object_pattern") return;
+  for (const part of names.namedChildren) {
+    const name = part?.type === "shorthand_property_identifier_pattern" ? part.text : part?.type === "pair_pattern" ? fieldText(part, "key") : undefined;
+    if (part && name) pushImport(ctx, targetPath, { sourceSymbol: fieldText(part, "value") ?? name, targetSymbol: name, confidence: 0.9 });
+  }
 }
 
 function visitTsCall(node: TsNode, ctx: Ctx): void {

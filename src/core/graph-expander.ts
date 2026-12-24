@@ -21,6 +21,10 @@ const DEFAULTS: Required<GraphExpansionOptions> = {
  *  does not use up the room of the others. */
 const MAX_PER_RESULT = 3;
 
+/** Files that import a whole module, each of which is searched for one of its
+ *  names. A module can have thousands. */
+const MAX_MODULE_IMPORTS = 50;
+
 interface Neighbour { chunk: Chunk; confidence: number; reason: string }
 
 /**
@@ -67,17 +71,30 @@ export class GraphExpander {
       .map(edge => ({ edge, kind: isCalled(chunk.contents, edge.sourceSymbol) ? "calls" as const : "imports" as const }))
       .filter(({ kind }) => kinds.includes(kind));
     for (const { edge, kind } of firstWhere(used, u => u.kind === "calls")) {
-      const name = edge.sourceSymbol;
-      const [definition] = this.store.getChunksBySymbol(edge.targetSymbol ?? name, 1, edge.targetPath);
-      if (definition) yield { chunk: definition, confidence: edge.confidence, reason: `${kind} ${edge.targetPath}:${edge.targetSymbol ?? name}` };
+      const { sourceSymbol: name, targetPath, targetSymbol } = edge;
+      const named = targetSymbol && targetSymbol !== "default";
+      // A default import, and a whole module, get their name in the file that imports them.
+      const symbols = named ? [targetSymbol] : [this.defaultExport(targetPath), ...(targetSymbol ? [] : membersOf(chunk.contents, name)), name];
+      for (const symbol of new Set(symbols)) {
+        const [definition] = symbol ? this.store.getChunksBySymbol(symbol, 1, targetPath) : [];
+        if (!definition) continue;
+        yield { chunk: definition, confidence: edge.confidence, reason: `${kind} ${targetPath}:${symbol}` };
+        if (targetSymbol) break;
+      }
     }
   }
 
   private *usersOf(chunk: Chunk, kinds: EdgeKind[]): Generator<Neighbour> {
-    if (!chunk.symbolName) return;
-    const importers = importEdges(this.graph.getIncoming(chunk.path, chunk.symbolName, ["imports"]));
-    for (const edge of firstWhere(importers, e => !isTestPath(e.sourcePath))) {
-      const name = edge.sourceSymbol;
+    const symbol = chunk.symbolName;
+    if (!symbol) return;
+    const importers = (target?: string) => importEdges(this.graph.getIncoming(chunk.path, target, ["imports"]));
+    const isDefault = this.defaultExport(chunk.path) === symbol;
+    const uses = [
+      ...[...importers(symbol), ...(isDefault ? importers("default") : [])].map(edge => ({ edge, name: edge.sourceSymbol })),
+      ...importers().filter(e => !e.targetSymbol).slice(0, MAX_MODULE_IMPORTS)
+        .map(edge => ({ edge, name: isDefault || edge.sourceSymbol === symbol ? edge.sourceSymbol : `${edge.sourceSymbol}.${symbol}` })),
+    ];
+    for (const { edge, name } of firstWhere(uses, u => !isTestPath(u.edge.sourcePath))) {
       // Not the import line: the code that does something with the name.
       const user = this.store.getChunksReferencingIdentifier(name, edge.sourcePath, 4)
         .find(c => isCalled(c.contents, name) || (c.symbolName && c.symbolName !== name));
@@ -86,6 +103,11 @@ export class GraphExpander {
       if (!kinds.includes(kind)) continue;
       yield { chunk: user, confidence: edge.confidence, reason: `${edge.sourcePath}${user.symbolName ? `:${user.symbolName}` : ""} ${kind} this` };
     }
+  }
+
+  /** The name a file gives to what it exports as its default, if it has one. */
+  private defaultExport(file: string): string | undefined {
+    return this.graph.getOutgoing(file, "default", ["exports"])[0]?.targetSymbol;
   }
 }
 
@@ -100,6 +122,11 @@ function firstWhere<T>(items: T[], first: (item: T) => boolean): T[] {
 
 function mentions(code: string, name: string): boolean {
   return new RegExp(`(?<![\\w$])${escape(name)}(?![\\w$])`).test(code);
+}
+
+/** What code uses of a module it calls `name`: "run" for `name.run()`. */
+function membersOf(code: string, name: string): string[] {
+  return Array.from(code.matchAll(new RegExp(`(?<![\\w$.])${escape(name)}\\.([A-Za-z_$][\\w$]*)`, "g")), m => m[1]);
 }
 
 function isCalled(code: string, name: string): boolean {

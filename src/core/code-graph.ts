@@ -1,3 +1,4 @@
+import * as path from "path";
 import { SqliteStore } from "./sqlite-store";
 
 export type EdgeKind = "imports" | "exports" | "calls" | "called_by" | "implements" | "extends" | "type_of" | "member_of";
@@ -11,33 +12,61 @@ export interface GraphEdge {
   confidence: number;
 }
 
-const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs"];
+/** Languages whose imports name files: their extensions, likeliest first, and
+ *  what the file that stands for its folder is called. Go and C# import
+ *  packages and namespaces, which are not files. */
+const MODULES = [
+  { extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], folder: "index" },
+  { extensions: [".py"], folder: "__init__" },
+  { extensions: [".rs"], folder: "mod" },
+  { extensions: [".java"], folder: "" },
+];
+const COMPONENT = /\.(?:vue|svelte|astro)$/; // a file with JavaScript in it
+
+const languageOf = (file: string) =>
+  COMPONENT.test(file) ? MODULES[0] : MODULES.find(m => m.extensions.some(ext => file.endsWith(ext)));
 
 /** What an import can call a file, with how likely it means this one (lower
  *  wins): src/b/index.ts is "src/b/index", and "src/b" unless there is a src/b.ts. */
-function moduleNames(file: string): [name: string, rank: number][] {
-  const rank = MODULE_EXTENSIONS.findIndex(ext => file.endsWith(ext));
+function moduleNames(file: string, { extensions, folder }: typeof MODULES[number]): [name: string, rank: number][] {
+  const rank = extensions.findIndex(ext => file.endsWith(ext));
   if (rank < 0) return [];
-  const stem = file.slice(0, -MODULE_EXTENSIONS[rank].length);
-  const folder = stem.match(/^(.+)\/(?:index|__init__|mod)$/)?.[1];
-  return folder ? [[stem, rank], [folder, rank + MODULE_EXTENSIONS.length]] : [[stem, rank]];
+  const stem = file.slice(0, -extensions[rank].length);
+  const names: [string, number][] = [[stem, rank]];
+  if (folder && path.posix.basename(stem) === folder) names.push([path.posix.dirname(stem), rank + extensions.length]);
+  return names;
 }
 
 /**
- * Finds the file that an import path means. The path is often not a file:
- * code says "src/b" for src/b.ts, and TypeScript says "src/b.js" for it too.
+ * Finds the file that an import path means in the file that has the import.
+ * The path is often not a file: code says "src/b" for src/b.ts, and TypeScript
+ * says "src/b.js" for it too.
  */
-export function moduleResolver(files: Iterable<string>): (target: string) => string | undefined {
+export function moduleResolver(files: Iterable<string>): (target: string, importer: string) => string | undefined {
   const exact = new Set(files);
-  const byName = new Map<string, { file: string; rank: number }>();
+  const byName = new Map(MODULES.map(language => [language, new Map<string, { file: string; rank: number }>()]));
   for (const file of exact) {
-    for (const [name, rank] of moduleNames(file)) {
-      const other = byName.get(name);
-      if (!other || rank < other.rank) byName.set(name, { file, rank });
+    const language = languageOf(file);
+    if (!language) continue;
+    const names = byName.get(language)!;
+    for (const [name, rank] of moduleNames(file, language)) {
+      const other = names.get(name);
+      if (!other || rank < other.rank) names.set(name, { file, rank });
     }
   }
-  return target => exact.has(target) ? target
-    : (byName.get(target) ?? byName.get(target.replace(/\.[cm]?jsx?$/, "")))?.file;
+  return (target, importer) => {
+    if (exact.has(target)) return target;
+    const language = languageOf(importer);
+    const names = language && byName.get(language)!;
+    if (!names) return undefined;
+    const name = target.replace(/(?<=.)\/$/, "");
+    if (language.folder !== "__init__") return (names.get(name) ?? names.get(name.replace(/\.[cm]?jsx?$/, "")))?.file;
+    // Python looks beside a script first, but not beside a module of a package.
+    // Projects that keep their code in src/ import it without saying so.
+    const folder = path.posix.dirname(importer);
+    const beside = exact.has(path.posix.join(folder, "__init__.py")) ? undefined : names.get(path.posix.join(folder, name));
+    return (beside ?? names.get(name) ?? names.get(path.posix.join("src", name)))?.file;
+  };
 }
 
 export class CodeGraph {

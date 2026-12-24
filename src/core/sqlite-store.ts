@@ -732,6 +732,7 @@ export class SqliteStore {
 
   removeByPath(filePath: string): number {
     this.removeGraphEdgesByPath(filePath);
+    this.deleteFileStmt.run(filePath); // also for a file without chunks, such as an empty one
     const rows = this.deleteByPathStmt.all(filePath) as { rowid: number }[];
     if (!rows.length) return 0;
     const tx = this.db.transaction((items: { rowid: number }[]) => {
@@ -740,7 +741,6 @@ export class SqliteStore {
         this.deleteFtsStmt.run(BigInt(r.rowid));
       }
       this.db.prepare("DELETE FROM chunks WHERE path = ?").run(filePath);
-      this.deleteFileStmt.run(filePath);
     });
     tx(rows);
     return rows.length;
@@ -940,17 +940,27 @@ export class SqliteStore {
   /**
    * Points import edges at the files they mean. Extraction sees one file at a
    * time, so it can only record `./b` as "src/b", which no lookup by path finds.
+   * That name is kept: when files come, go or are renamed, the edge has to
+   * follow, and the file that has the import is not read again for it.
    */
   resolveGraphTargets(): void {
     const resolve = moduleResolver([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
-    const targets = this.db.prepare("SELECT DISTINCT target_path AS p FROM graph_edges").all() as { p: string }[];
-    const update = this.db.prepare("UPDATE graph_edges SET target_path = ? WHERE target_path = ?");
     this.db.transaction(() => {
-      for (const { p } of targets) {
-        const file = resolve(p);
-        if (file && file !== p) update.run(file, p);
+      const columns = this.db.pragma("table_info(graph_edges)") as { name: string }[];
+      if (!columns.some(c => c.name === "import_path")) this.db.exec("ALTER TABLE graph_edges ADD COLUMN import_path TEXT");
+      const edges = this.db.prepare(`
+        SELECT DISTINCT source_path AS source, target_path AS target, COALESCE(import_path, target_path) AS name
+        FROM graph_edges WHERE target_path != source_path OR import_path IS NOT NULL
+      `).all() as { source: string; target: string; name: string }[];
+      const update = this.db.prepare(`
+        UPDATE graph_edges SET target_path = @file, import_path = @name
+        WHERE source_path = @source AND target_path = @target AND COALESCE(import_path, target_path) = @name
+      `);
+      for (const { source, target, name } of edges) {
+        const file = resolve(name, source) ?? name;
+        if (file !== target) update.run({ file, name, source, target });
       }
-    })();
+    }).immediate();
   }
 
   getGraphEdgesFrom(path: string, symbol?: string, kinds?: EdgeKind[]): GraphEdge[] {

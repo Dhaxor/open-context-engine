@@ -144,8 +144,9 @@ export class HybridRetriever {
     if (!(opts.expandSymbols ?? this.search.expandSymbols ?? true)) {
       return { results: trimmed, reasons: new Map<string, string>() };
     }
-    if (this.graphExpander) return this.graphExpander.expand(trimmed, query);
-    return this.expandResults(trimmed, query);
+    const { results, reasons } = this.graphExpander ? this.graphExpander.expand(trimmed, query) : this.expandResults(trimmed, query);
+    const { pathPrefix } = opts;
+    return { results: pathPrefix ? results.filter(r => r.chunk.path.startsWith(pathPrefix)) : results, reasons };
   }
 
   /**
@@ -460,7 +461,7 @@ export function resolveRelativeImportPaths(fromPath: string, specs: string[], in
   const out: string[] = [];
   for (const spec of specs) {
     const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
-    const file = resolve(base);
+    const file = resolve(base, fromPath);
     if (file && !out.includes(file)) out.push(file);
   }
   return out;

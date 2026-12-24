@@ -50,6 +50,25 @@ describe("AST graph: TypeScript", () => {
     expect(exports.some(e => e.sourceSymbol === "ns")).toBe(true);
   });
 
+  it.each([
+    ["export default function run() {}", "run"],
+    ["export default class Run {}", "Run"],
+    ["const run = () => 1;\nexport default run;", "run"],
+    ["function run() {}\nmodule.exports = run;", "run"],
+    ["export default () => 1;", undefined],
+    ["module.exports = { run };", undefined],
+  ])("names the default export of %j", async (contents, name) => {
+    const { edges } = await extract({ path: "a.js", contents });
+    expect(edgesOfKind(edges, "exports").find(e => e.sourceSymbol === "default")?.targetSymbol).toBe(name);
+  });
+
+  it("names what a require or a dynamic import gives", async () => {
+    const { edges } = await extract({ path: "a.js", contents: 'const b = require("./b");\nconst { c, d: e } = await import("./f");\nrequire("./g").run();' });
+    expect(edgesOfKind(edges, "imports").map(i => [i.sourceSymbol, i.targetPath, i.targetSymbol])).toEqual([
+      ["b", "b", undefined], [undefined, "f", undefined], ["c", "f", "c"], ["e", "f", "d"], [undefined, "g", undefined],
+    ]);
+  });
+
   it("does NOT emit a phantom calls edge for a type-only import", async () => {
     const file: File = {
       path: "src/a.ts",

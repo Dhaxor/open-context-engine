@@ -30,7 +30,7 @@ Whether you're building a coding assistant, automating PR reviews, or just want 
 | 🏠 **Fully-Local Embeddings** | One optional npm package runs an ONNX embedding model in-process: no API key, no server, model cached on disk. Ollama works too, and Voyage gives the best code retrieval. |
 | 🔗 **Symbol Expansion** | Automatically resolves identifiers in search results, pulling in definitions of functions, classes, and types referenced in snippets. |
 | 🎯 **Optional Re-ranking** | Plug in Voyage or Cohere re-rankers to boost result quality for complex queries. |
-| 🕸️ **Code Graph** | A tree-sitter AST pass extracts import/call/definition edges into a queryable graph; top search results are graph-expanded so callers and callees ride along. |
+| 🕸️ **Code Graph** | A tree-sitter AST pass extracts import/call/definition edges into a queryable graph; top search results are graph-expanded so callers and callees ride along (TypeScript, JavaScript and Python). |
 | 🔭 **Trace** | The agent workspace in your browser, terminal, or desktop: an evidence rail showing what is in the model's context (ranked, pinnable, evictable), checkpoint rewind, approvals with a blast-radius score, watchable sub-agents, and parallel sessions in isolated git worktrees you can review and land. |
 | 🤖 **Agent Harness** | A full tool-use agent with codebase retrieval, file editing, shell execution, and web search — plus parallel read-only tool execution, pre/post tool-call hooks, token-usage accounting, session export/import, model routing, and cross-session memory. |
 | 🔌 **MCP Native** | Exposes retrieval, file, and symbol tools through the Model Context Protocol over stdio or **Streamable HTTP** (shared endpoint with bearer auth). Works with Claude Desktop, Cursor, and any MCP-compatible client. |
@@ -572,7 +572,7 @@ extension/                  # VS Code extension (chat, edit review, health)
 4. **Query**: Your natural language query is embedded and searched simultaneously via vector similarity and BM25.
 5. **Fusion**: Results are fused with Reciprocal Rank Fusion, then boosted by symbol-name matches, your editor context (active file, open tabs), and git recency.
 6. **Re-ranking** (optional): Top candidates are re-scored by a dedicated re-ranker for higher precision.
-7. **Graph Expansion**: Top results are expanded along the code graph — callers, callees, and referenced definitions ride along so the LLM sees the full picture.
+7. **Graph Expansion**: Top results are expanded along the code graph — callers, callees, and referenced definitions ride along so the LLM sees the full picture. It follows relative imports in TypeScript and JavaScript and the project's own modules in Python, not path aliases (`@/lib/x`) or other languages yet.
 
 Without an embedding provider, or if `sqlite-vec` can't load on your platform, steps 2 and 4's vector half are skipped and the engine runs **keyword-only (BM25)** — weaker on conceptual matches, but everything keeps working and `getStatus()` / the CLI / the extension all surface the mode.
 

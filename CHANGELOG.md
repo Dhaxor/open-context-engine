@@ -42,7 +42,10 @@
 
 - **Callers and callees come with the results.** Import links were stored
   without a file extension and matched no file, so graph expansion added
-  nothing. Existing indexes are repaired on the next `oce index`.
+  nothing. It follows relative imports in TypeScript and JavaScript, `require`
+  too, and imports of the project's own modules in Python. Path aliases such as
+  `@/lib/x`, and imports in other languages, are not followed yet. Existing
+  indexes are repaired on the next index run.
 - When a query cannot be embedded (no network, Ollama stopped), search answers
   from keywords and says so.
 - An index run that is stopped, or whose provider goes down, no longer leaves
@@ -69,7 +72,7 @@
 - `oce setup --global` saves for all projects. `--route` uses your configured
   address. `OLLAMA_BASE_URL` applies to the agent.
 - `push-index` reports files that failed, replaces the artifact in one step and
-  keeps who can read it. `s3://` is refused with the way that works. Artifacts a
+  keeps its owner, group and mode. `s3://` is refused with the way that works. Artifacts a
   machine cannot use are refused before they replace its index.
 - The index no longer shows up in `git status`.
 - The GitHub Action works without extra setup: it indexes for keyword search.
