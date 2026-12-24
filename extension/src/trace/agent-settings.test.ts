@@ -342,6 +342,44 @@ describe("whose key goes to openContext.llm.baseUrl", () => {
         expect((await readAgentSettings()).apiKey).toBe("none");
     });
 
+    /** One key saved by 0.9.0, in SecretStorage or in the settings, and Ollama behind a gateway. */
+    const oldKeyAndGateway = async (where: string, url: string) => {
+        change({ "llm.provider": "ollama", "llm.model": "qwen3", "llm.baseUrl": url, ...(where === "settings" ? { "llm.apiKey": "gateway-key" } : {}) });
+        svc.bindExtensionContext({
+            secrets: { get: async (k: string) => (where === "secrets" && k === "openContext.llm.apiKey" ? "gateway-key" : undefined) },
+            globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
+        } as any);
+        await svc.noteKeyOwners();
+    };
+
+    it.each(["secrets", "settings"])("names the old key from the %s again after a no, because a yes sends it", async where => {
+        await oldKeyAndGateway(where, PROXY);
+        await answer("Use Ollama Directly");
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: undefined, apiKey: "none" });
+        vscode.window._messages.length = 0;
+        await answer("Use This Address");
+        expect(messages()).toEqual([expect.stringContaining("Should your saved API key, messages and code go there?")]);
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: PROXY, apiKey: "gateway-key" });
+    });
+
+    it("asks only about the old key where Ollama is anyway, and again as long as there is one", async () => {
+        vi.stubEnv("OLLAMA_BASE_URL", "https://ollama.corp.test");
+        const url = "https://ollama.corp.test/v1";
+        await oldKeyAndGateway("secrets", url);
+        await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "llm-address", message: expect.stringMatching(/saved API key could be meant for another provider, so nothing was sent.*whether the key goes there/) } });
+        const question = "Should your saved API key go there too?";
+        await answer("Do Not Send It");
+        // Messages and code go there with either answer, so it does not say anything else.
+        expect(vscode.window._messages).toEqual([expect.objectContaining({ message: expect.stringContaining(question), actions: ["Send the Key", "Do Not Send It"] })]);
+        expect(messages()[0]).not.toContain("messages and code");
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: url, apiKey: "none" });
+        vscode.window._messages.length = 0;
+        await answer("Send the Key");
+        expect(messages()).toEqual([expect.stringContaining(question)]);
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: url, apiKey: "gateway-key" });
+        vi.unstubAllEnvs();
+    });
+
     it("does not ask about something that is no address", async () => {
         vi.useFakeTimers();
         vscode.window.state.focused = true;

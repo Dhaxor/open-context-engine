@@ -9,7 +9,9 @@ const created: any[] = [];
 let semanticIndexOnDisk = false;
 /** A folder with files, but no index yet. */
 let indexIsEmpty = false;
-vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1; const ctx = { config, incrementalIndex: vi.fn(async () => { indexedFiles = 1; return { indexedFiles: 1, totalChunks: 2 }; }), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main", wasReplaced: () => false }), getChunkCount: () => indexedFiles * 2, getIndexHealth: () => ({ state: indexedFiles ? "ready" : "empty", failedFiles: 0, ran: false }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), addFiles: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 1 })), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
+/** An index that lacks the code between functions. */
+let madeByOlderVersion = false;
+vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1, ran = false; const run = async () => { indexedFiles = 1; ran = true; return { indexedFiles: 1, totalChunks: 2 }; }; const ctx = { config, incrementalIndex: vi.fn(run), indexWorkspace: vi.fn(run), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main", wasReplaced: () => false, areChunksCurrent: () => !madeByOlderVersion }), getChunkCount: () => indexedFiles * 2, getIndexHealth: () => ({ state: indexedFiles ? "ready" : "empty", failedFiles: 0, ran }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), addFiles: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 1 })), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
 vi.mock("../../../src/core/file-watcher", () => ({ FileWatcher: class { constructor(public ctx: any, public config: any) {} start = vi.fn(async () => {}); stop = vi.fn(async () => {}); } }));
 vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructor(public max: number) {} collectStats = vi.fn(async () => ({ includedFiles: 1 })); } }));
 // The real check imports @huggingface/transformers, which this repository has as
@@ -21,9 +23,9 @@ import { ContextService } from "./ContextService";
 import { SqliteStore } from "../../../src/core/sqlite-store";
 import { checkLocalEmbeddings, checkOllama } from "./open-index";
 
-function extCtx() { const state = new Map<string, any>(); const secrets = new Map<string, string>(); return { subscriptions: [], globalState: { get: (k: string) => state.get(k), update: async (k: string, v: any) => v === undefined ? state.delete(k) : state.set(k, v) }, secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => secrets.set(k, v), delete: async (k: string) => secrets.delete(k) } } as any; }
+function extCtx() { const memory = () => { const state = new Map<string, any>(); return { get: (k: string) => state.get(k), update: async (k: string, v: any) => v === undefined ? state.delete(k) : state.set(k, v) }; }; const secrets = new Map<string, string>(); return { subscriptions: [], globalState: memory(), workspaceState: memory(), secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => secrets.set(k, v), delete: async (k: string) => secrets.delete(k) } } as any; }
 
-beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexIsEmpty = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
+beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexIsEmpty = false; madeByOlderVersion = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
 
 describe("ContextService", () => {
   it("builds workspace config from VS Code settings and secret storage", async () => {
@@ -231,6 +233,22 @@ describe("a window that indexes only when asked", () => {
     await svc.clearIndexWorkspaceRoot();
     vscode.workspace._config.set("indexOnStartup", true);
     expect((await svc.getStatus()).searchMode).toBe("hybrid");
+  });
+});
+
+describe("an index run that the user asks for", () => {
+  it.each([
+    ["goes over every file of an index that an older version made", true, false, true, "indexWorkspace"],
+    ["looks only at what changed in one that has it all", true, false, false, "incrementalIndex"],
+    // A run that failed for some files would otherwise start from nothing again.
+    ["fills an empty one step by step", true, true, true, "incrementalIndex"],
+    ["does what a run of the extension's own does not", false, false, true, "incrementalIndex"],
+  ] as const)("%s", async (_, asked, empty, old, how) => {
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"))) }];
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx());
+    indexIsEmpty = empty; madeByOlderVersion = old;
+    await svc.indexWorkspace(undefined, undefined, asked);
+    for (const run of ["indexWorkspace", "incrementalIndex"]) expect(created[0][run]).toHaveBeenCalledTimes(run === how ? 1 : 0);
   });
 });
 
@@ -458,6 +476,29 @@ describe("a key belongs to one provider", () => {
     // One saved for Ollama itself is another matter.
     await svc.setLLMApiKey("for-ollama", "ollama");
     expect(await svc.getLLMApiKey("ollama")).toBe("for-ollama");
+  });
+
+  it.each(["gsk_groq123", "sk-litellm-master"])("gives %s to nobody when Ollama on this machine is selected", async key => {
+    // One in SecretStorage, or in the settings.
+    for (const [settings, secrets] of [[[], { "openContext.llm.apiKey": key }], [[["llm.apiKey", key]], {}]] as [[string, any][], Record<string, string>][]) {
+      const { svc } = user([["llm.provider", "ollama"], ...settings], secrets);
+      await svc.noteKeyOwners();
+      for (const provider of ["openai", "anthropic", "google", "custom"]) {
+        vscode.workspace._config.set("llm.provider", provider);
+        await svc.noteKeyOwners();
+        expect(await svc.hasLLMApiKey(provider)).toBe(false);
+      }
+    }
+  });
+
+  it.each(["ollama", "local"])("gives an embedding key that says nothing to nobody when %s is selected", async provider => {
+    const { svc } = user([["embedding.provider", provider]], { "openContext.embedding.apiKey": "some-key" });
+    await svc.noteKeyOwners();
+    for (const other of ["voyage", "openai"]) {
+      vscode.workspace._config.set("embedding.provider", other);
+      await svc.noteKeyOwners();
+      expect(await svc.hasEmbeddingApiKey()).toBe(false);
+    }
   });
 
   it("notes the owner of a key as soon as it is put in the settings", async () => {

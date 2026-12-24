@@ -349,14 +349,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     context.subscriptions.push(
         vscode.commands.registerCommand("openContext.indexWorkspace", async (by?: unknown) => {
+            const asked = by !== SCHEDULED;
             await runIndex("Indexing workspace...", async (progress, token, rebase) => {
-                if (await svc.closeForSemanticRun(by !== SCHEDULED)) {
+                if (await svc.closeForSemanticRun(asked)) {
                     rebase();
                     await restartWatching();
                 }
                 return svc.indexWorkspace((status, current, total) => {
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
-                }, token);
+                }, token, asked);
             });
         }),
 

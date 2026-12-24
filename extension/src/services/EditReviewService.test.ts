@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 import { EditReviewService } from "./EditReviewService";
 
 const index = { added: [] as any[], removed: [] as any[], addFiles: vi.fn(async (f) => index.added.push(...f)), removeFromIndex: vi.fn(async (p) => index.removed.push(...p)) };
-vi.mock("./ContextService", () => ({ ContextService: { getInstance: () => ({ getContext: async () => index }) } }));
+vi.mock("./ContextService", () => ({ ContextService: { getInstance: () => ({ write: async (change: any) => change(index) }) } }));
 
 // undo/redo resolve the workspace root with realpath, so it must exist on every OS
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-review-"));
