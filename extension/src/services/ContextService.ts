@@ -8,7 +8,7 @@ import { classifyNativeBindingError, diagnosisOneLiner } from "../../../src/core
 import { OpenContextConfig, EmbeddingConfig, IndexingResult, EMBEDDING_MODELS, SearchResult, FreshnessReport } from "../../../src/core/types";
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
-import { resolveEmbeddingModel } from "../shared/model-settings";
+import { resolveEmbeddingModel, userSetting } from "../shared/model-settings";
 import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
 import { checkLocalEmbeddings, openIndex } from "./open-index";
 
@@ -379,7 +379,7 @@ export class ContextService implements vscode.Disposable {
     }
 
     public async getLLMBaseUrl(): Promise<string> {
-        return vscode.workspace.getConfiguration("openContext").get<string>("llm.baseUrl", "");
+        return userSetting(vscode.workspace.getConfiguration("openContext"), "llm.baseUrl") ?? "";
     }
 
     public async setLLMBaseUrl(url: string): Promise<void> {
@@ -395,7 +395,7 @@ export class ContextService implements vscode.Disposable {
         if (!this._extContext) return undefined;
         const secret = await this._extContext.secrets.get("openContext.embedding.apiKey");
         if (secret) return secret;
-        const legacy = vscode.workspace.getConfiguration("openContext").get<string>("embedding.apiKey", "");
+        const legacy = userSetting(vscode.workspace.getConfiguration("openContext"), "embedding.apiKey");
         return legacy || undefined;
     }
 
@@ -407,7 +407,7 @@ export class ContextService implements vscode.Disposable {
         }
         const shared = await this._extContext.secrets.get("openContext.llm.apiKey");
         if (shared) return shared;
-        const legacy = vscode.workspace.getConfiguration("openContext").get<string>("llm.apiKey", "");
+        const legacy = userSetting(vscode.workspace.getConfiguration("openContext"), "llm.apiKey");
         return legacy || undefined;
     }
 

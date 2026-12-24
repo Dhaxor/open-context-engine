@@ -28,6 +28,24 @@ export function explicitSetting<T = string>(cfg: vscode.WorkspaceConfiguration, 
 }
 
 /**
+ * A setting as the user set it. The rest of the settings that say where the key
+ * goes or what may run come with the folder (.vscode/settings.json), which can
+ * be someone else's repository. Not scope "machine" in package.json: VS Code
+ * then also drops the value from the user's own settings in a WSL, SSH or
+ * container window, and the agent would go to the provider's default address
+ * instead of the user's proxy without a word.
+ */
+export function userSetting<T = string>(cfg: vscode.WorkspaceConfiguration, key: string): T | undefined {
+  return cfg.inspect<T>(key)?.globalValue ?? undefined;
+}
+
+/** What the folder set, if it set anything. */
+export function folderSetting<T = string>(cfg: vscode.WorkspaceConfiguration, key: string): T | undefined {
+  const i = cfg.inspect<T>(key);
+  return i?.workspaceFolderValue ?? i?.workspaceValue ?? undefined;
+}
+
+/**
  * The chat model: openContext.llm.model when the user set it, else the
  * provider's default. package.json contributes "gpt-5.4" as the setting's
  * default, so cfg.get() would pair any provider picked in settings.json with

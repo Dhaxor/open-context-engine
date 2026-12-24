@@ -21,7 +21,7 @@ import { ContextService } from "../services/ContextService";
 import { openIndex } from "../services/open-index";
 import type { EditReviewService, EditScope } from "../services/EditReviewService";
 import { VSCodeEditApplier } from "../services/VSCodeEditApplier";
-import { configuredApprovalMode, readAgentSettings, saveApprovalMode, SetupError, type AgentSettings } from "./agent-settings";
+import { configuredApprovalMode, readAgentSettings, saveApprovalMode, SetupError, shellSettings, type AgentSettings } from "./agent-settings";
 import { migrateLegacyChats } from "./legacy-history";
 import type { HistoryRow, HostState, McpStatusRow, MemoryKind, MemoryList, MemoryRow, SessionRow, SetupNeed } from "./protocol";
 
@@ -208,6 +208,7 @@ export class TraceHost implements vscode.Disposable {
         const active = this.registry?.activeId_();
         const meta = active ? this.registry?.get(active)?.meta() : undefined;
         const license = svc.getLicenseStatus() as { plan?: string; valid?: boolean };
+        const shell = shellSettings();
         return {
             setup: this.setupNeed,
             provider: meta?.provider ?? provider,
@@ -215,9 +216,9 @@ export class TraceHost implements vscode.Disposable {
             plan: license?.valid ? license.plan ?? "free" : "free",
             ...editorContext(svc.getIndexWorkspaceRoot()),
             parallel: this.parallel,
-            shellEnabled: cfg.get<boolean>("agent.shell.enabled", true),
-            shellSandbox: !cfg.get<boolean>("agent.shell.enabled", true) ? "off"
-                : !cfg.get<boolean>("agent.shell.sandbox", true) ? "none"
+            shellEnabled: shell.enabled,
+            shellSandbox: !shell.enabled ? "off"
+                : !shell.sandbox ? "none"
                 : detectSandboxKind(svc.getIndexWorkspaceRoot()),
             mcp: this.mcpStatus,
         };
@@ -616,6 +617,7 @@ export class TraceHost implements vscode.Disposable {
         if (settings.routing.enabled && (settings.provider === "openai" || settings.provider === "anthropic")) {
             router = new ModelRouter(defaultRoutingConfig(settings.provider, {
                 apiKey: settings.apiKey,
+                baseUrl: settings.baseUrl,
                 standardModel: settings.model,
                 fastModel: settings.routing.fastModel || undefined,
                 reasoningModel: settings.routing.reasoningModel || undefined,

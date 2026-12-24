@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { ContextService } from "../services/ContextService";
-import { defaultModelFor, resolveEmbeddingModel, resolveLLMModel } from "./model-settings";
+import { defaultModelFor, resolveEmbeddingModel, resolveLLMModel, userSetting } from "./model-settings";
 
 export { defaultModelFor, resolveEmbeddingModel, resolveLLMModel };
 
@@ -21,7 +21,7 @@ export async function buildConfigPayload(): Promise<OpenContextConfigPayload> {
   const cfg = vscode.workspace.getConfiguration("openContext");
   const provider = cfg.get<string>("llm.provider", "openai");
   const model = resolveLLMModel(cfg, provider, ContextService.getInstance().getLLMSelection());
-  const baseUrl = cfg.get<string>("llm.baseUrl", "");
+  const baseUrl = userSetting(cfg, "llm.baseUrl") ?? "";
   const embeddingProvider = cfg.get<string>("embedding.provider", "voyage");
   const embeddingModel = resolveEmbeddingModel(cfg, embeddingProvider);
   const svc = ContextService.getInstance();

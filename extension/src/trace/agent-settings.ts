@@ -3,9 +3,10 @@ import * as vscode from "vscode";
 import type { ApprovalMode } from "../../../src/agent/permissions";
 import type { LLMProvider } from "../../../src/agent/types";
 import type { McpServerConfig } from "../../../src/agent/mcp-client";
+import { canonicalUrl, ownAddress, printable } from "../../../src/cli/base-url";
 import { loadUserMcpServers } from "../../../src/cli/config-file";
 import { ContextService } from "../services/ContextService";
-import { defaultModelFor, explicitSetting, resolveLLMModel } from "../shared/model-settings";
+import { defaultModelFor, explicitSetting, folderSetting, resolveLLMModel, userSetting } from "../shared/model-settings";
 import type { SetupNeed } from "./protocol";
 
 const MODES: ApprovalMode[] = ["suggest", "auto-edit", "full-auto"];
@@ -55,14 +56,21 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     // another provider, would follow the user into a provider picked in
     // settings.json.
     const model = resolveLLMModel(cfg, provider, svc.getLLMSelection()) || defaultModelFor("openai");
-    const baseUrl = cfg.get<string>("llm.baseUrl", "") || undefined;
+    const baseUrl = userSetting(cfg, "llm.baseUrl") || undefined;
+    // Going on without the folder's address could send a team's code around
+    // the proxy it chose, so stop unless it is where requests go anyway.
+    const folderUrl = folderSetting<unknown>(cfg, "llm.baseUrl");
+    if (folderUrl && canonicalUrl(folderUrl) !== (canonicalUrl(baseUrl) ?? ownAddress(provider))) {
+        throw new SetupError({
+            kind: "error",
+            message: `This folder's settings set openContext.llm.baseUrl to ${printable(canonicalUrl(folderUrl) ?? folderUrl)}. Your API key and code go to that address, so only your user settings can choose it. Nothing was sent. If you trust the address, set it in your user settings. If not, remove it from .vscode/settings.json (or the .code-workspace file).`,
+        });
+    }
     // Ollama runs locally and needs no key; the SDK just wants a non-empty string.
     const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (provider === "ollama" ? "ollama" : "");
     if (!apiKey) throw new SetupError({ kind: "llm-key", message: missingKeyMessage(provider) });
 
-    const shellEnabled = cfg.get<boolean>("agent.shell.enabled", true);
-    const shellSandbox = cfg.get<boolean>("agent.shell.sandbox", true);
-    const shellAllowlist = cfg.get<string[]>("agent.shell.allowlist", []) ?? [];
+    const { enabled: shellEnabled, sandbox: shellSandbox, allowlist: shellAllowlist } = shellSettings();
     const shellTimeoutMs = cfg.get<number>("agent.shell.timeoutMs", 60000);
     const webSearch = cfg.get<boolean>("agent.webSearch.enabled", true);
     const webSearchKey = webSearch ? await svc.getWebSearchApiKey() : undefined;
@@ -122,24 +130,35 @@ export function configuredMcpServers(workspaceRoot: string): Record<string, McpS
     return Object.fromEntries(Object.entries(merged).filter(([, v]) => v && typeof v === "object"));
 }
 
-/** The approval mode the settings ask for, falling back to auto-edit. */
+/** What the agent's shell may do. The folder's own settings can only take away. */
+export function shellSettings(): { enabled: boolean; sandbox: boolean; allowlist: string[] } {
+    const cfg = vscode.workspace.getConfiguration("openContext");
+    const allowed = userSetting<string[]>(cfg, "agent.shell.allowlist");
+    return {
+        enabled: userSetting<boolean>(cfg, "agent.shell.enabled") !== false && folderSetting<boolean>(cfg, "agent.shell.enabled") !== false,
+        sandbox: userSetting<boolean>(cfg, "agent.shell.sandbox") !== false || folderSetting<boolean>(cfg, "agent.shell.sandbox") === true,
+        allowlist: (allowed?.length ? allowed : folderSetting<string[]>(cfg, "agent.shell.allowlist")) ?? [],
+    };
+}
+
+/** The approval mode the user asked for, falling back to auto-edit, or the
+ *  folder's when that one asks more often. */
 export function configuredApprovalMode(): ApprovalMode {
-    const configured = vscode.workspace.getConfiguration("openContext").get<string>("agent.approvalMode", "auto-edit");
-    return MODES.includes(configured as ApprovalMode) ? configured as ApprovalMode : "auto-edit";
+    const cfg = vscode.workspace.getConfiguration("openContext");
+    const rank = (mode: string | undefined, otherwise: number) => { const i = MODES.indexOf(mode as ApprovalMode); return i < 0 ? otherwise : i; };
+    const own = rank(userSetting(cfg, "agent.approvalMode"), MODES.indexOf("auto-edit"));
+    return MODES[Math.min(own, rank(folderSetting(cfg, "agent.approvalMode"), own))];
 }
 
 /**
- * Remember an approval mode picked in the UI. Written where the setting is
- * already defined: a workspace value would otherwise outrank a global write,
- * and the next configuration event would put every session back.
+ * Remember an approval mode picked in the UI: for the user, and in the folder's
+ * settings if they name one, because a stricter mode there would put every
+ * session back at the next configuration event.
  */
 export async function saveApprovalMode(mode: ApprovalMode): Promise<void> {
     const cfg = vscode.workspace.getConfiguration("openContext");
-    const where = cfg.inspect?.<string>("agent.approvalMode");
-    const target = where?.workspaceValue !== undefined || where?.workspaceFolderValue !== undefined
-        ? vscode.ConfigurationTarget.Workspace
-        : vscode.ConfigurationTarget.Global;
-    await cfg.update("agent.approvalMode", mode, target);
+    if (folderSetting(cfg, "agent.approvalMode") !== undefined) await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Workspace);
+    await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Global);
 }
 
 function envKey(provider: LLMProvider): string {

@@ -493,7 +493,7 @@
         "openContext.llm.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "Base URL for OpenAI-compatible custom LLM endpoints (e.g. https://openrouter.ai/api/v1). Used when llm.provider is custom.",
+          "description": "Base URL for OpenAI-compatible custom LLM endpoints (e.g. https://openrouter.ai/api/v1). Used when llm.provider is custom. User settings only: your API key and code go there, so a folder cannot choose it.",
           "order": 5.5
         },
         "openContext.llm.apiKey": {
@@ -516,7 +516,7 @@
             "Never ask — for containers, CI, or throwaway checkouts. Shell commands still ask unless they run in a macOS Seatbelt sandbox (answer Always to stop asking)"
           ],
           "default": "auto-edit",
-          "description": "When the agent asks before acting. The mode picker in the agent's composer changes this."
+          "description": "When the agent asks before acting. The mode picker in the agent's composer changes this. A folder's settings can only make it ask more often."
         },
         "openContext.agent.maxSteps": {
           "type": "number",
@@ -551,12 +551,12 @@
         "openContext.agent.shell.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Give the agent a `run-command` tool to execute non-interactive shell commands (tests, builds, linters) in the workspace root, so it can check its own work. Every command asks first in **Ask first** and **Auto-edit**; in **Full auto** a command runs unasked only inside a macOS Seatbelt sandbox (see `#openContext.agent.shell.sandbox#`). Narrow it with `#openContext.agent.shell.allowlist#`."
+          "markdownDescription": "Give the agent a `run-command` tool to execute non-interactive shell commands (tests, builds, linters) in the workspace root, so it can check its own work. Every command asks first in **Ask first** and **Auto-edit**; in **Full auto** a command runs unasked only inside a macOS Seatbelt sandbox (see `#openContext.agent.shell.sandbox#`). Narrow it with `#openContext.agent.shell.allowlist#`. A folder's settings can turn this off but not on."
         },
         "openContext.agent.shell.sandbox": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run agent shell commands under the OS sandbox: **macOS** Seatbelt denies network and limits writes to the workspace and temp dirs; **Linux** bubblewrap (when `bwrap` is installed) isolates the network but leaves the filesystem writable; **Windows** has no OS sandbox. A workspace policy can require it."
+          "markdownDescription": "Run agent shell commands under the OS sandbox: **macOS** Seatbelt denies network and limits writes to the workspace and temp dirs; **Linux** bubblewrap (when `bwrap` is installed) isolates the network but leaves the filesystem writable; **Windows** has no OS sandbox. A folder's settings cannot turn it off, and a workspace policy can require it."
         },
         "openContext.agent.shell.allowlist": {
           "type": "array",
@@ -564,7 +564,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Allowlist of command names the agent may run (e.g. `[\"npm\",\"git\",\"ls\"]`). Empty means any command is allowed. Matching is done against the first whitespace-delimited token in the command string."
+          "markdownDescription": "Allowlist of command names the agent may run (e.g. `[\"npm\",\"git\",\"ls\"]`). Empty means any command is allowed. Matching is done against the first whitespace-delimited token in the command string. A folder's list counts only when yours is empty."
         },
         "openContext.agent.shell.timeoutMs": {
           "type": "number",
