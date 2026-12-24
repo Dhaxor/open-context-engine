@@ -96,6 +96,14 @@ export class OpenContext {
       const violation = checkEmbeddingPolicy(ctx.policy, ctx.embeddingConfig.provider);
       if (violation) throw new Error(violation);
     }
+    const storePath = config.storePath || defaultStorePath(config.workspaceRoot);
+    ctx.storePath = storePath;
+    if (!ctx.embeddingConfig.dimension && !config.embedder) {
+      // An index this model built knows its vector length, so opening it does
+      // not need the model, which may not be running.
+      const built = readStoreIdentity(storePath);
+      if (built?.dimension && built.provider === ctx.embeddingConfig.provider && built.model === ctx.embeddingConfig.model) ctx.embeddingConfig.dimension = built.dimension;
+    }
     ctx.embedder = config.embedder ?? createEmbeddingProvider(ctx.embeddingConfig);
     ctx.reranker = createReranker(config.reranker);
     const maxChunkChars = ctx.getMaxChunkChars();
@@ -105,8 +113,6 @@ export class OpenContext {
     ctx.chunkCfg = { maxChunkChars, chunkSize: config.chunkSize, chunkOverlap: config.chunkOverlap };
     ctx.embedCache = config.embedCache ? new EmbedCache(typeof config.embedCache === "string" ? config.embedCache : undefined) : null;
     ctx.fileFilter = new FileFilter(config.maxFileSize, ctx.policy?.ignore);
-    const storePath = config.storePath || defaultStorePath(config.workspaceRoot);
-    ctx.storePath = storePath;
     const embeddingModel = `${ctx.embeddingConfig.provider}:${config.embedder ? config.embedder.getModel() : ctx.embeddingConfig.model}`;
     // Provider "none" IS a keyword-only choice, even from a library caller that
     // did not also set keywordOnly.

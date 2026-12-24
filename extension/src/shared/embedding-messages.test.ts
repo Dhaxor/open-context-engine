@@ -71,6 +71,7 @@ describe("explainEmbeddingError", () => {
   it("turns Ollama's setup failures into the step that is missing", () => {
     const explain = (m: string) => explainEmbeddingError(m, "ollama", "nomic-embed-text");
     expect(explain("Embedding provider unavailable (3 consecutive batch failures). Last error: fetch failed")).toContain("Ollama is not answering");
+    expect(explain("Ollama is not running at http://localhost:11434")).toContain("Ollama is not answering");
     expect(explain('HTTP 404: {"error":"model \\"nomic-embed-text\\" not found, try pulling it first"}')).toContain('Run "ollama pull nomic-embed-text"');
     expect(explain("something else")).toBe("something else");
     expect(explainEmbeddingError("fetch failed", "voyage", "voyage-code-3")).toBe("fetch failed");

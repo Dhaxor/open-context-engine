@@ -38,12 +38,23 @@ describe("a model whose vector length is not known", () => {
     await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
     cleanup.push(() => server.close());
     const baseUrl = `http://127.0.0.1:${(server.address() as any).port}`;
-    const context = await OpenContext.create({ workspaceRoot: workspace(), embedding: { provider: "ollama", model: "my-model", baseUrl, dimension: 0, batchSize: 8 } });
+    const config = { workspaceRoot: workspace(), embedding: { provider: "ollama", model: "my-model", baseUrl, dimension: 0, batchSize: 8 } } as const;
+    const context = await OpenContext.create(config);
     cleanup.push(() => context.close());
     expect((context as any).embedder.getDimension()).toBe(5);
     await context.indexWorkspace();
     expect(context.getIndexHealth().state).toBe("ready");
     expect(context.getChunkCount()).toBeGreaterThan(0);
+
+    // Later the server is off. Its index still opens, and answers from words at once.
+    context.close(); server.closeAllConnections(); await new Promise(r => server.close(r));
+    const start = Date.now();
+    const reopened = await OpenContext.create(config);
+    cleanup.push(() => reopened.close());
+    const { finalResults, keywordOnlyReason } = await reopened.searchDebug("alpha");
+    expect(finalResults.map(r => r.chunk.path)).toEqual(["a.ts"]);
+    expect(keywordOnlyReason).toBe(`Ollama is not running at ${baseUrl}`);
+    expect(Date.now() - start).toBeLessThan(3000);
   });
   it("does not clear an index for a model that returns another length than expected", async () => {
     const workspaceRoot = workspace();

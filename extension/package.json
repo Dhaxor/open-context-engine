@@ -516,7 +516,7 @@
             "Never ask — for containers, CI, or throwaway checkouts. Shell commands still ask unless they run in a macOS Seatbelt sandbox (answer Always to stop asking)"
           ],
           "default": "auto-edit",
-          "description": "When the agent asks before acting. The mode picker in the agent's composer changes this. A folder's settings can only make it ask more often."
+          "description": "When the agent asks before acting. The mode picker in the agent's composer overrides this for the open folder, until you change this setting. A folder's settings can only make it ask more often."
         },
         "openContext.agent.maxSteps": {
           "type": "number",
@@ -546,7 +546,7 @@
         "openContext.agent.allowEdits": {
           "type": "boolean",
           "default": true,
-          "description": "Give the agent tools to edit, create, and delete files in the workspace"
+          "description": "Give the agent tools to edit, create, and delete files in the workspace. A folder's settings can turn this off but not on."
         },
         "openContext.agent.shell.enabled": {
           "type": "boolean",

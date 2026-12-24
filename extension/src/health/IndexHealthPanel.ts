@@ -37,7 +37,7 @@ function render(r: IndexHealthReport): string {
         ]))}
         ${section("Embedding", rows([
             ["Provider", r.embedding.provider], ["Model", r.embedding.model], ["API key required", yn(r.embedding.apiKeyRequired)],
-            ["API key present", yn(r.embedding.apiKeyPresent)], ["Dimension", String(r.embedding.dimension)], ["Batch size", String(r.embedding.batchSize)],
+            ["API key present", yn(r.embedding.apiKeyPresent)], ["Dimension", r.embedding.dimension ? String(r.embedding.dimension) : "set by the model"], ["Batch size", String(r.embedding.batchSize)],
         ]))}
         ${section("Index Store", rows([
             ["Store directory", r.index.storeDir || "(none)"], ["Database", r.index.dbPath || "(none)"],

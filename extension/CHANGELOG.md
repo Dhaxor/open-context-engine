@@ -6,13 +6,35 @@
   `openContext.llm.baseUrl` and API keys in settings are read from your user
   settings only. If a folder names a different address, the agent stops and says
   so. A folder's settings can make approval mode and the shell settings
-  stricter, not looser.
+  stricter, not looser. The same goes for edits, web search and the audit log.
+- **Security: each provider has its own API key.** There was one key for all of
+  them, and after switching provider the old provider's key went to the new one.
+  The key you have stays with the provider selected when this version first
+  runs; add a key for any other provider you use.
+- **Security: `openContext.llm.baseUrl` is used for `custom` and for the provider
+  it was set for.** Switching from `custom` to `openai` used to send the OpenAI
+  key to the custom server. If the address was set for another provider, the
+  agent stops and says what to do. With `openai` selected, the address of another
+  built-in provider, such as openrouter.ai, is no longer accepted: choose
+  `custom` for it.
+- **An approval mode picked in the composer is for the open folder only.** It was
+  saved for every folder, so Full auto in a throwaway checkout carried over to
+  the next project. `openContext.agent.approvalMode` sets it everywhere.
 - **Security: on Windows, a program in the folder is not run** in place of the
   installed one, such as a `git.exe`.
 - **`local` embeddings without their package no longer leave an empty index.**
   Search works by keyword until the provider you choose has what it needs, and
   the notice says what that is. A folder indexed with embeddings can be searched
-  without that key: the index is kept, with a keyword index beside it.
+  without that key: the index is kept, with a keyword index beside it, and the
+  notice names the settings that open it again.
+- **Choosing Ollama before it runs no longer empties the index.** Search stays on
+  keywords and a notice says what to do; run **Open Context: Index Workspace**
+  once Ollama is ready. When Ollama stops later, a search answers from keywords
+  at once instead of after several seconds. Ollama models that the extension
+  does not list now work.
+- **A folder that was never indexed says so** instead of "No results found.".
+  Where only keyword search is available, the first search builds the index,
+  also with `openContext.indexOnStartup` off.
 - **The model list offers only current models.** New defaults: Claude Opus 5.6
   for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
   Until you set `openContext.agent.maxTokens`, models that think before

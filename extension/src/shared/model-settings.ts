@@ -32,7 +32,8 @@ export function explicitSetting<T = string>(cfg: vscode.WorkspaceConfiguration, 
 }
 
 /**
- * A setting as the user set it. The rest of the settings that say where the key
+ * A setting as the user set it, or as the remote machine's own settings do in a
+ * WSL, SSH or container window. The rest of the settings that say where the key
  * goes or what may run come with the folder (.vscode/settings.json), which can
  * be someone else's repository. Not scope "machine" in package.json: VS Code
  * then also drops the value from the user's own settings in a WSL, SSH or
@@ -107,7 +108,8 @@ export function embeddingConfigFor(provider: string, modelKey: string): Embeddin
     provider,
     // Registry keys may map to fully-qualified model ids (local ONNX models do).
     model: info?.model ?? modelKey,
-    dimension: info?.dimension ?? (provider === "openai" ? 1536 : provider === "voyage" ? 1024 : 768),
+    // 0: not known. The core asks a model that runs here for its own.
+    dimension: info?.dimension ?? (provider === "openai" ? 1536 : provider === "voyage" ? 1024 : 0),
     batchSize: info?.batchSize ?? (provider === "voyage" ? 32 : 100),
   } as EmbeddingConfig;
 }

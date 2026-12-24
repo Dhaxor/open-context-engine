@@ -14,7 +14,7 @@ export interface EmbeddingProvider {
   getModel(): string;
 }
 
-interface RetryOptions { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; }
+interface RetryOptions { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; giveUp?: (err: unknown) => boolean; }
 const DEFAULT_RETRY: RetryOptions = { maxAttempts: 5, baseDelayMs: 500, maxDelayMs: 15000 };
 const VOYAGE_MAX_BATCH_CHARS = 100_000;
 /** Hard ceiling on any single embedding HTTP round-trip — a hung socket must
@@ -44,7 +44,7 @@ async function retry<T>(label: string, fn: () => Promise<T>, opts: RetryOptions 
     catch (err: any) {
       lastErr = err;
       const status: number | undefined = err?.status ?? err?.response?.status;
-      const retryable = status === undefined || shouldRetryStatus(status);
+      const retryable = (status === undefined || shouldRetryStatus(status)) && !opts.giveUp?.(err);
       if (!retryable || attempt === opts.maxAttempts) break;
       const jitter = Math.random() * 0.3 + 0.85;
       let delay = Math.min(opts.maxDelayMs, opts.baseDelayMs * Math.pow(2, attempt - 1)) * jitter;
@@ -200,6 +200,11 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
   getModel(): string { return this.model; }
 }
 
+/** Nothing listens at the address. fetch() hides the reason in `cause`. */
+function isRefused(err: any): boolean {
+  return (err?.cause?.code ?? err?.code) === "ECONNREFUSED";
+}
+
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private baseUrl: string; private model: string; private dimension: number; private batchSize: number;
 
@@ -210,7 +215,10 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
     this.batchSize = config.batchSize || 64;
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], inputType: EmbeddingInputType = "document"): Promise<number[][]> {
+    // An index run can wait for Ollama to restart. A search has its keyword
+    // results ready, so it should not wait for a server that is not running.
+    const retries = inputType === "query" ? { ...DEFAULT_RETRY, giveUp: isRefused } : DEFAULT_RETRY;
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += this.batchSize) {
       const batch = texts.slice(i, i + this.batchSize);
@@ -218,7 +226,9 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         `${this.baseUrl}/api/embed`,
         {},
         { model: this.model, input: batch },
-      ));
+      ), retries).catch(err => {
+        throw isRefused(err) ? new Error(`Ollama is not running at ${this.baseUrl}`, { cause: err }) : err;
+      });
       if (!Array.isArray(json.embeddings)) throw new Error("Ollama: unexpected response shape (missing embeddings[])");
       out.push(...json.embeddings);
       if (!this.dimension) this.dimension = out[0]?.length ?? 0;
@@ -398,7 +408,8 @@ export class NullEmbeddingProvider implements EmbeddingProvider {
 
 /** Fails when the provider does not work, or not at the size the index gets. */
 export async function testEmbedding(embedder: EmbeddingProvider): Promise<void> {
-  const [vector] = await embedder.embed(["open context"], "document");
+  // As a query, which does not wait for an Ollama that is not running.
+  const [vector] = await embedder.embed(["open context"], "query");
   if (vector?.length !== embedder.getDimension()) {
     throw new Error(`${embedder.getModel()} returned ${vector?.length ?? 0} numbers per text where ${embedder.getDimension()} were expected.`);
   }

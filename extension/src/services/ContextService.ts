@@ -64,6 +64,10 @@ export interface IndexHealthReport {
     notes: string[];
 }
 
+function embeddingEnvKey(provider: string): string | undefined {
+    return provider === "voyage" ? process.env.VOYAGE_API_KEY : provider === "openai" ? process.env.OPENAI_API_KEY : undefined;
+}
+
 export class ContextService implements vscode.Disposable {
     private static _instance: ContextService;
     private _context: OpenContext | null = null;
@@ -94,6 +98,11 @@ export class ContextService implements vscode.Disposable {
 
     public bindExtensionContext(ctx: vscode.ExtensionContext): void {
         this._extContext = ctx;
+    }
+
+    /** What VS Code keeps for this folder, out of reach of the folder's own files. */
+    public get workspaceState(): vscode.Memento | undefined {
+        return this._extContext?.workspaceState;
     }
 
     public getIndexWorkspaceRoot(): string {
@@ -353,18 +362,28 @@ export class ContextService implements vscode.Disposable {
 
     private _filling: Promise<void> | null = null;
 
-    public async search(query: string): Promise<string> {
+    /** The index to search, or an error that says what to do when there is
+     *  nothing in it yet: "no results" would read as "no such code". */
+    private async filledIndex(): Promise<OpenContext> {
         const ctx = await this.searchable();
+        const { state, ran, reason } = ctx.getIndexHealth();
+        if (ctx.getChunkCount() || (ran && !reason)) return ctx;
+        if (state === "indexing") throw new Error("The index is still being built. Try again shortly.");
+        throw new Error(reason ? `The index is empty because indexing failed: ${reason}` : 'This folder is not indexed yet. Run "Open Context: Index Workspace" first.');
+    }
+
+    public async search(query: string): Promise<string> {
+        const ctx = await this.filledIndex();
         return ctx.search(query, undefined, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
     public async searchRaw(query: string, topK?: number): Promise<SearchResult[]> {
-        const ctx = await this.searchable();
+        const ctx = await this.filledIndex();
         return ctx.searchRaw(query, topK, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
     public async searchDebug(query: string, topK?: number): Promise<RetrievalDebugReport> {
-        const ctx = await this.searchable();
+        const ctx = await this.filledIndex();
         return ctx.searchDebug(query, topK, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
@@ -451,7 +470,13 @@ export class ContextService implements vscode.Disposable {
     /** The user's own choice first, so that a folder with another one does not decide whose key this is. */
     private selectedProvider(kind: "llm" | "embedding"): string {
         const cfg = vscode.workspace.getConfiguration("openContext");
-        return userSetting(cfg, `${kind}.provider`) ?? cfg.get<string>(`${kind}.provider`, kind === "llm" ? "openai" : "voyage");
+        const standard = kind === "llm" ? "openai" : "voyage";
+        const selected = userSetting(cfg, `${kind}.provider`);
+        if (selected) return selected;
+        // Ollama needs no key. If a folder could make one Ollama's, it would go
+        // to a local port that the folder's own containers may be listening on.
+        const inFolder = cfg.get<string>(`${kind}.provider`, standard);
+        return inFolder === "ollama" ? standard : inFolder;
     }
 
     private ownerOf(name: string, value: string, kind: "llm" | "embedding"): string {
@@ -595,7 +620,7 @@ export class ContextService implements vscode.Disposable {
         const provider = config?.embedding.provider ?? "voyage";
         let storeDir = config?.storePath || (workspaceRoot ? path.join(workspaceRoot, ".open-context") : "");
         const notes: string[] = [];
-        const embeddingKeyPresent = provider === "ollama" || provider === "local" || Boolean(await this.getEmbeddingApiKey());
+        const embeddingKeyPresent = provider === "ollama" || provider === "local" || Boolean(await this.getEmbeddingApiKey() || embeddingEnvKey(provider));
         let contextReady = false, initializationError: string | undefined, indexedFiles: number | undefined, totalChunks: number | undefined, freshness: FreshnessReport | undefined, activeFile: IndexHealthReport["activeFile"];
         try {
             if (workspaceRoot) {
@@ -689,8 +714,7 @@ export class ContextService implements vscode.Disposable {
             return this._providerCheck.reason;
         }
         if (provider !== "voyage" && provider !== "openai") return undefined;
-        const envKey = provider === "voyage" ? process.env.VOYAGE_API_KEY : process.env.OPENAI_API_KEY;
-        return apiKey || envKey ? undefined : { kind: "no-key", provider };
+        return apiKey || embeddingEnvKey(provider) ? undefined : { kind: "no-key", provider };
     }
 
     /** Look again when Ollama was not usable: it may have been started since.

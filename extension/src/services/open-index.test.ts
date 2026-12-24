@@ -66,6 +66,8 @@ describe("checkOllama", () => {
     expect(await checkOllama(ollama)).toEqual({ kind: "ollama-off", model: "nomic-embed-text" });
     await answer(200, { embeddings: [Array(1024).fill(0.1)] });
     expect(await checkOllama(ollama)).toMatchObject({ kind: "ollama-failed", error: expect.stringContaining("1024") });
+    // One that this extension does not list may have any size.
+    expect(await checkOllama(embeddingConfigFor("ollama", "mxbai-embed-large"))).toBeUndefined();
   });
 });
 

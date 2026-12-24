@@ -9,7 +9,7 @@ const created: any[] = [];
 let semanticIndexOnDisk = false;
 /** A folder with files, but no index yet. */
 let indexIsEmpty = false;
-vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1; const ctx = { config, incrementalIndex: vi.fn(async () => { indexedFiles = 1; return { indexedFiles: 1, totalChunks: 2 }; }), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main" }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
+vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1; const ctx = { config, incrementalIndex: vi.fn(async () => { indexedFiles = 1; return { indexedFiles: 1, totalChunks: 2 }; }), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main" }), getChunkCount: () => indexedFiles * 2, getIndexHealth: () => ({ state: indexedFiles ? "ready" : "empty", failedFiles: 0, ran: false }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
 vi.mock("../../../src/core/file-watcher", () => ({ FileWatcher: class { constructor(public ctx: any, public config: any) {} start = vi.fn(async () => {}); stop = vi.fn(async () => {}); } }));
 vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructor(public max: number) {} collectStats = vi.fn(async () => ({ includedFiles: 1 })); } }));
 // The real check imports @huggingface/transformers, which this repository has as
@@ -133,7 +133,8 @@ describe("when the embedding provider can't be used", () => {
   it("never starts an index run that costs money because of a search", async () => {
     indexIsEmpty = true;
     const { svc } = open([], { "openContext.embedding.apiKey": "pa-test" });
-    await svc.searchRaw("a");
+    // "No results" would read as "no such code".
+    await expect(svc.searchRaw("a")).rejects.toThrow(/not indexed yet.*Index Workspace/);
     expect(created[0].incrementalIndex).not.toHaveBeenCalled();
   });
 

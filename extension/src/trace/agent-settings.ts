@@ -60,10 +60,13 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     // Going on without the folder's address could send a team's code around
     // the proxy it chose, so stop unless it is where requests go anyway.
     const folderUrl = folderSetting<unknown>(cfg, "llm.baseUrl");
-    if (folderUrl && canonicalUrl(folderUrl) !== (canonicalUrl(baseUrl) ?? ownAddress(provider))) {
+    const folderAddress = canonicalUrl(folderUrl);
+    if (folderUrl && (!folderAddress || folderAddress !== (canonicalUrl(baseUrl) ?? ownAddress(provider)))) {
+        // "https://api.openai.com@evil.test" is a server called evil.test.
+        const { username, host } = folderAddress ? new URL(folderAddress) : { username: "", host: "" };
         throw new SetupError({
             kind: "error",
-            message: `This folder's settings set openContext.llm.baseUrl to ${printable(canonicalUrl(folderUrl) ?? folderUrl)}. Your API key and code go to that address, so only your user settings can choose it. Nothing was sent. If you trust the address, set it in your user settings. If not, remove it from .vscode/settings.json (or the .code-workspace file).`,
+            message: `This folder's settings set openContext.llm.baseUrl to ${username ? `an address on the server ${host}` : printable(folderAddress ?? folderUrl)}. Your API key and code go to that address, so only your user settings can choose it. Nothing was sent. If you trust the address, set it in your user settings. If not, remove it from .vscode/settings.json (or the .code-workspace file).`,
         });
     }
     // Ollama runs locally and needs no key; the SDK just wants a non-empty string.
@@ -72,7 +75,7 @@ export async function readAgentSettings(): Promise<AgentSettings> {
 
     const { enabled: shellEnabled, sandbox: shellSandbox, allowlist: shellAllowlist } = shellSettings();
     const shellTimeoutMs = cfg.get<number>("agent.shell.timeoutMs", 60000);
-    const webSearch = cfg.get<boolean>("agent.webSearch.enabled", true);
+    const webSearch = allowed(cfg, "agent.webSearch.enabled");
     const webSearchKey = webSearch ? await svc.getWebSearchApiKey() : undefined;
     const routing = {
         enabled: cfg.get<boolean>("agent.routing.enabled", false),
@@ -88,9 +91,10 @@ export async function readAgentSettings(): Promise<AgentSettings> {
         maxToolResultChars: cfg.get<number>("agent.maxToolResultChars", 24000),
         maxRetries: cfg.get<number>("agent.maxRetries", 3),
     };
-    const includeEdits = cfg.get<boolean>("agent.allowEdits", true);
+    const includeEdits = allowed(cfg, "agent.allowEdits");
     const memory = cfg.get<boolean>("agent.memory.enabled", true);
-    const audit = cfg.get<boolean>("agent.audit.enabled", false);
+    // The other way round: a folder can ask for the log, not switch the user's off.
+    const audit = userSetting<boolean>(cfg, "agent.audit.enabled") === true || folderSetting<boolean>(cfg, "agent.audit.enabled") === true;
     const mode = configuredApprovalMode();
     const mcpServers = configuredMcpServers(svc.getIndexWorkspaceRoot());
     const mcpKey = Object.keys(mcpServers).length
@@ -130,35 +134,52 @@ export function configuredMcpServers(workspaceRoot: string): Record<string, McpS
     return Object.fromEntries(Object.entries(merged).filter(([, v]) => v && typeof v === "object"));
 }
 
+/** Whether something that is on by default is still on. The user and the folder
+ *  can each turn it off, and the folder cannot turn it back on. */
+function allowed(cfg: vscode.WorkspaceConfiguration, key: string): boolean {
+    return userSetting<boolean>(cfg, key) !== false && folderSetting<boolean>(cfg, key) !== false;
+}
+
 /** What the agent's shell may do. The folder's own settings can only take away. */
 export function shellSettings(): { enabled: boolean; sandbox: boolean; allowlist: string[] } {
     const cfg = vscode.workspace.getConfiguration("openContext");
-    const allowed = userSetting<string[]>(cfg, "agent.shell.allowlist");
+    const commands = userSetting<string[]>(cfg, "agent.shell.allowlist");
     return {
-        enabled: userSetting<boolean>(cfg, "agent.shell.enabled") !== false && folderSetting<boolean>(cfg, "agent.shell.enabled") !== false,
+        enabled: allowed(cfg, "agent.shell.enabled"),
         sandbox: userSetting<boolean>(cfg, "agent.shell.sandbox") !== false || folderSetting<boolean>(cfg, "agent.shell.sandbox") === true,
-        allowlist: (allowed?.length ? allowed : folderSetting<string[]>(cfg, "agent.shell.allowlist")) ?? [],
+        allowlist: (commands?.length ? commands : folderSetting<string[]>(cfg, "agent.shell.allowlist")) ?? [],
     };
 }
 
-/** The approval mode the user asked for, falling back to auto-edit, or the
- *  folder's when that one asks more often. */
+/** A mode picked in the composer, with the settings as they were then. */
+const PICKED_MODE = "openContext.agent.pickedMode";
+const modeSettings = (cfg: vscode.WorkspaceConfiguration) => JSON.stringify([userSetting(cfg, "agent.approvalMode"), folderSetting(cfg, "agent.approvalMode")]);
+
+/**
+ * The approval mode for this folder: the one picked in the composer, until the
+ * setting changes. Without one, the mode in the user's settings, or the
+ * folder's when that one asks more often.
+ */
 export function configuredApprovalMode(): ApprovalMode {
     const cfg = vscode.workspace.getConfiguration("openContext");
+    const state = ContextService.getInstance().workspaceState;
+    const picked = state?.get<{ mode: ApprovalMode; over: string }>(PICKED_MODE);
+    if (picked && picked.over === modeSettings(cfg) && MODES.includes(picked.mode)) return picked.mode;
+    // Forgotten for good, or changing the setting back would bring it back.
+    if (picked) void state?.update(PICKED_MODE, undefined);
     const rank = (mode: string | undefined, otherwise: number) => { const i = MODES.indexOf(mode as ApprovalMode); return i < 0 ? otherwise : i; };
     const own = rank(userSetting(cfg, "agent.approvalMode"), MODES.indexOf("auto-edit"));
     return MODES[Math.min(own, rank(folderSetting(cfg, "agent.approvalMode"), own))];
 }
 
 /**
- * Remember an approval mode picked in the UI: for the user, and in the folder's
- * settings if they name one, because a stricter mode there would put every
- * session back at the next configuration event.
+ * Remember an approval mode picked in the composer, for this folder only: full
+ * auto in a throwaway checkout must not become the mode of the next folder
+ * opened. Kept in VS Code's own storage, which the folder's files cannot write.
  */
 export async function saveApprovalMode(mode: ApprovalMode): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("openContext");
-    if (folderSetting(cfg, "agent.approvalMode") !== undefined) await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Workspace);
-    await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Global);
+    const over = modeSettings(vscode.workspace.getConfiguration("openContext"));
+    await ContextService.getInstance().workspaceState?.update(PICKED_MODE, { mode, over });
 }
 
 /**

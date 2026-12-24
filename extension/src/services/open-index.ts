@@ -66,8 +66,8 @@ export async function checkOllama({ model, dimension }: EmbeddingConfig): Promis
     if (!response.ok) return { kind: "ollama-failed", error: `HTTP ${response.status}: ${firstLine(body).slice(0, 200)}` };
     let size: number | undefined;
     try { size = JSON.parse(body).embeddings[0].length; } catch { /* not an answer from Ollama */ }
-    if (size === dimension) return undefined;
-    return { kind: "ollama-failed", error: size ? `${model} makes vectors of ${size} numbers, and this extension can only store ${dimension} for it` : "the answer had no vector in it" };
+    if (size && (!dimension || size === dimension)) return undefined;
+    return { kind: "ollama-failed", error: size ? `${model} makes vectors of ${size} numbers, not the ${dimension} expected of it` : "the answer had no vector in it" };
 }
 
 function firstLine(err: unknown): string {
@@ -109,7 +109,7 @@ async function readKeptIndex(config: OpenContextConfig): Promise<KeptIndex> {
 export async function opensAsItIs(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">, embedding: EmbeddingConfig): Promise<boolean> {
     const existing = readStoreIdentity(storeDirOf(config));
     if (!existing?.populated || !existing.hasVectors) return false;
-    const store = new SqliteStore(storeDirOf(config), embedding.dimension, { embeddingModel: `${embedding.provider}:${embedding.model}`, readOnly: true });
+    const store = new SqliteStore(storeDirOf(config), embedding.dimension || existing.dimension || 0, { embeddingModel: `${embedding.provider}:${embedding.model}`, readOnly: true });
     try {
         await store.initialize();
         return store.getStaleReason() === null;

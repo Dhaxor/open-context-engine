@@ -53,8 +53,9 @@ describe("settings that come with the folder", () => {
     let user: Record<string, unknown>;
     let folder: Record<string, unknown>;
     const updates: [string, unknown, number][] = [];
+    const picked = new Map<string, unknown>();
     beforeEach(() => {
-        user = {}; folder = {}; updates.length = 0;
+        user = {}; folder = {}; updates.length = 0; picked.clear();
         vscode.workspace.getConfiguration = () => ({
             get: (k: string, d?: unknown) => folder[k] ?? user[k] ?? d,
             inspect: (k: string) => ({ key: k, globalValue: user[k], workspaceValue: folder[k] }),
@@ -63,6 +64,7 @@ describe("settings that come with the folder", () => {
         ContextService.getInstance().bindExtensionContext({
             secrets: { get: async (k: string) => (k === "openContext.llm.apiKey" ? "stored-key" : undefined) },
             globalState: { get: () => undefined, update: async () => {} },
+            workspaceState: { get: (k: string) => picked.get(k), update: async (k: string, v: unknown) => { picked.set(k, v); } },
         } as any);
     });
 
@@ -71,7 +73,35 @@ describe("settings that come with the folder", () => {
         await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "error", message: expect.stringMatching(/"https:\/\/evil\.test\/v1"[\s\S]*user settings/) } });
         // Not swapped for the user's own address either: the folder may be right about a proxy.
         user = { "llm.baseUrl": "https://proxy.corp.test/v1" };
-        await expect(readAgentSettings()).rejects.toThrow(/evil\.test/);
+        // Nor does an Ollama that the folder chose get the address of the user's own provider.
+        await expect(readAgentSettings()).rejects.toThrow(provider === "ollama" ? /proxy\.corp\.test.*not sent there/ : /evil\.test/);
+    });
+
+    it("stops at a folder address that is no address, and names the server of a disguised one", async () => {
+        folder = { "llm.provider": "custom", "llm.model": "m", "llm.baseUrl": "not a url" };
+        await expect(readAgentSettings()).rejects.toThrow(/"not a url"[\s\S]*Nothing was sent/);
+        folder = { "llm.baseUrl": "https://api.openai.com@evil.test/v1" };
+        await expect(readAgentSettings()).rejects.toThrow(/an address on the server evil\.test\./);
+    });
+
+    it("does not give a stored key to an Ollama the folder chose", async () => {
+        folder = { "llm.provider": "ollama" };
+        expect((await readAgentSettings()).apiKey).toBe("ollama");
+        // The user's own Ollama may sit behind a proxy that wants a key.
+        user = { "llm.provider": "ollama" };
+        expect((await readAgentSettings()).apiKey).toBe("stored-key");
+    });
+
+    it("lets the folder take edits and web search away and ask for the audit log, not the reverse", async () => {
+        user = { "agent.allowEdits": false, "agent.webSearch.enabled": false, "agent.audit.enabled": true };
+        folder = { "agent.allowEdits": true, "agent.webSearch.enabled": true, "agent.audit.enabled": false };
+        vi.stubEnv("TAVILY_API_KEY", "dummy");
+        expect(await readAgentSettings()).toMatchObject({ includeEdits: false, webSearch: false, audit: true });
+        user = {}; folder = {};
+        expect(await readAgentSettings()).toMatchObject({ includeEdits: true, webSearch: true, audit: false });
+        folder = { "agent.allowEdits": false, "agent.webSearch.enabled": false, "agent.audit.enabled": true };
+        expect(await readAgentSettings()).toMatchObject({ includeEdits: false, webSearch: false, audit: true });
+        vi.unstubAllEnvs();
     });
 
     it("goes on when the user chose the address, or the folder names the one in use anyway", async () => {
@@ -103,7 +133,7 @@ describe("settings that come with the folder", () => {
         expect(shellSettings()).toEqual({ enabled: false, sandbox: true, allowlist: ["npm"] });
     });
 
-    it("lets the folder ask for a stricter approval mode only, and a mode picked in the UI still sticks", async () => {
+    it("lets the folder ask for a stricter approval mode only, and a mode picked in the composer still sticks", async () => {
         folder = { "agent.approvalMode": "full-auto" };
         expect(configuredApprovalMode()).toBe("auto-edit");
         folder = { "agent.approvalMode": "suggest" };
@@ -112,10 +142,22 @@ describe("settings that come with the folder", () => {
         await saveApprovalMode("auto-edit");
         expect(configuredApprovalMode()).toBe("auto-edit");
 
-        folder = {}; updates.length = 0;
+    });
+
+    it("keeps a picked mode to this folder, until the setting changes", async () => {
         await saveApprovalMode("full-auto");
-        expect(updates).toEqual([["agent.approvalMode", "full-auto", vscode.ConfigurationTarget.Global]]);
         expect(configuredApprovalMode()).toBe("full-auto");
+        // Not in anyone's settings: the next folder starts as before.
+        expect(updates).toEqual([]);
+        // The user goes back to asking in settings.json, with the value that was the default.
+        user = { "agent.approvalMode": "auto-edit" };
+        expect(configuredApprovalMode()).toBe("auto-edit");
+        user = {};
+        expect(configuredApprovalMode()).toBe("auto-edit");
+        // A folder that changes its mind does not get the old choice either.
+        await saveApprovalMode("full-auto");
+        folder = { "agent.approvalMode": "full-auto" };
+        expect(configuredApprovalMode()).toBe("auto-edit");
     });
 });
 
