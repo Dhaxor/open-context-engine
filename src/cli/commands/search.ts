@@ -1,4 +1,4 @@
-import { OpenContext } from "../../core/context";
+import { OpenContext, keywordOnlyNote } from "../../core/context";
 import { resolveConfig, withStoreOptions } from "../config";
 import { CliIo } from "../io";
 import { requireWorkspace } from "../workspace";
@@ -13,8 +13,9 @@ export function registerSearchCommands(program: import("commander").Command, io:
     const ctx = await OpenContext.create(resolveConfig(opts, io));
     try {
       if (opts.json) {
-        const results = await ctx.searchRaw(query, opts.topK ? Number(opts.topK) : undefined);
-        json(results.map(r => ({
+        const { finalResults, keywordOnlyReason } = await ctx.searchDebug(query, opts.topK ? Number(opts.topK) : undefined);
+        if (keywordOnlyReason) io.diagnosticsFor(opts).warn(keywordOnlyNote(keywordOnlyReason));
+        json(finalResults.map(r => ({
           path: r.chunk.path,
           startLine: r.chunk.startLine,
           endLine: r.chunk.endLine,
@@ -119,13 +120,13 @@ export function registerSearchCommands(program: import("commander").Command, io:
         }
         const expand = opts.expand !== false;
         const report = await runEval(
-          (query) => ctx.searchRaw(query, retrieveK, { expandSymbols: expand }),
+          (query) => ctx.searchRaw(query, retrieveK, { expandSymbols: expand, requireVectors: true }),
           cases,
           {
             k,
             // The packed check runs the REAL search() pipeline (default topK +
             // packing budget) — gold presence in it is what the LLM actually sees.
-            packedSearch: opts.packed !== false ? (query) => ctx.search(query, undefined, { expandSymbols: expand }) : undefined,
+            packedSearch: opts.packed !== false ? (query) => ctx.search(query, undefined, { expandSymbols: expand, requireVectors: true }) : undefined,
             onCase: (r, i, total) => {
               if (opts.json) return;
               const mark = r.error ? "✗ ERR" : r.metrics.hit ? `✓ @${r.metrics.firstHitRank}` : "✗ miss";

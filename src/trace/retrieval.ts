@@ -81,7 +81,7 @@ export function toRetrievalTrace(opts: ToRetrievalTraceOptions): RetrievalTrace 
     chunks,
     stages: opts.stages ?? [],
     durationMs: opts.durationMs,
-    searchMode: opts.searchMode,
+    searchMode: report.keywordOnlyReason ? "keyword-only" : opts.searchMode,
     signals: report.signals,
     graphAdded: report.expanded.length,
     droppedChunks: report.packing?.droppedChunks ?? 0,

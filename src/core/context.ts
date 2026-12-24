@@ -29,6 +29,11 @@ import * as os from "os";
 
 const CONCURRENT_EMBED_BATCHES = 2;
 
+/** Tells whoever reads the results, person or model, what they are missing. */
+export function keywordOnlyNote(reason: string): string {
+  return `Note: these results match keywords only. Semantic search did not work for this query: ${reason}`;
+}
+
 const SYMBOL_LSP_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".py", ".go", ".rs"]);
 
 export class OpenContext {
@@ -413,11 +418,16 @@ export class OpenContext {
   }
 
   async search(query: string, maxOutputLength?: number, retrieveOptions?: RetrieveOptions): Promise<string> {
-    const results = await this.retriever.retrieve(query, retrieveOptions);
-    return formatSearchOutput(results, {
+    const { results, keywordOnlyReason } = await this.retriever.retrieveWithReason(query, retrieveOptions);
+    return this.formatResults(results, keywordOnlyReason, maxOutputLength);
+  }
+
+  private formatResults(results: SearchResult[], keywordOnlyReason: string | undefined, maxOutputLength?: number): string {
+    const output = formatSearchOutput(results, {
       ...this.searchConfig,
       ...(maxOutputLength != null ? { maxOutputLength } : {}),
     });
+    return keywordOnlyReason ? `${keywordOnlyNote(keywordOnlyReason)}\n\n${output}` : output;
   }
 
   async searchRaw(query: string, topK?: number, retrieveOptions?: RetrieveOptions): Promise<SearchResult[]> {
@@ -443,11 +453,7 @@ export class OpenContext {
     retrieveOptions?: RetrieveOptions,
   ): Promise<{ output: string; report: RetrievalDebugReport }> {
     const report = await this.retriever.retrieveDebug(query, retrieveOptions ?? {});
-    const output = formatSearchOutput(report.finalResults, {
-      ...this.searchConfig,
-      ...(maxOutputLength != null ? { maxOutputLength } : {}),
-    });
-    return { output, report };
+    return { output: this.formatResults(report.finalResults, report.keywordOnlyReason, maxOutputLength), report };
   }
 
   async listFiles(directory?: string, pattern?: string): Promise<string[]> {
