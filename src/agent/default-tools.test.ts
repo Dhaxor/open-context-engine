@@ -54,6 +54,14 @@ describe("symbol tools", () => {
     expect(out).toContain("```typescript");
   });
 
+  it("find-symbol-definition shortens a line that is too long to read", async () => {
+    const { def } = toolsFor({ findSymbolDefinitions: () => [chunk({ contents: `const ICON = "${"x".repeat(50_000)}";` })] });
+    const out = String(await def.handler({ symbol: "ICON" }));
+    expect(out).toContain('const ICON = "xxx');
+    expect(out).toContain("more characters)");
+    expect(out.length).toBeLessThan(1_500);
+  });
+
   it("find-symbol-definition explains a miss and suggests fallbacks", async () => {
     const { def } = toolsFor({ findSymbolDefinitions: () => [] });
     const out = String(await def.handler({ symbol: "noSuchThing" }));
