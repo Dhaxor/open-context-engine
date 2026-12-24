@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-24T22:07:42.086Z",
+  "generatedAt": "2026-12-24T23:04:24.845Z",
   "k": 10,
   "caseCount": 44,
   "aggregate": {
     "cases": 44,
     "recallAtK": 0.9204545454545454,
-    "mrr": 0.639962121212121,
-    "ndcgAtK": 0.6951154827935201,
+    "mrr": 0.6357954545454545,
+    "ndcgAtK": 0.6915479613479675,
     "hitRate": 0.9545454545454546,
     "contextRecall": 0.9545454545454546,
     "contextHitRate": 0.9772727272727273
@@ -38,7 +38,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 94
+      "elapsedMs": 91
     },
     {
       "id": "gitignore-filtering",
@@ -53,10 +53,10 @@
         "src/core/policy.ts",
         "extension/src/shared/indexing-settings.ts",
         "src/core/sqlite-store.ts",
-        "src/core/context.ts",
         "CHANGELOG.md",
-        "extension/src/services/ContextService.ts",
-        "web/changelog.html"
+        "src/core/context.ts",
+        "web/changelog.html",
+        "extension/src/services/ContextService.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -66,7 +66,7 @@
         "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 50
+      "elapsedMs": 71
     },
     {
       "id": "voyage-embeddings",
@@ -94,7 +94,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 71
+      "elapsedMs": 87
     },
     {
       "id": "sqlite-schema",
@@ -118,7 +118,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 100
+      "elapsedMs": 67
     },
     {
       "id": "tree-sitter-chunking",
@@ -146,7 +146,7 @@
         "firstHitRank": 6,
         "contextRecall": 1
       },
-      "elapsedMs": 67
+      "elapsedMs": 44
     },
     {
       "id": "graph-expansion",
@@ -159,8 +159,8 @@
         "src/trace/retrieval.ts",
         "src/core/sqlite-store.ts",
         "src/trace/ledger.ts",
-        "src/core/chunk-worker.ts",
         "src/core/graph-extractor.ts",
+        "src/core/chunk-worker.ts",
         "src/core/ast-languages.test.ts",
         "src/core/graph-expander.ts",
         "CHANGELOG.md",
@@ -174,7 +174,7 @@
         "firstHitRank": 8,
         "contextRecall": 1
       },
-      "elapsedMs": 92
+      "elapsedMs": 57
     },
     {
       "id": "ast-edge-extraction",
@@ -202,7 +202,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 111
+      "elapsedMs": 76
     },
     {
       "id": "edit-tools",
@@ -218,8 +218,8 @@
         "src/agent/project-instructions.ts",
         "src/agent/types.ts",
         "src/eval/agent-runner.ts",
-        "extension/src/agent-ui/activity.ts",
         "src/agent/review.ts",
+        "extension/src/agent-ui/activity.ts",
         "src/eval/runner.ts"
       ],
       "metrics": {
@@ -230,7 +230,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 96
+      "elapsedMs": 62
     },
     {
       "id": "license-verify",
@@ -258,7 +258,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 64
+      "elapsedMs": 56
     },
     {
       "id": "mcp-tools",
@@ -269,9 +269,9 @@
       "retrievedFiles": [
         "src/mcp/server.test.ts",
         "web/mcp-server.html",
-        "src/mcp/server.ts",
         "src/agent/mcp-client.ts",
         "src/cli/commands/mcp.ts",
+        "src/mcp/server.ts",
         "web/agentic-workflow.html",
         "src/cli/mcp-install.ts",
         "scripts/mcp-smoke.mjs",
@@ -280,13 +280,13 @@
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "reciprocalRank": 0.2,
+        "ndcg": 0.38685280723454163,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 5,
         "contextRecall": 1
       },
-      "elapsedMs": 79
+      "elapsedMs": 66
     },
     {
       "id": "watch-debounce",
@@ -304,7 +304,7 @@
         "extension/src/services/EditReviewService.ts",
         "extension/src/agent-ui/activity.ts",
         "extension/src/services/VSCodeEditApplier.ts",
-        "extension/src/providers/IndexedFilesProvider.ts"
+        "CHANGELOG.md"
       ],
       "metrics": {
         "recall": 1,
@@ -314,7 +314,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 53
+      "elapsedMs": 46
     },
     {
       "id": "query-synonyms",
@@ -330,8 +330,8 @@
         "extension/src/agent-ui/transport.ts",
         "src/cli/commands/search.ts",
         "src/agent/extra-tools.ts",
-        "src/agent/review.ts",
         "extension/src/agent-ui/components.tsx",
+        "src/agent/review.ts",
         "src/eval/runner.ts"
       ],
       "metrics": {
@@ -342,7 +342,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 62
+      "elapsedMs": 59
     },
     {
       "id": "context-packing",
@@ -370,7 +370,7 @@
         "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 48
+      "elapsedMs": 44
     },
     {
       "id": "recency-boost",
@@ -386,9 +386,9 @@
         "src/core/freshness.ts",
         "src/core/sqlite-store.ts",
         "src/core/file-filter.ts",
+        "CHANGELOG.md",
         "src/agent/env.ts",
-        "README.md",
-        "src/core/types.ts"
+        "README.md"
       ],
       "metrics": {
         "recall": 1,
@@ -398,7 +398,7 @@
         "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 55
+      "elapsedMs": 45
     },
     {
       "id": "step-budget",
@@ -426,7 +426,7 @@
         "firstHitRank": null,
         "contextRecall": 1
       },
-      "elapsedMs": 90
+      "elapsedMs": 87
     },
     {
       "id": "native-binding-errors",
@@ -454,7 +454,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 75
+      "elapsedMs": 73
     },
     {
       "id": "freshness-check",
@@ -466,8 +466,8 @@
         "src/core/sqlite-store.ts",
         "src/core/context.ts",
         "src/core/types.ts",
-        "src/core/freshness.ts",
         "src/core/freshness.test.ts",
+        "src/core/freshness.ts",
         "src/trace/worktree.ts",
         "src/core/index-artifact.ts",
         "src/core/ast-graph-shared.ts",
@@ -476,13 +476,13 @@
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.25,
-        "ndcg": 0.43067655807339306,
+        "reciprocalRank": 0.2,
+        "ndcg": 0.38685280723454163,
         "hit": true,
-        "firstHitRank": 4,
+        "firstHitRank": 5,
         "contextRecall": 1
       },
-      "elapsedMs": 75
+      "elapsedMs": 74
     },
     {
       "id": "history-compaction",
@@ -510,7 +510,7 @@
         "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 59
+      "elapsedMs": 64
     },
     {
       "id": "edit-review-undo",
@@ -537,7 +537,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 42
+      "elapsedMs": 44
     },
     {
       "id": "native-binding-selector",
@@ -565,7 +565,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 55
+      "elapsedMs": 53
     },
     {
       "id": "vscode-agent-build",
@@ -594,7 +594,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 62
+      "elapsedMs": 71
     },
     {
       "id": "vscode-edit-applier",
@@ -622,7 +622,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 46
+      "elapsedMs": 44
     },
     {
       "id": "chat-history-store",
@@ -650,7 +650,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 45
+      "elapsedMs": 56
     },
     {
       "id": "chat-webview-render",
@@ -665,8 +665,8 @@
         "src/trace/view-model.ts",
         "extension/src/trace/fix-with-agent.ts",
         "extension/scripts/verify-vsix.mjs",
-        "src/trace/tui/frame.ts",
         "extension/src/trace/protocol.ts",
+        "src/trace/tui/frame.ts",
         "src/trace/session.test.ts",
         "src/agent/session-memory.ts",
         "src/core/diagnostics.test.ts"
@@ -679,7 +679,7 @@
         "firstHitRank": null,
         "contextRecall": 1
       },
-      "elapsedMs": 43
+      "elapsedMs": 49
     },
     {
       "id": "chatview-host",
@@ -707,7 +707,7 @@
         "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 47
+      "elapsedMs": 43
     },
     {
       "id": "model-routing",
@@ -735,7 +735,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 51
+      "elapsedMs": 53
     },
     {
       "id": "session-memory",
@@ -763,7 +763,7 @@
         "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 46
+      "elapsedMs": 52
     },
     {
       "id": "llm-providers",
@@ -779,8 +779,8 @@
         "extension/src/trace/agent-settings.ts",
         "extension/src/shared/model-settings.ts",
         "src/agent/extra-tools.ts",
-        "src/agent/types.ts",
         "src/agent/agent.ts",
+        "src/agent/types.ts",
         "src/agent/model-router.ts"
       ],
       "metrics": {
@@ -791,7 +791,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 47
+      "elapsedMs": 51
     },
     {
       "id": "tool-result-truncation",
@@ -819,7 +819,7 @@
         "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 59
+      "elapsedMs": 96
     },
     {
       "id": "shell-tool",
@@ -847,7 +847,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 62
+      "elapsedMs": 57
     },
     {
       "id": "live-index-helper",
@@ -875,7 +875,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 54
+      "elapsedMs": 62
     },
     {
       "id": "query-embedding-cache",
@@ -903,7 +903,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 49
+      "elapsedMs": 56
     },
     {
       "id": "graph-edge-queries",
@@ -920,8 +920,8 @@
         "src/core/ast-graph-extractor.ts",
         "src/trace/protocol.ts",
         "src/core/ast-graph-extractor.test.ts",
-        "src/core/ast-graph/python.test.ts",
-        "src/core/ast-graph/shared.ts"
+        "src/core/ast-graph/shared.ts",
+        "src/core/ast-graph/test-utils.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -931,7 +931,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 46
+      "elapsedMs": 57
     },
     {
       "id": "dependency-packing",
@@ -959,7 +959,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 49
+      "elapsedMs": 45
     },
     {
       "id": "streaming-stages",
@@ -987,7 +987,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 51
+      "elapsedMs": 43
     },
     {
       "id": "line-chunking-fallback",
@@ -999,13 +999,13 @@
         "src/core/chunker.ts",
         "src/core/ast-chunker.ts",
         "extension/src/trace/fix-with-agent.ts",
-        "src/core/declarations.test.ts",
         "src/core/dependency-packer.test.ts",
-        "src/core/declarations.ts",
+        "src/core/declarations.test.ts",
         "src/core/lsp/index.ts",
         "src/core/repo-map.test.ts",
         "src/agent/session-memory.ts",
-        "src/core/ast-chunker.test.ts"
+        "src/core/ast-chunker.test.ts",
+        "src/core/context-packer.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -1015,7 +1015,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 47
+      "elapsedMs": 38
     },
     {
       "id": "guidelines-loading",
@@ -1043,7 +1043,7 @@
         "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 43
+      "elapsedMs": 41
     },
     {
       "id": "regex-extraction-fallback",
@@ -1071,7 +1071,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 44
+      "elapsedMs": 48
     },
     {
       "id": "multi-repo-context",
@@ -1087,8 +1087,8 @@
         "src/agent/agent.ts",
         "web/mcp-server.html",
         "scripts/build-site.mjs",
-        "web/windsurf.html",
         "web/index.html",
+        "web/windsurf.html",
         "web/changelog.html"
       ],
       "metrics": {
@@ -1099,7 +1099,7 @@
         "firstHitRank": 2,
         "contextRecall": 0
       },
-      "elapsedMs": 41
+      "elapsedMs": 32
     },
     {
       "id": "eval-metrics",
@@ -1155,7 +1155,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 63
+      "elapsedMs": 52
     },
     {
       "id": "agent-loop-flow",
@@ -1184,7 +1184,7 @@
         "firstHitRank": 2,
         "contextRecall": 0.5
       },
-      "elapsedMs": 69
+      "elapsedMs": 62
     },
     {
       "id": "edit-apply-review-flow",
@@ -1203,7 +1203,7 @@
         "web/agentic-workflow.html",
         "extension/CHANGELOG.md",
         "marketing/draft-claude-code-grounding.md",
-        "web/changelog.html"
+        "extension/src/agent-ui/transport.ts"
       ],
       "metrics": {
         "recall": 0.5,
@@ -1213,7 +1213,7 @@
         "firstHitRank": 3,
         "contextRecall": 0.5
       },
-      "elapsedMs": 46
+      "elapsedMs": 54
     },
     {
       "id": "indexing-flow",
@@ -1242,9 +1242,9 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 65
+      "elapsedMs": 60
     }
   ],
-  "meanLatencyMs": 60.29545454545455,
+  "meanLatencyMs": 57.45454545454545,
   "searchMode": "hybrid"
 }

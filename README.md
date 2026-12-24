@@ -608,7 +608,7 @@ The committed baselines, with the free local model for hybrid search:
 |---|---|---|
 | [Flask 3.1.2](eval/external/flask.eval.json), 27 cases | 0.963 / 0.901 / 0.917 | **1.000 / 0.907 / 0.932** |
 | [gin 1.10.0](eval/external/gin.eval.json), 26 cases | 0.962 / 0.672 / 0.741 | **0.962 / 0.697 / 0.762** |
-| [this repo](eval/oce.eval.json), 44 cases | 0.864 / 0.668 / 0.699 | **0.920 / 0.640 / 0.695** |
+| [this repo](eval/oce.eval.json), 44 cases | 0.864 / 0.668 / 0.700 | **0.920 / 0.636 / 0.692** |
 
 How to read them:
 

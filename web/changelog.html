@@ -123,7 +123,8 @@
       <li><code>oce setup --global</code> saves for all projects. <code>--route</code> uses your configured address. <code>OLLAMA_BASE_URL</code> applies to the agent.</li>
       <li><code>push-index</code> publishes nothing when it cannot make embeddings or when files failed, so a CI job where <code>sqlite-vec</code> does not work or the provider is down no longer replaces the index your team is using. To share an index without embeddings, add <code>--provider none</code>. The artifact is replaced in one step and keeps its owner, group and mode. <code>s3://</code> is refused with the way that works.</li>
       <li><code>pull-index</code> refuses an artifact that this machine cannot use, before it replaces the index, and says when a download is not a complete artifact.</li>
-      <li>The index no longer shows up in <code>git status</code>.</li>
+      <li>Git no longer offers the index. Commit the small <code>.open-context/.gitignore</code> that <code>oce</code> writes, and the folder is gone from <code>git status</code>.</li>
+      <li>The GitHub Action also reviews pull requests of more than 20,000 lines, for which GitHub returns no diff.</li>
       <li>The GitHub Action works without extra setup: it indexes for keyword search. Its comment holds the review alone, without progress messages.</li>
       <li><code>-p custom</code> with a server on this machine, such as LM Studio, needs no key. <code>oce review</code> takes <code>--llm-base-url</code>.</li>
     </ul>
