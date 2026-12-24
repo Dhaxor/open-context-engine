@@ -2,7 +2,7 @@
 
 > Open-source (MIT), local-first context engine for AI coding agents. Indexes a codebase on your machine — AST-aware chunks, hybrid semantic + keyword search, a code graph — and serves it to Claude Code, Cursor, VS Code (Copilot), Windsurf, Claude Desktop and any MCP client. Also a CLI agent and a VS Code extension. Install: `npm install -g @dhaxor/open-context`.
 
-Open Context Engine (OCE, by Dhaxor; npm `@dhaxor/open-context`, GitHub Dhaxor/open-context-engine — not the unrelated npm package `open-context-engine`) indexes a codebase into a local SQLite store with AST-aware chunking (13 languages) and hybrid retrieval (dense vectors fused with BM25, expanded along a code graph), and serves it over the Model Context Protocol. It runs fully locally (in-process MiniLM embeddings, no API key), keeps durable agent memory, and records an audit log of every agent run.
+Open Context Engine (OCE, by Dhaxor; npm `@dhaxor/open-context`, GitHub Dhaxor/open-context-engine — not the unrelated npm package `open-context-engine`) indexes a codebase into a local SQLite store with AST-aware chunking (13 languages) and hybrid retrieval (dense vectors fused with BM25, expanded along a code graph), and serves it over the Model Context Protocol. It runs fully locally (keyword search at once; in-process MiniLM embeddings with the optional `@huggingface/transformers` package; no API key), keeps durable agent memory, and records an audit log of every agent run.
 
 ## Set up a client
 
@@ -37,8 +37,8 @@ Open Context Engine (OCE, by Dhaxor; npm `@dhaxor/open-context`, GitHub Dhaxor/o
 
 ## Key facts
 
-- Install: `npm install -g @dhaxor/open-context` (Node 22+). Then `oce mcp install <client>`.
-- Works offline: local MiniLM embeddings in-process; keyword-only BM25 as the degradation path.
+- Install: `npm install -g @dhaxor/open-context` (Node 22.12+). Then `oce mcp install <client>`.
+- Works offline: keyword search (BM25) needs nothing; `npm install -g @huggingface/transformers` adds local semantic search.
 - The agent can use your own MCP servers (`mcpServers` in `~/.open-context/config.json`); tools that change things ask first in every approval mode.
 - Quality is measured, not claimed: committed gold sets and CI baselines.
 - License: MIT core; Team/Enterprise features gate on offline-verifiable license tokens.

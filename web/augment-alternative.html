@@ -152,7 +152,7 @@
       <thead><tr><th></th><th>Augment Context Engine (MCP)</th><th>Open Context Engine</th></tr></thead>
       <tbody>
         <tr><td>License</td><td>Proprietary — the Auggie CLI's license forbids reverse-engineering</td><td>MIT</td></tr>
-        <tr><td>Where code is indexed</td><td>Augment's cloud: the docs say workspace indexing uploads your codebase, and its backend stores the embeddings</td><td>Your machine: a SQLite index in the project, embeddings in-process by default</td></tr>
+        <tr><td>Where code is indexed</td><td>Augment's cloud: the docs say workspace indexing uploads your codebase, and its backend stores the embeddings</td><td>Your machine: a SQLite index in the project; embeddings are optional and can run in-process</td></tr>
         <tr><td>Account</td><td>Augment sign-in (<code>auggie login</code>); the CLI license requires an active subscription</td><td>None for individual use</td></tr>
         <tr><td>Cost</td><td>Queries billed per token — the docs estimate roughly $0.03–$0.06 per query; paid plans from $20/month</td><td>Free. Team features (shared CI-built indexes, policy locks) $25/seat/month</td></tr>
         <tr><td>Air-gapped use</td><td>Not possible — indexing runs in Augment's cloud</td><td>Supported: local embeddings, local index, a local LLM through Ollama</td></tr>

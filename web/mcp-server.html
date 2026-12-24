@@ -104,7 +104,7 @@
       "name": "Does my code leave my machine?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Indexing, embeddings (in-process MiniLM by default), and the SQLite index are entirely local. Over stdio the whole loop stays on your machine; over HTTP the server binds to localhost with bearer auth. There is no telemetry, and a policy system can force local-only mode org-wide."
+        "text": "No. Indexing, keyword search, the optional in-process MiniLM embeddings, and the SQLite index are entirely local. Over stdio the whole loop stays on your machine; over HTTP the server binds to localhost with bearer auth. There is no telemetry, and a policy system can force local-only mode org-wide."
       }
     }
   ]
@@ -238,7 +238,7 @@ Arguments:
     </table>
 
     <h2>Local and private by default</h2>
-    <p>Everything runs on your machine: in-process MiniLM embeddings need no API key, the index is local SQLite, and degradation is graceful — if vector search is unavailable, keyword-only BM25 keeps the server useful. Over stdio, not a single byte leaves the loop. Over HTTP, the server binds to localhost behind a bearer token. There is no telemetry; a policy system can lock local-only mode org-wide with signatures that can't be loosened locally.</p>
+    <p>Everything runs on your machine: keyword search works at once, <code>npm install -g @huggingface/transformers</code> adds in-process MiniLM embeddings with no API key, and the index is local SQLite. Over stdio, not a single byte leaves the loop. Over HTTP, the server binds to localhost behind a bearer token. There is no telemetry; a policy system can lock local-only mode org-wide with signatures that can't be loosened locally.</p>
 
     <h2>An agentic workflow needs grounding — MCP is the wire</h2>
     <p>The MCP server is how any agent in an <a href="/agentic-workflow">agentic workflow</a> sees your code — and the retrieval underneath it is code RAG: <a href="/code-rag">how it works</a>. Read the <a href="/agentic-workflow">agentic workflow guide</a> for why retrieval is the bottleneck, or the <a href="/docs">docs</a> for search modes, team index sync, and troubleshooting. Task-based MCP setup lives in the <a href="/docs">docs</a>; the rest of the field guides are on <a href="/guides">guides</a>; pricing is on <a href="/pricing">pricing</a> (MIT core — free forever).</p>

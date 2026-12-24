@@ -75,7 +75,7 @@
       "name": "Where does the index live?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "In .open-context/ inside your project, as a SQLite database. Indexing and the default embeddings run in-process on your machine; nothing is uploaded by Open Context Engine."
+        "text": "In .open-context/ inside your project, as a SQLite database. Indexing and local embeddings run in-process on your machine; nothing is uploaded by Open Context Engine."
       }
     },
     {
@@ -148,7 +148,7 @@
   <section class="doc">
     <h2 id="step-1"><span class="step-tag">step 1 · 1 min</span>Install</h2>
     <pre>npm install -g @dhaxor/open-context     # Node 22.12+</pre>
-    <p>No API key is needed: the default embeddings run in-process (MiniLM), and with none at all the engine runs keyword-only and says so.</p>
+    <p>No API key is needed: keyword search works at once, and <code>npm install -g @huggingface/transformers</code> adds semantic search with in-process embeddings (MiniLM).</p>
 
     <h2 id="step-2"><span class="step-tag">step 2 · 30 s</span>Add it to Cursor</h2>
     <p>From the root of the project:</p>
@@ -189,7 +189,7 @@
     <ul>
       <li><strong>The server shows an error in Cursor</strong> — run <code>oce mcp --workspace .</code> in a terminal: it prints the same startup error Cursor sees.</li>
       <li><strong><code>oce</code>: command not found</strong> — Cursor started without your shell's PATH. Re-run <code>oce mcp install cursor --npx</code>, or install Node so <code>oce</code> is on the system PATH.</li>
-      <li><strong>Answers feel keyword-only</strong> — <code>oce status</code> shows the search mode; <code>oce setup --embeddings local</code> turns on in-process semantic search.</li>
+      <li><strong>Answers feel keyword-only</strong> — <code>oce status</code> shows the search mode; <code>npm install -g @huggingface/transformers</code>, then <code>oce index</code>, turns on in-process semantic search.</li>
       <li><strong>Several projects</strong> — keep the project-level config; each window gets its own index through <code>${workspaceFolder}</code>.</li>
     </ul>
 

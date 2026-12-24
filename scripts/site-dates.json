@@ -10,17 +10,17 @@
     "modified": "2026-12-24"
   },
   "agentic-workflow.html": {
-    "hash": "dda0b0378e21614f",
+    "hash": "2a9e139acd9463ca",
     "published": "2026-11-02",
     "modified": "2026-12-24"
   },
   "augment-alternative.html": {
-    "hash": "7e1e59dd4db0fb8e",
+    "hash": "f768f2f6a3bc78be",
     "published": "2026-11-16",
     "modified": "2026-12-24"
   },
   "benchmarks.html": {
-    "hash": "f897f1f632ef297d",
+    "hash": "cec2e39fd772c478",
     "published": "2026-10-27",
     "modified": "2026-12-24"
   },
@@ -30,7 +30,7 @@
     "modified": "2026-12-24"
   },
   "claude-code.html": {
-    "hash": "79a6439763bc30c5",
+    "hash": "2fcd55e9fc308c9e",
     "published": "2026-11-08",
     "modified": "2026-12-24"
   },
@@ -40,7 +40,7 @@
     "modified": "2026-12-24"
   },
   "code-rag.html": {
-    "hash": "d67f3c1710a3275a",
+    "hash": "e12d861553ea7d8f",
     "published": "2026-11-08",
     "modified": "2026-12-24"
   },
@@ -55,17 +55,17 @@
     "modified": "2026-12-24"
   },
   "context-engineering.html": {
-    "hash": "4f936a06f4c2cee2",
+    "hash": "130413b7b4fcf63e",
     "published": "2026-11-08",
     "modified": "2026-12-24"
   },
   "cursor.html": {
-    "hash": "d07eb135b9a8d175",
+    "hash": "bcd5a1c43a0f040b",
     "published": "2026-11-16",
     "modified": "2026-12-24"
   },
   "docs.html": {
-    "hash": "ff76ee144492413c",
+    "hash": "53ecb09fa2c7d692",
     "published": "2026-10-27",
     "modified": "2026-12-24"
   },
@@ -75,12 +75,12 @@
     "modified": "2026-12-24"
   },
   "index.html": {
-    "hash": "8da63cc68f255248",
+    "hash": "2de2f87e5e07d005",
     "published": "2026-07-19",
     "modified": "2026-12-24"
   },
   "mcp-server.html": {
-    "hash": "059c2c4548d79fa8",
+    "hash": "ba91ade9fe2fbea6",
     "published": "2026-11-03",
     "modified": "2026-12-24"
   },
@@ -90,12 +90,12 @@
     "modified": "2026-12-24"
   },
   "rag-vs-fine-tuning.html": {
-    "hash": "404d87e5962eebe5",
+    "hash": "c89acc390cda60f5",
     "published": "2026-11-08",
     "modified": "2026-12-24"
   },
   "semantic-code-search.html": {
-    "hash": "50bf965229714a9f",
+    "hash": "097dbcd624c4d4b7",
     "published": "2026-11-08",
     "modified": "2026-12-24"
   },
@@ -105,7 +105,7 @@
     "modified": "2026-12-24"
   },
   "windsurf.html": {
-    "hash": "ccaedaac4da9ea79",
+    "hash": "37f115140e3b2230",
     "published": "2026-11-16",
     "modified": "2026-12-24"
   },

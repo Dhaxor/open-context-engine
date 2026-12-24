@@ -14,7 +14,7 @@
 
 ---
 
-Open Context Engine (OCE) is a **local-first, high-performance retrieval engine** that indexes your entire codebase, embeds it into vectors, and serves it up to LLMs via semantic search, keyword search, and the Model Context Protocol (MCP). No cloud required. No code leaves your machine.
+Open Context Engine (OCE) is a **local-first, high-performance retrieval engine** that indexes your entire codebase, embeds it into vectors, and serves it up to LLMs via semantic search, keyword search, and the Model Context Protocol (MCP). No cloud required: indexing and search run on your machine, and your code leaves it only if you choose a cloud model.
 
 Whether you're building a coding assistant, automating PR reviews, or just want to ask natural-language questions about your own code—OCE gives your AI **ground truth**.
 
@@ -27,7 +27,7 @@ Whether you're building a coding assistant, automating PR reviews, or just want 
 | 🧠 **AST-Aware Chunking** | Uses Tree-sitter to split code along semantic boundaries (functions, classes, methods) rather than naive line counts. Understands TypeScript, JavaScript, Python, Go, Rust, Java, C#, C, C++, Ruby, PHP, Kotlin, and Swift. |
 | 🔍 **Hybrid Search** | Fuses **dense vector similarity** (cosine) with **BM25 keyword search** via Reciprocal Rank Fusion for results that are both semantically relevant and lexically precise. |
 | ⚡ **Local SQLite + Vectors** | Stores everything in a local SQLite database with `sqlite-vec`—no external vector DB, no network latency, no subscription fees. |
-| 🏠 **Fully-Local Embeddings** | The default: in-process ONNX embeddings — zero API keys, zero servers, models cached on disk. Ollama also supported; Voyage is the drop-in upgrade for the best code retrieval. |
+| 🏠 **Fully-Local Embeddings** | One optional npm package runs an ONNX embedding model in-process: no API key, no server, model cached on disk. Ollama works too, and Voyage gives the best code retrieval. |
 | 🔗 **Symbol Expansion** | Automatically resolves identifiers in search results, pulling in definitions of functions, classes, and types referenced in snippets. |
 | 🎯 **Optional Re-ranking** | Plug in Voyage or Cohere re-rankers to boost result quality for complex queries. |
 | 🕸️ **Code Graph** | A tree-sitter AST pass extracts import/call/definition edges into a queryable graph; top search results are graph-expanded so callers and callees ride along. |
@@ -39,7 +39,7 @@ Whether you're building a coding assistant, automating PR reviews, or just want 
 | 🧾 **Tamper-Evident Audit Log** | Hash-chained JSONL of every agent run, tool call, and MCP invocation. `oce audit --verify` detects any alteration, deletion, or reordering. |
 | 👥 **Team Index Sync** | Build the index once in CI, publish it as an artifact (S3/HTTP/shared drive), and teammates `oce pull-index` it — only their local diff re-embeds. A content-hash embedding cache means identical code never bills twice. |
 | 🚀 **Parallel Indexing** | Worker-thread parse/chunk pool kicks in automatically on large repos; `oce bench` measures throughput on yours. |
-| 🛟 **Degrades, Never Dies** | No sqlite-vec build for your platform? The engine runs keyword-only (BM25) instead of crashing — indexing and search keep working, and every surface tells you which mode you're in. |
+| 🛟 **Degrades, Never Dies** | No embedding model, or no sqlite-vec build for your platform? The engine runs keyword-only (BM25) instead of crashing — indexing and search keep working, and every surface tells you which mode you're in. |
 | 📏 **Measured, Not Guessed** | Retrieval quality is scored against committed gold sets — this repo's own and an external codebase — in **both** search modes, with **adaptive fusion** that tilts BM25/semantic weights per query shape: **hybrid recall@10 0.943 · keyword-only 0.886** here, **parity (0.926) on Flask** where hybrid previously lost. Ranking changes ship with before/after deltas. The coding agent itself is scored too: `oce eval-agent` runs end-to-end tasks graded by verification scripts. |
 
 ## 🚀 Quick Start
@@ -62,19 +62,20 @@ environment) and lists every way to get a working model, **free ones first**:
 | `-p` | Cost | |
 |---|---|---|
 | `ollama` | free, local | Runs on your machine. No key, no quota, works offline. |
-| `google` | free tier | Gemini — the most generous free tier; key at aistudio.google.com/apikey |
-| `groq` | free tier | Very fast; key at console.groq.com/keys |
-| `cerebras` | free tier | Key at cloud.cerebras.ai |
-| `openrouter` | free models | Models ending `:free` cost nothing; key at openrouter.ai/keys |
+| `google` | free tier | Gemini, 1M-token window. Google may use free-tier prompts to improve its products. Key at aistudio.google.com/apikey |
+| `openrouter` | free models | Models ending `:free` cost nothing: 50 requests a day, 1,000 after buying $10 of credit. Key at openrouter.ai/keys |
+| `groq` | free tier | Very fast, but small: 100 requests a day, 8K tokens a minute. Key at console.groq.com/keys |
+| `cerebras` | paid | $5 of trial credit for 30 days, needs a payment method. Key at cloud.cerebras.ai |
 | `openai`, `anthropic` | paid | |
 
-`oce setup -p google` records your choice; after that `oce trace` just works.
+`oce setup -p google --global` records your choice for every project; without
+`--global` it applies to the current folder only. After that `oce trace` just works.
 
-**Hybrid search out of the box — no key, no account.** The first index embeds
-with local MiniLM (in-process, on-device, nothing sent anywhere), so semantic +
-keyword search works immediately. Want the strongest code retrieval? A Voyage
-key upgrades the embedding model — `oce setup --embeddings voyage` — and the
-index rebuilds with it. Local does the job fine if you'd rather not.
+**Search needs no key and no account.** The first `oce index` gives you keyword
+search (BM25). To add semantic search on your own machine, run
+`npm install -g @huggingface/transformers` (500 to 740 MB), then `oce index`
+again: the embedding model runs in-process and nothing is sent anywhere. The
+strongest code retrieval takes a Voyage key: `oce setup --embeddings voyage --global`.
 
 ### 3. Open Trace
 
@@ -240,12 +241,21 @@ npm run package -- linux-x64   # → ../artifacts/open-context-linux-x64-<versio
 oce <command> [options]
 
 Commands:
-  index <workspace>      Index a codebase
+  index [workspace]      Index a codebase (default: the current folder)
   search <query>         Search the indexed codebase
-  watch                  Index, then keep the index live as files change
+  watch [workspace]      Index, then keep the index live as files change
+  status                 Show index health, search mode, policy and license
+  clean                  Delete the index (sessions, memories and audit logs stay)
+  setup                  List free models and save your choice
+  map                    Print an outline of the codebase for any LLM
   mcp                    Start MCP server (stdio, or --http for a shared endpoint)
   agent                  Start interactive agent (auto-indexes on startup)
+  trace                  Open the agent workspace in your browser
+  review                 Review a diff with the agent, for CI
+  memory                 Show and manage what the agent remembers
   eval                   Score retrieval quality against a labeled query set
+  eval-agent             Score the coding agent against labeled tasks
+  multi-search <query>   Search several repositories at once (Team)
   push-index <dest>      Publish the index as a team artifact (Team)
   pull-index <src>       Install a team index, re-embed only local changes (Team)
   bench                  Benchmark parse/chunk throughput on this workspace
@@ -255,8 +265,8 @@ Commands:
   license / deactivate   Show or remove the active license
 
 Options:
-  -w, --workspace <path>   Project root (default: cwd)
-  -p, --provider <name>    Embedding provider: voyage | openai | ollama | local
+  -w, --workspace <path>   Project root, an existing folder (default: cwd)
+  -p, --provider <name>    Embedding provider: voyage | openai | ollama | local | none (keyword search)
   -m, --model <model>      Embedding model name
   --api-key <key>          API key (falls back to env vars)
   --store-path <path>      Custom store directory (default: .open-context/)
@@ -291,7 +301,7 @@ console.log(results);
 // 3. Agent with tools
 const agent = new ContextAgent({
   provider: "openai",
-  model: "gpt-4o",
+  model: "gpt-5.4",
   apiKey: process.env.OPENAI_API_KEY,
   tools: defaultAgentTools({ context: ctx, includeEdits: true }),
   // Optional harness features:
@@ -356,7 +366,8 @@ Exposed MCP tools:
 │  Embedding Providers                                         │
 │  ├── Voyage Code-3 (recommended)                             │
 │  ├── OpenAI text-embedding-3-*                               │
-│  └── Ollama (local, nomic-embed-text)                        │
+│  ├── Ollama (local, nomic-embed-text)                        │
+│  └── Local (in-process ONNX, optional package)               │
 ├─────────────────────────────────────────────────────────────┤
 │  SqliteStore                                                 │
 │  ├── chunks (metadata)                                       │
@@ -380,7 +391,7 @@ Exposed MCP tools:
 | Local | `jina-embeddings-v2-base-code` | 768 | 100% local, in-process, code-tuned — no key, no server |
 | Local | `all-MiniLM-L6-v2` | 384 | 100% local, in-process, smallest/fastest |
 
-The `local` provider needs the optional `@huggingface/transformers` package; models download once into `~/.open-context/models` (override with `OCE_MODEL_DIR`) and run offline afterwards.
+The `local` provider needs the optional `@huggingface/transformers` package (`npm install -g @huggingface/transformers`), and is the default once that is installed. Models download once into `~/.open-context/models` (override with `OCE_MODEL_DIR`) and run offline afterwards.
 
 ### Agent LLMs
 
@@ -388,7 +399,7 @@ The `local` provider needs the optional `@huggingface/transformers` package; mod
 
 ### Config file
 
-Persistent settings live in `~/.open-context/config.json` (user) and `<workspace>/.open-context/config.json` (project — commit it). Flags and env vars always win. API keys are deliberately rejected in config files; use env vars.
+Persistent settings live in `~/.open-context/config.json` (user) and `<workspace>/.open-context/config.json` (project — commit it). Flags and env vars always win. API keys are deliberately rejected in config files; use env vars. `oce setup` writes the project file, `oce setup --global` the user file. OCE also writes `.open-context/.gitignore`, so that only `config.json` and the policy files are offered to git, not the index.
 
 ```jsonc
 {
@@ -459,7 +470,7 @@ oce pull-index https://artifacts.example.com/oce/main.db.gz --token "$TOKEN"
 # → Reconciled: 3 file(s) re-embedded locally, 1,901 reused from the artifact
 ```
 
-The artifact is the store itself (vectors + FTS + code graph + file hashes) gzipped, so reconciliation is a plain incremental index: only files whose hashes differ from the artifact re-embed. No OCE cloud service is involved — artifacts go to storage **you** control.
+The artifact is the store itself (vectors + FTS + code graph + file hashes) gzipped, so reconciliation is a plain incremental index: only files whose hashes differ from the artifact re-embed. No OCE cloud service is involved — artifacts go to storage **you** control: a path or an `https://` address. `s3://` and `gs://` addresses are refused, so use a presigned URL. If some files failed to embed, `push-index` still publishes but exits with code 1.
 
 Everyone needs the embedding provider and model the artifact was built with. An index built with provider `none` can be shared too, among teammates who also search by keyword only. `pull-index` refuses an artifact your machine could not use and leaves your index as it is; the index it replaces is kept as `context.db.pre-pull`.
 
@@ -548,14 +559,14 @@ extension/                  # VS Code extension (chat, edit review, health)
 ## 🧪 How Search Works
 
 1. **Chunking**: Your code is parsed by Tree-sitter into semantic units (functions, classes, methods). Unsupported files fall back to boundary-aware line chunking.
-2. **Embedding**: Each chunk is embedded using your chosen provider. Voyage Code-3 is optimized for code and gives the best retrieval quality.
+2. **Embedding** (optional): Each chunk is embedded using your chosen provider. Voyage Code-3 is optimized for code and gives the best retrieval quality.
 3. **Indexing**: Vectors go into `sqlite-vec`, text into FTS5, metadata into SQLite tables. All local.
 4. **Query**: Your natural language query is embedded and searched simultaneously via vector similarity and BM25.
 5. **Fusion**: Results are fused with Reciprocal Rank Fusion, then boosted by symbol-name matches, your editor context (active file, open tabs), and git recency.
 6. **Re-ranking** (optional): Top candidates are re-scored by a dedicated re-ranker for higher precision.
 7. **Graph Expansion**: Top results are expanded along the code graph — callers, callees, and referenced definitions ride along so the LLM sees the full picture.
 
-If the `sqlite-vec` extension can't load on your platform, steps 2 and 4's vector half are skipped automatically and the engine runs **keyword-only (BM25)** — slower to find conceptual matches, but everything keeps working and `getStatus()` / the CLI / the extension all surface the mode.
+Without an embedding provider, or if `sqlite-vec` can't load on your platform, steps 2 and 4's vector half are skipped and the engine runs **keyword-only (BM25)** — weaker on conceptual matches, but everything keeps working and `getStatus()` / the CLI / the extension all surface the mode.
 
 ## 📏 Measuring Retrieval Quality
 
@@ -605,7 +616,7 @@ Keep your eval sets out of the index by listing their directory in `.contextigno
 ## 📦 Requirements
 
 - Node.js 22.12 or newer (22 and 24 LTS install without a compiler; Node 20 is end-of-life and the SQLite binding no longer ships prebuilt binaries for it)
-- A chat model — `oce setup` lists free options (Ollama locally, or a free-tier key from Google, Groq, Cerebras, or OpenRouter)
+- A chat model — `oce setup` lists free options (Ollama locally, or a free-tier key from Google, OpenRouter, or Groq)
 - Embeddings are optional: without them, search runs keyword-only (BM25). For semantic ranking use [Ollama](https://ollama.com) (`nomic-embed-text`, free and local), the optional `@huggingface/transformers` package (`--provider local`), or a Voyage / OpenAI key
 - Platforms without a [sqlite-vec](https://github.com/asg017/sqlite-vec) build (e.g. win32-arm64, Alpine) also run keyword-only
 

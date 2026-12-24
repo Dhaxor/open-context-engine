@@ -95,7 +95,7 @@
       "name": "How do I run RAG on my own codebase locally?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "With Open Context Engine: npm install -g @dhaxor/open-context, then oce index (builds a local SQLite index with AST-aware chunks, hybrid retrieval, and a code graph), then oce search \"your question\" to query it, or oce mcp install claude-code to serve it to Claude Code over MCP. Embeddings run in-process by default, so nothing leaves your machine."
+        "text": "With Open Context Engine: npm install -g @dhaxor/open-context, then oce index (builds a local SQLite index with AST-aware chunks, keyword search, and a code graph), then oce search \"your question\" to query it, or oce mcp install claude-code to serve it to Claude Code over MCP. For semantic search too, run npm install -g @huggingface/transformers first: embeddings then run in-process, so nothing leaves your machine."
       }
     },
     {
@@ -203,9 +203,9 @@
     <h2>Run code RAG locally in three commands</h2>
     <p>Open Context Engine is a code-RAG engine you can run over your own repository — local, private, and free (MIT core):</p>
     <pre>npm install -g @dhaxor/open-context
-oce index                        # AST-aware chunks + hybrid index + code graph, in local SQLite
+oce index                        # AST-aware chunks + search index + code graph, in local SQLite
 oce search "where do we validate JWTs?"</pre>
-    <p>Embeddings run in-process (MiniLM by default — no API key), everything lives in local SQLite, and if the vector extension is unavailable the engine degrades to keyword-only BM25 instead of dying. To give an <a href="/agentic-workflow">agentic workflow</a> this grounding, serve it over MCP — the <a href="/mcp-server">MCP server guide</a> covers Claude Code and Cursor in one command each.</p>
+    <p>Keyword search (BM25) works at once. <code>npm install -g @huggingface/transformers</code> adds semantic search with MiniLM embeddings that run in-process, with no API key. Everything lives in local SQLite. To give an <a href="/agentic-workflow">agentic workflow</a> this grounding, serve it over MCP — the <a href="/mcp-server">MCP server guide</a> covers Claude Code and Cursor in one command each.</p>
 
     <h2>Measure before you trust</h2>
     <p>The uncomfortable question for any code-RAG tool: <em>what's your recall@10?</em> If a vendor can't answer with a methodology — gold sets, scoring metrics, before/after for ranking changes — its accuracy claims are marketing. OCE treats retrieval quality like tests: committed gold sets (this repo, Flask 3.1.2, gin v1.10.0), CI baselines, and a public <a href="/benchmarks">benchmarks page</a> generated from the eval harness's own reports. The harness ships with the product, so you can score it on your own codebase too.</p>

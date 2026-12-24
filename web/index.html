@@ -222,7 +222,7 @@ oce search "how does the auth middleware work?"</pre></div>
               <tr><td>Embeddings</td><td>Voyage · OpenAI</td><td>in-process ONNX or Ollama</td><td class="yes">✓ offline</td></tr>
               <tr><td>Keyword search</td><td>—</td><td>SQLite FTS5, always local</td><td class="yes">✓ offline</td></tr>
               <tr><td>Reranking</td><td>Voyage · Cohere</td><td>in-process cross-encoder</td><td class="yes">✓ offline</td></tr>
-              <tr><td>Agent LLM</td><td>Anthropic · OpenAI · free tiers: Gemini, Groq, Cerebras, OpenRouter</td><td>Ollama / any OpenAI-compatible</td><td class="yes">✓ offline</td></tr>
+              <tr><td>Agent LLM</td><td>Anthropic · OpenAI · free tiers: Gemini, OpenRouter, Groq</td><td>Ollama / any OpenAI-compatible</td><td class="yes">✓ offline</td></tr>
               <tr><td>Index storage</td><td>—</td><td>local SQLite + sqlite-vec</td><td class="yes">✓ offline</td></tr>
             </tbody>
           </table>
@@ -321,7 +321,7 @@ bearer auth · /health · watching</span></pre></div>
       <div class="result reveal"><h3>What is an agentic workflow?</h3><p>Software where an LLM plans, calls tools, observes results, and loops until a goal is met — instead of answering once. <a href="/agentic-workflow">Read the full guide</a>. For connecting agents to your code over MCP, see <a href="/mcp-server">the MCP server guide</a>.</p></div>
       <div class="result reveal"><h3>Why is code retrieval the bottleneck?</h3><p>The agent's context window is smaller than your codebase. Hybrid retrieval over an AST-aware index decides what the model actually sees — and acts on.</p></div>
       <div class="result reveal"><h3>How do I ground Claude Code or Cursor?</h3><p>Install, then one command: <code>oce mcp install claude-code</code> (or <code>cursor</code>, <code>vscode</code>, <code>windsurf</code>, <code>claude-desktop</code>). Step by step for <a href="/claude-code">Claude Code</a> and <a href="/cursor">Cursor</a>.</p></div>
-      <div class="result reveal"><h3>Does it work offline?</h3><p>Yes — local MiniLM embeddings in-process, local SQLite storage, keyword-only fallback. Nothing is sent anywhere.</p></div>
+      <div class="result reveal"><h3>Does it work offline?</h3><p>Yes. Keyword search works at once, one optional npm package adds in-process MiniLM embeddings, and the index is local SQLite. Nothing is sent anywhere.</p></div>
       <div class="result reveal"><h3>Is it an alternative to Augment's context engine?</h3><p>For giving agents codebase context over MCP, yes — MIT-licensed and indexed on your machine. <a href="/augment-alternative">What differs</a>, and how it compares with <a href="/comparison">Cursor, Copilot and other MCP servers</a>.</p></div>
       <div class="result reveal"><h3>Can agents remember things across sessions?</h3><p>Yes — durable, local memory over MCP that you can read and correct. See <a href="/agent-memory">agent memory</a>.</p></div>
     </div>
@@ -454,7 +454,7 @@ bearer auth · /health · watching</span></pre></div>
       "name": "Does Open Context Engine work offline?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Local MiniLM embeddings run in-process with no API key, the index is local SQLite, and a keyword-only mode kicks in if vector search is unavailable."
+        "text": "Yes. Keyword search works at once, one optional npm package adds in-process MiniLM embeddings with no API key, and the index is local SQLite."
       }
     },
     {

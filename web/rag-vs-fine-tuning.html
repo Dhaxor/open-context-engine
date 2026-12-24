@@ -103,7 +103,7 @@
       "name": "How do I run RAG over my own codebase?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "With Open Context Engine: npm install -g @dhaxor/open-context, then oce index builds a local AST-aware hybrid index (semantic + keyword), and oce search queries it — or serve it to Claude Code and Cursor over MCP with oce mcp install claude-code. Fully local by default; no code leaves the machine."
+        "text": "With Open Context Engine: npm install -g @dhaxor/open-context, then oce index builds a local AST-aware index (keyword search at once, semantic with one optional package), and oce search queries it — or serve it to Claude Code and Cursor over MCP with oce mcp install claude-code. Fully local by default; no code leaves the machine."
       }
     }
   ]
@@ -219,7 +219,7 @@
     <h2>The standard answer: both, with retrieval first</h2>
     <p>Mature teams compose them: retrieval supplies facts and current code; fine-tuning (when justified) supplies manner and format. If you only do one for codebase work, do retrieval — it's where the correctness lives. See the <a href="/code-rag">code RAG guide</a> for what a good retrieval pipeline needs (AST-aware chunking, hybrid fusion, measurement), or go straight to running it:</p>
     <pre>npm install -g @dhaxor/open-context
-oce index                    # local hybrid index, minutes
+oce index                    # local index, minutes
 oce mcp install claude-code  # ground Claude Code in the real source</pre>
     <p>The <a href="/mcp-server">MCP server guide</a> covers Cursor and HTTP clients too; the <a href="/benchmarks">benchmarks page</a> shows what the retrieval actually scores before you trust it.</p>
 
