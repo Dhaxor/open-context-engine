@@ -12,14 +12,16 @@ import { parentPort, workerData } from "worker_threads";
 import { AstChunker } from "./ast-chunker";
 import { CodeChunker } from "./chunker";
 import { extractEdges } from "./graph-extractor";
+import { allowV8Flags } from "./ast-graph-shared";
 import { File, Chunk } from "./types";
 import { GraphEdge } from "./code-graph";
 
-interface WorkerInit { maxChunkChars: number; chunkSize?: number; chunkOverlap?: number; }
+interface WorkerInit { maxChunkChars: number; chunkSize?: number; chunkOverlap?: number; allowV8Flags?: boolean; }
 interface WorkRequest { id: number; file: File; }
 export interface WorkResponse { id: number; ok: boolean; chunks?: Chunk[]; edges?: GraphEdge[]; error?: string; }
 
 const init = (workerData ?? {}) as WorkerInit;
+if (init.allowV8Flags) allowV8Flags();
 const chunker = new AstChunker({
   maxChunkChars: init.maxChunkChars,
   fallback: new CodeChunker(init.chunkSize, init.chunkOverlap, init.maxChunkChars),

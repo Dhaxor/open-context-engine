@@ -23,6 +23,11 @@
   install, so every file failed and search found nothing. With nothing set up,
   `oce` now uses keyword search and prints how to add semantic search. Install
   the package and the next `oce index` moves the index up.
+- **The first index of a small project takes under a second, not several.** Node
+  spent seconds to minutes optimizing the parsers for TypeScript, JavaScript,
+  C++, Ruby, Kotlin and Swift, which also held up the exit. On Node 24 that took
+  over 1 GB of memory, and projects with Swift files ended in "Fatal process out
+  of memory". On Windows, `oce mcp` could crash as it stopped.
 - **Reading never clears an index.** A plain `oce search` after
   `oce index -p none` emptied it. Only `oce index`, `oce watch`, `oce mcp`,
   `push-index` and `pull-index` may rebuild one; the other commands use the

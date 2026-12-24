@@ -323,6 +323,11 @@ const saved = agent.exportSession();          // persist; importSession(saved) r
 ctx.close();
 ```
 
+Start your program with `node --liftoff-only` if it indexes TypeScript,
+JavaScript, C++, Ruby, Kotlin or Swift. Without it, Node spends seconds to
+minutes optimizing the parser, and Node 24 can run out of memory on Swift. The
+CLI does this for itself; the library leaves your process's V8 flags alone.
+
 ### MCP Server Integration
 
 ```typescript

@@ -2,6 +2,7 @@
 import "./require-node"; // first: explains an unsupported Node before a dependency crashes on it
 import { Command } from "commander";
 import { packageVersion } from "../version";
+import { allowV8Flags } from "../core/ast-graph-shared";
 import { createCliIo, CliFatalError, CliIo, stopOnClosedPipe } from "./io";
 import { checkWorkspaces } from "./workspace";
 import { failInitialize } from "../mcp/startup-error";
@@ -38,9 +39,11 @@ export function buildProgram(io: CliIo = createCliIo()): import("commander").Com
   return program;
 }
 
-// Only the real entry point parses argv and owns process exit codes. Tests
-// call buildProgram().parseAsync() with their own io and never get killed.
+// Only the real entry point parses argv and owns process exit codes and V8
+// flags. Tests call buildProgram().parseAsync() with their own io and never
+// get killed.
 if (require.main === module) {
+  allowV8Flags();
   stopOnClosedPipe();
   buildProgram().parseAsync().catch(async (err: any) => {
     // Every action is async. `parse()` left their rejections unhandled, so a
