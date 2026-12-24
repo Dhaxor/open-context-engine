@@ -31,12 +31,14 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       const { pushArtifact } = await import("../../core/index-artifact");
       const ctx = await OpenContext.create(config);
       try {
-        // Said before the upload replaces the team's last good artifact.
+        // Refused, not warned about: nobody reads the log of a CI job that
+        // passes, and the upload would replace the index the team is using.
         const store = ctx.getStore();
-        if (config.embedding.provider !== "none" && !store.isVectorAvailable() && !store.getStaleReason()) {
-          io.warn(
-            `⚠ sqlite-vec is unavailable on this machine, so this index has no ${config.embedding.provider}:${config.embedding.model} embeddings. ` +
-            "The artifact will be keyword-only, and teammates using semantic search cannot install it. Publish from a machine that supports sqlite-vec to share embeddings.",
+        if (config.keywordOnly !== "explicit" && !store.isVectorAvailable() && !store.getStaleReason()) {
+          io.fatal(
+            "Nothing was published. This index would have no embeddings, because sqlite-vec does not work on this machine ('oce status' says why), " +
+            `and teammates who use ${config.embedding.provider}:${config.embedding.model} could not install it.\n` +
+            "Publish from a machine where sqlite-vec works. To share a keyword-only index on purpose, add --provider none.",
           );
         }
         if (refresh) {

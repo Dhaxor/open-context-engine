@@ -459,7 +459,7 @@ oce pull-index https://artifacts.example.com/oce/main.db.gz --token "$TOKEN"
 
 The artifact is the store itself (vectors + FTS + code graph + file hashes) gzipped, so reconciliation is a plain incremental index: only files whose hashes differ from the artifact re-embed. No OCE cloud service is involved — artifacts go to storage **you** control.
 
-Everyone needs the embedding provider and model the artifact was built with. An index built with provider `none` can be shared too, among teammates who also search by keyword only. `pull-index` refuses an artifact your machine could not use and leaves your index as it is; the index it replaces is kept as `context.db.pre-pull`.
+Everyone needs the embedding provider and model the artifact was built with. An index built with provider `none` can be shared too, among teammates who also search by keyword only. Without `--provider none`, `push-index` stops when it could not make embeddings, so a CI machine that lacks something never replaces the team's index with a lesser one. `pull-index` refuses an artifact your machine could not use and leaves your index as it is; the index it replaces is kept as `context.db.pre-pull`.
 
 On top of that, a machine-wide **embedding cache** (`~/.open-context/embed-cache.db`, on by default in the CLI and extension) keys vectors by content hash: identical code never embeds twice, across repos, branches, and store rebuilds. Disable with `--no-embed-cache` or `openContext.embedding.cache.enabled`.
 
