@@ -315,6 +315,22 @@ describe("AstChunker keeps the whole file searchable", () => {
     expect(chunks.filter(c => c.startLine === 2 && c.endLine === 2).length).toBeGreaterThan(1);
   });
 
+  it.each<[string, string[], string[]]>([
+    ["theme.php", ["<?php", "function helper() { return 1; }", "?>", "<?php get_header(); ?>", "<?php the_post_thumbnail('large'); ?>"], ["get_header", "the_post_thumbnail"]],
+    ["a.rb", ["module Billing", "  MAX_RETRIES = 5", "  def self.run; end", "end"], ["MAX_RETRIES = 5"]],
+    ["a.ts", ['import type { A } from "./a"; const early = 1;', "export function f() { return early; }"], ["const early = 1"]],
+  ])("keeps the code beside an import, a PHP tag or the start of a module (%s)", async (name, lines, kept) => {
+    const text = (await chunker.chunkFile(file(lines.join("\n"), name))).map(c => c.contents).join("\n");
+    for (const part of kept) expect(text).toContain(part);
+  });
+
+  it.each(["server.h", "server.hpp"])("does not take a use of a C struct for its definition (%s)", async name => {
+    const lines = ["struct server;", "struct connection {", "  struct server *owner;", "  int fd;", "};", "struct server {", "  struct connection *first;", "};", "int server_start(struct server *s);"];
+    const chunks = await chunker.chunkFile(file(lines.join("\n"), name));
+    expect(chunks.filter(c => c.symbolName).map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["connection", 2, 5], ["server", 6, 8]]);
+    expect(chunks.map(c => c.contents).join("\n")).toContain("int server_start");
+  });
+
   it("reads files with Windows line ends the same way", async () => {
     const src = "/** Doubles. */\nexport const double = (v) => {\n  return v * 2;\n};\n\nconst LIMIT = 3;\n\nfunction last() {\n  return 1;\n}\n";
     const where = async (s: string) => (await chunker.chunkFile(file(s, "a.ts"))).map(c => [c.startLine, c.endLine, c.symbolName]);

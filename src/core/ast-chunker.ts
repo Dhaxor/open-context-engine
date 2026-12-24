@@ -177,9 +177,11 @@ export class AstChunker {
       const end = child.endPosition.row + (child.endPosition.column === 0 && child.endPosition.row > child.startPosition.row ? 0 : 1);
       const alone = COMMENT.test(child.type) ? parts.comments : DECORATOR.test(child.type) ? parts.decorators : IMPORT.test(child.type) ? parts.skipped : null;
       if (alone) {
-        if (this.startsLine(child)) for (let i = start; i <= end; i++) alone.add(i);
+        if (this.startsLine(child) && (alone !== parts.skipped || this.endsLine(child))) for (let i = start; i <= end; i++) alone.add(i);
         continue;
       }
+      // `struct x *next;` and `class X;` name a type that is defined elsewhere.
+      if (/^(?:class|struct|union|enum)_specifier$/.test(child.type) && !child.childForFieldName("body")) continue;
       const kind = spec.atomic.get(child.type);
       if (kind) { parts.pieces.push({ kind, name: this.nameOf(child, spec), parent, start, end }); continue; }
       const value = spec.declares?.(child, node);
@@ -198,7 +200,9 @@ export class AstChunker {
       if (!spec.classlike?.has(child.type)) {
         const body = child.childForFieldName("body");
         // `impl Display for Shop {` does say something.
-        if (body && child.type !== "impl_item") for (let i = start; i <= body.startPosition.row + 1 && i < end; i++) parts.skipped.add(i);
+        // Ruby's body has no brace: it starts at the first line inside.
+        const opened = body && body.startPosition.row + (body.text.startsWith("{") ? 1 : 0);
+        if (opened && child.type !== "impl_item") for (let i = start; i <= opened && i < end; i++) parts.skipped.add(i);
         this.collect(child, spec, name, parts);
         continue;
       }
@@ -221,6 +225,17 @@ export class AstChunker {
   private startsLine(node: TsNode): boolean {
     const previous = node.previousSibling;
     return !previous || previous.endPosition.row < node.startPosition.row || previous.endPosition.column === 0;
+  }
+
+  /** Whether only imports and comments share the last line of an import. In a
+   *  PHP template, code follows the tag: `<?php get_header(); ?>`. */
+  private endsLine(node: TsNode): boolean {
+    const row = node.endPosition.row;
+    const after = (n: TsNode): TsNode | null => n.nextSibling ?? (n.parent && after(n.parent)); // a later tag has a parent of its own
+    for (let next = after(node); next && next.startPosition.row === row; next = after(next)) {
+      if (!/^[;\s]*$/.test(next.type) && !IMPORT.test(next.type) && !(COMMENT.test(next.type) && node.type !== "php_tag")) return node.endPosition.column === 0;
+    }
+    return true;
   }
 
   /** Gives every piece its decorators and the short comment above it, and every
