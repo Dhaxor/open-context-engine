@@ -67,11 +67,10 @@ describe("import edges name real files", () => {
     expect(importersOf("b.ts")).toEqual(["a.ts"]);
   });
 
-  it("follows a renamed file, also from an index that did not keep the names", async () => {
+  it("follows a renamed file", async () => {
     write("a.ts", 'import { b } from "./b";\nexport const a = b();\n');
     write("b.ts", "export function b() { return 1; }\n");
     await ctx.indexWorkspace();
-    (ctx.getStore() as any).db.exec("ALTER TABLE graph_edges DROP COLUMN import_path; UPDATE graph_edges SET target_path = 'b' WHERE target_path = 'b.ts' AND source_path = 'a.ts'");
     for (const [from, to] of [["b.ts", "b.ts"], ["b.ts", "b.tsx"], ["b.tsx", "b/index.ts"], ["b/index.ts", "b.js"]]) {
       fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
       fs.renameSync(path.join(dir, from), path.join(dir, to));
@@ -80,15 +79,80 @@ describe("import edges name real files", () => {
     }
   });
 
-  it("forgets a deleted file that was empty", async () => {
+  it.each(["incrementalIndex", "indexWorkspace"] as const)("forgets a deleted file that was empty (%s)", async (run) => {
     write("pkg/__init__.py", "");
     write("main.py", "import pkg\n");
     await ctx.indexWorkspace();
     fs.rmSync(path.join(dir, "pkg/__init__.py"));
-    expect((await ctx.incrementalIndex()).removed).toEqual(["pkg/__init__.py"]);
+    await ctx[run]();
     expect((await ctx.incrementalIndex()).removed).toEqual([]);
     expect(importersOf("pkg/__init__.py")).toEqual([]);
   });
+
+  it("follows a file that is removed by itself", async () => {
+    write("a.ts", 'import { b } from "./b";\nexport const a = b();\n');
+    write("b.ts", "export function b() { return 1; }\n");
+    write("b/index.ts", "export function b() { return 2; }\n");
+    await ctx.indexWorkspace();
+    expect(importersOf("b.ts")).toEqual(["a.ts"]);
+    await ctx.removeFromIndex(["b.ts"]);
+    expect(importersOf("b/index.ts")).toEqual(["a.ts"]);
+  });
+
+  describe("an index made by 0.9.0", () => {
+    const edges = () => (ctx.getStore() as any).db.prepare("SELECT source_path, source_symbol, target_path, target_symbol, kind FROM graph_edges ORDER BY 1, 2, 3, 4, 5").all();
+    // What 0.9.0 leaves: no import columns, no name for a default export or a
+    // required module, and no edges to a file that it read after the importer.
+    const asOld = () => (ctx.getStore() as any).db.exec(`
+      ALTER TABLE graph_edges DROP COLUMN import_path; ALTER TABLE graph_edges DROP COLUMN import_symbol; DELETE FROM meta WHERE key = 'graph_version';
+      DELETE FROM graph_edges WHERE source_symbol = 'default' OR target_path IN ('tax.js', 'price.js') AND source_path != target_path`);
+    beforeEach(async () => {
+      write("cart.js", 'const price = require("./price");\nfunction cart(items) {\n  return items.map(price);\n}\n');
+      write("price.js", 'import tax from "./tax.js";\nfunction price(net) {\n  return net + tax(net);\n}\nmodule.exports = price;\n');
+      write("tax.js", "export default function tax(net) {\n  return net * 0.2;\n}\n");
+      await ctx.indexWorkspace();
+    });
+
+    it("gets the links of a new one from an incremental run that finds nothing to index", async () => {
+      const fresh = edges();
+      asOld();
+      const progress: string[] = [];
+      expect((await ctx.incrementalIndex(status => progress.push(status))).newlyIndexed).toEqual([]);
+      expect(edges()).toEqual(fresh);
+      expect(progress).toContain("linking");
+      progress.length = 0;
+      await ctx.incrementalIndex(status => progress.push(status));
+      expect(progress).not.toContain("linking");
+    });
+
+    it("gets back the links that 0.9.0 drops when both versions use the index", async () => {
+      const fresh = edges();
+      (ctx.getStore() as any).db.exec(`
+        DELETE FROM graph_edges WHERE source_path = 'tax.js' OR target_path = 'tax.js';
+        INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind) VALUES ('tax.js', 'tax', 'tax.js', 'tax', 'exports')`);
+      await ctx.incrementalIndex();
+      expect(edges()).toEqual(fresh);
+    });
+  });
+
+  it("does not slow down with the number of files that import one module", async () => {
+    const store = ctx.getStore();
+    const time = (n: number) => {
+      const db = (store as any).db;
+      db.exec("DELETE FROM graph_edges; DELETE FROM files");
+      const files = ["log.ts", ...Array.from({ length: n }, (_, i) => `f${i}.ts`)];
+      db.transaction(() => { for (const f of files) store.upsertFile(f, "x"); })();
+      store.addGraphEdges(files.slice(1).map(sourcePath => ({ sourcePath, sourceSymbol: "log", targetPath: "log", targetSymbol: "log", kind: "imports", confidence: 1 })));
+      const start = performance.now();
+      store.resolveGraphTargets();
+      const took = performance.now() - start;
+      expect(db.prepare("SELECT COUNT(*) AS n FROM graph_edges WHERE target_path = 'log.ts'").get().n).toBe(n);
+      return took;
+    };
+    time(500);
+    // Ten times the files took about a hundred times as long.
+    expect(time(10_000)).toBeLessThan(Math.max(500, time(1000) * 40));
+  }, 60_000);
 
   it("picks the likeliest of several files with one name", () => {
     const resolve = moduleResolver(["b.js", "b.py", "b/index.ts", "b.ts", "c.js", "d/index.js", "e.css"]);
@@ -97,11 +161,20 @@ describe("import edges name real files", () => {
     expect(["b.py", "a.vue", "a.go", "a.rb"].map(importer => resolve("b", importer))).toEqual(["b.py", "b.ts", undefined, undefined]);
   });
 
+  it("knows a folder from a file, and the TypeScript behind .mjs and .cjs", () => {
+    const resolve = moduleResolver(["lib.ts", "lib/index.ts", "index.ts", "m.ts", "m.mts", "t.d.ts", "u.ts", "u.d.ts", "mod"]);
+    const from = (target: string) => resolve(target, "a.ts");
+    expect(["lib", "lib/", "./", "m.mjs", "m", "t", "u"].map(from)).toEqual(["lib.ts", "lib/index.ts", "index.ts", "m.mts", "m.ts", "t.d.ts", "u.ts"]);
+    expect(resolve("mod", "Button.cs")).toBeUndefined();
+  });
+
   it("looks where Python does", () => {
     const resolve = moduleResolver(["config.py", "worker/config.py", "worker/main.py", "app/__init__.py", "app/logging.py", "app/main.py", "app/config.py"]);
     expect(resolve("config", "worker/main.py")).toBe("worker/config.py");
     expect(resolve("config", "app/main.py")).toBe("config.py");
     expect(resolve("logging", "app/main.py")).toBeUndefined(); // Python's own
+    expect(resolve("./app/config", "app/main.py")).toBe("app/config.py"); // from .config import …
+    expect(resolve("./config", "worker/main.py")).toBe("config.py"); // from ..config import …
   });
 });
 
@@ -133,6 +206,94 @@ describe("GraphExpander", () => {
     expect(neighbours("tax")).toEqual({ "src/price.ts": "src/price.ts:price calls this" });
   });
 
+  it.each([
+    ["import x = require", 'import taxes = require("./tax");', "taxes.tax(net)", "export function tax(net: number) {\n  return net * 0.2;\n}\n"],
+    ["one name of a required module", 'const vat = require("./tax").tax;', "vat(net)", "export function tax(net: number) {\n  return net * 0.2;\n}\n"],
+    ["a default export among others", 'import vat from "./tax";', "vat(net)", "function tax(net: number) {\n  return net * 0.2;\n}\n\nexport { tax as default };\n"],
+    ["a name that is exported under another", 'import { vat } from "./tax";', "vat(net)", "function tax(net: number) {\n  return net * 0.2;\n}\n\nexport { tax as vat };\n"],
+    ["a call in a template", 'import { tax } from "./tax";', "Number(`${tax(net)}`)", "export function tax(net: number) {\n  return net * 0.2;\n}\n"],
+  ])("follows %s both ways", async (_, line, call, tax) => {
+    write("src/price.ts", `${line}\n\nexport function price(net: number) {\n  return net + ${call};\n}\n`);
+    write("src/tax.ts", tax);
+    await ctx.indexWorkspace();
+    expect(neighbours("price")).toEqual({ "src/tax.ts": "calls src/tax.ts:tax" });
+    expect(neighbours("tax")).toEqual({ "src/price.ts": "src/price.ts:price calls this" });
+  });
+
+  it.each([
+    ["a name", 'export { tax } from "./tax";', "tax(net)", "import { tax } from"],
+    ["everything", 'export * from "./tax";', "tax(net)", "import { tax } from"],
+    ["another name", 'export { tax as vat } from "./tax";', "vat(net)", "import { vat } from"],
+    ["an import", 'import { tax } from "./tax";\nexport { tax };', "tax(net)", "import { tax } from"],
+    ["a default export", 'export { default as tax } from "./rate";', "tax(net)", "import { tax } from"],
+    ["everything, to a whole import", 'export * from "./tax";', "lib.tax(net)", "import * as lib from"],
+  ])("goes through an index file that passes on %s", async (_, index, call, line) => {
+    write("src/price.ts", `${line} "./lib";\n\nexport function price(net: number) {\n  return net + ${call};\n}\n`);
+    write("src/lib/index.ts", `${index}\n`);
+    write("src/lib/tax.ts", "export function tax(net: number) {\n  return net * 0.2;\n}\n");
+    write("src/lib/rate.ts", "export default function rate(net: number) {\n  return net * 0.3;\n}\n");
+    await ctx.indexWorkspace();
+    const [file, name] = index.includes("default") ? ["src/lib/rate.ts", "rate"] : ["src/lib/tax.ts", "tax"];
+    expect(neighbours("price")).toEqual({ [file]: `calls ${file}:${name}` });
+    expect(neighbours(name)).toEqual({ "src/price.ts": "src/price.ts:price calls this" });
+  });
+
+  it("ends when index files pass names on in a circle", async () => {
+    write("a/index.ts", 'export * from "../b";\n');
+    write("b/index.ts", 'export * from "../a";\n');
+    write("price.ts", 'import { tax } from "./a";\n\nexport function price(net: number) {\n  return tax(net);\n}\n');
+    await ctx.indexWorkspace();
+    expect(neighbours("price")).toEqual({});
+  });
+
+  it.each([
+    ["from . import helpers", "helpers.run()"],
+    ["from pkg import helpers", "helpers.run()"],
+    ["from pkg import helpers as h", "h.run()"],
+    ["import pkg.helpers", "pkg.helpers.run()"],
+    ["import pkg.helpers as h", "h.run()"],
+    ["from pkg.helpers import run", "run()"],
+    ["from pkg import run", "run()"],
+  ])("follows Python's %s both ways", async (line, call) => {
+    write("pkg/__init__.py", "from .helpers import run\n");
+    write("pkg/helpers.py", "def run():\n    return 1\n");
+    write("pkg/main.py", `${line}\n\ndef main():\n    return ${call}\n`);
+    await ctx.indexWorkspace();
+    expect(neighbours("main")).toEqual({ "pkg/helpers.py": "calls pkg/helpers.py:run" });
+    expect(neighbours("run")).toEqual({ "pkg/main.py": "pkg/main.py:main calls this" });
+  });
+
+  it("does not take another thing with the name for the import", async () => {
+    write("parser.ts", "export function parse(text: string) {\n  return text;\n}\n");
+    write("settings.ts", `import { parse } from "./parser";
+
+export function readSettings(text: string) {
+  return JSON.parse(text);
+}
+
+export function remarks(text: string) {
+  // parse(text) is slow
+  return "parse(" + text + ")" + 'parse()' + \`parse()\`;
+}
+
+export function readRows(text: string) {
+  return parse(text);
+}
+`.replace(/\\`/g, "`"));
+    await ctx.indexWorkspace();
+    expect(neighbours("parse")).toEqual({ "settings.ts": "settings.ts:readRows calls this" });
+    expect(neighbours("readSettings")).toEqual({});
+    expect(neighbours("remarks")).toEqual({});
+  });
+
+  it("does not take the use of one member for the use of the module's default export", async () => {
+    write("server.ts", "export default function start() {\n  return 1;\n}\n\nexport function helper() {\n  return 2;\n}\n");
+    write("app.ts", 'import * as server from "./server";\n\nexport function boot() {\n  return server.helper();\n}\n');
+    await ctx.indexWorkspace();
+    expect(neighbours("boot")).toEqual({ "server.ts": "calls server.ts:helper" });
+    expect(neighbours("start")).toEqual({});
+  });
+
   it("follows a Python module that is imported whole", async () => {
     write("price.py", "import tax\n\ndef price(net):\n    return net + tax.vat(net)\n");
     write("tax.py", "def vat(net):\n    return net * 0.2\n");
@@ -148,6 +309,22 @@ describe("GraphExpander", () => {
     const paths = async (pathPrefix?: string) => [...new Set((await ctx.searchRaw("price", 5, { pathPrefix })).map(r => r.chunk.path))].sort();
     expect(await paths()).toEqual(["lib/tax.ts", "src/price.ts"]);
     expect(await paths("src/")).toEqual(["src/price.ts"]);
+  });
+
+  it("keeps the room for neighbours inside that folder", async () => {
+    for (const name of ["one", "two", "three", "four"]) write(`lib/${name}.ts`, `export function ${name}() {\n  return 1;\n}\n`);
+    write("src/help.ts", "export function help() {\n  return 1;\n}\n");
+    write("src/price.ts", `${["one", "two", "three", "four"].map(n => `import { ${n} } from "../lib/${n}";\n`).join("")}import { help } from "./help";
+
+export function price() {
+  return one() + two() + three() + four() + help();
+}
+`);
+    await ctx.indexWorkspace();
+    const paths = async (pathPrefix: string) => (await ctx.searchRaw("price", 5, { pathPrefix })).map(r => r.chunk.path).sort();
+    expect(await paths("src/")).toEqual(["src/help.ts", "src/price.ts"]);
+    expect(await paths("SRC/")).toEqual(["src/help.ts", "src/price.ts"]);
+    expect(await paths("s_c/")).toEqual([]); // not a wildcard
   });
 
   it("does not add a file that only imports the name", async () => {

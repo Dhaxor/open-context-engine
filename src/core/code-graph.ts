@@ -33,6 +33,7 @@ function moduleNames(file: string, { extensions, folder }: typeof MODULES[number
   if (rank < 0) return [];
   const stem = file.slice(0, -extensions[rank].length);
   const names: [string, number][] = [[stem, rank]];
+  if (stem.endsWith(".d")) names.push([stem.slice(0, -2), rank + 2 * extensions.length]); // types.d.ts, when there is no types.ts
   if (folder && path.posix.basename(stem) === folder) names.push([path.posix.dirname(stem), rank + extensions.length]);
   return names;
 }
@@ -55,12 +56,18 @@ export function moduleResolver(files: Iterable<string>): (target: string, import
     }
   }
   return (target, importer) => {
-    if (exact.has(target)) return target;
     const language = languageOf(importer);
+    // A C# `using mod` is not about a file called "mod".
+    if (exact.has(target) && (language || path.posix.extname(target))) return target;
     const names = language && byName.get(language)!;
     if (!names) return undefined;
-    const name = target.replace(/(?<=.)\/$/, "");
-    if (language.folder !== "__init__") return (names.get(name) ?? names.get(name.replace(/\.[cm]?jsx?$/, "")))?.file;
+    if (language.folder !== "__init__") {
+      if (target.endsWith("/")) return names.get(path.posix.join(target, language.folder))?.file;
+      const typed = target.replace(/\.([cm])js$/, ".$1ts"); // "./b.mjs" is b.mts before it is b.ts
+      return exact.has(typed) ? typed : (names.get(target) ?? names.get(target.replace(/\.[cm]?jsx?$/, "")))?.file;
+    }
+    if (target.startsWith("./")) return names.get(path.posix.normalize(target.slice(2)))?.file;
+    const name = target;
     // Python looks beside a script first, but not beside a module of a package.
     // Projects that keep their code in src/ import it without saying so.
     const folder = path.posix.dirname(importer);

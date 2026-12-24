@@ -247,9 +247,9 @@ export class OpenContext {
       const start = Date.now();
       this.failedFiles.clear();
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
-      const current = new Set(files.map(f => f.path));
-      for (const p of this.store.getIndexedPaths()) if (!current.has(p)) this.store.removeByPath(p);
+      this.forgetOthers(new Set(files.map(f => f.path)));
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
+      if (!failed.length) this.store.setGraphCurrent(); // a file that failed may keep what an older version read
       this.queryCache.invalidate();
       this.refreshRecencyScores();
       await this.recordGitState();
@@ -269,23 +269,13 @@ export class OpenContext {
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       const known = this.store.getFileHashes();
       const toIndex: File[] = [];
-      const removed: string[] = [];
-      const alreadyIndexed: string[] = [];
-      const seen = new Set<string>();
+      const unchanged: File[] = [];
       for (const file of files) {
-        seen.add(file.path);
-        const hash = computeBlobName(file.path, file.contents);
-        const prev = known.get(file.path);
-        if (prev === hash) alreadyIndexed.push(file.path);
-        else toIndex.push(file);
+        (known.get(file.path) === computeBlobName(file.path, file.contents) ? unchanged : toIndex).push(file);
       }
-      // Stale sweep over the union of hashed files AND chunk-table paths: a
-      // file whose embedding failed has chunks but no hash row — if it's
-      // deleted before a successful retry, the hash-only sweep would never
-      // clean its partial chunks out of the index.
-      for (const p of new Set([...known.keys(), ...this.store.getIndexedPaths()])) {
-        if (!seen.has(p)) { removed.push(p); this.store.removeByPath(p); }
-      }
+      const alreadyIndexed = unchanged.map(f => f.path);
+      const removed = this.forgetOthers(new Set(files.map(f => f.path)));
+      if (!this.store.isGraphCurrent()) await this.readGraphAgain(unchanged, onProgress);
       const { failed, failedReason } = await this.embedAndStoreFiles(toIndex, onProgress);
       if (toIndex.length || removed.length) {
         this.queryCache.invalidate();
@@ -317,7 +307,31 @@ export class OpenContext {
   async removeFromIndex(paths: string[]): Promise<void> {
     return this.withLock(async () => {
       for (const p of paths) { this.store.removeByPath(p); this.failedFiles.delete(p); }
+      this.store.resolveGraphTargets();
     });
+  }
+
+  /** Drops the files that are gone. A file whose embedding failed has chunks but
+   *  no hash, and an empty one has a hash but no chunks, so both are looked at. */
+  private forgetOthers(current: Set<string>): string[] {
+    const gone = [...new Set([...this.store.getFileHashes().keys(), ...this.store.getIndexedPaths()])].filter(p => !current.has(p));
+    for (const p of gone) this.store.removeByPath(p);
+    return gone;
+  }
+
+  /** Brings the graph of an index made by an older version up to date: the
+   *  files are parsed again, but nothing is embedded. */
+  private async readGraphAgain(files: File[], onProgress?: ProgressCb): Promise<void> {
+    this.store.dropOldGraph();
+    const pool = this.poolFor(files);
+    for (let i = 0; i < files.length; i += FILE_BATCH) {
+      onProgress?.("linking", i, files.length);
+      const batch = files.slice(i, i + FILE_BATCH);
+      const read = await this.chunkFileBatch(batch, pool);
+      for (const file of batch) this.store.removeGraphEdgesByPath(file.path);
+      this.store.addGraphEdges(read.flatMap(r => r.edges));
+    }
+    this.store.setGraphCurrent();
   }
 
   /**
@@ -339,23 +353,12 @@ export class OpenContext {
    * (it embeds in sub-batches): they are searchable, and a retry replaces them.
    */
   private async embedAndStoreFiles(files: File[], onProgress?: ProgressCb): Promise<{ failed: string[]; failedReason?: string }> {
-    // Process files in bounded batches so we never hold the whole repo's chunks
-    // and embedding vectors in memory at once — only one FILE_BATCH window.
-    const FILE_BATCH = 48;
     const MAX_CONSECUTIVE_WINDOW_FAILURES = 3;
     let filesDone = 0;
     const failed: string[] = [];
     let failedReason: string | undefined;
     let consecutiveFailures = 0;
-    // Workers only pay off past a few hundred files: each worker loads its
-    // own WASM grammars, which dominates small runs (measured 0.88x on a
-    // 186-file repo, so auto mode keeps those inline). An explicit numeric
-    // `parallelism` always uses the pool.
-    const AUTO_POOL_MIN_FILES = 500;
-    const usePool = this.parallelism !== false
-      && (typeof this.parallelism === "number" ? this.parallelism > 0
-          : files.length >= AUTO_POOL_MIN_FILES && os.cpus().length >= 4);
-    const pool = usePool ? this.ensureChunkPool() : null;
+    const pool = this.poolFor(files);
     this.pendingFiles = new Set(files.map(f => f.path));
     const done = (file: File): void => { this.pendingFiles.delete(file.path); this.failedFiles.delete(file.path); };
     onProgress?.("indexing", 0, files.length);
@@ -425,6 +428,17 @@ export class OpenContext {
     for (const p of failed) this.failedFiles.set(p, failedReason ?? "embedding failed");
     this.store.resolveGraphTargets();
     return { failed, failedReason };
+  }
+
+  /** The worker pool, when a run is big enough to gain from it. Each worker
+   *  loads its own WASM grammars, which dominates small runs (measured 0.88x on
+   *  a 186-file repo). An explicit numeric `parallelism` always uses the pool. */
+  private poolFor(files: File[]): ChunkWorkerPool | null {
+    const AUTO_POOL_MIN_FILES = 500;
+    const usePool = this.parallelism !== false
+      && (typeof this.parallelism === "number" ? this.parallelism > 0
+          : files.length >= AUTO_POOL_MIN_FILES && os.cpus().length >= 4);
+    return usePool ? this.ensureChunkPool() : null;
   }
 
   /** Lazily spawn the worker pool (first big run pays the startup, later
@@ -749,6 +763,10 @@ export class OpenContext {
     return Math.floor(maxTokens * 2.5);
   }
 }
+
+/** Files are read in windows of this many, so that the chunks and vectors of a
+ *  whole repository are never in memory at once. */
+const FILE_BATCH = 48;
 
 export type ProgressCb = (status: string, current: number, total: number) => void;
 

@@ -1,5 +1,5 @@
 import * as path from "path";
-import { SqliteStore } from "./sqlite-store";
+import { SqliteStore, underPrefix } from "./sqlite-store";
 import { SearchResult, SearchConfig } from "./types";
 import { EmbeddingProvider } from "./embedder";
 import { Reranker } from "./reranker";
@@ -144,9 +144,10 @@ export class HybridRetriever {
     if (!(opts.expandSymbols ?? this.search.expandSymbols ?? true)) {
       return { results: trimmed, reasons: new Map<string, string>() };
     }
-    const { results, reasons } = this.graphExpander ? this.graphExpander.expand(trimmed, query) : this.expandResults(trimmed, query);
     const { pathPrefix } = opts;
-    return { results: pathPrefix ? results.filter(r => r.chunk.path.startsWith(pathPrefix)) : results, reasons };
+    if (this.graphExpander) return this.graphExpander.expand(trimmed, query, { pathPrefix });
+    const { results, reasons } = this.expandResults(trimmed, query);
+    return { results: pathPrefix ? results.filter(r => underPrefix(r.chunk.path, pathPrefix)) : results, reasons };
   }
 
   /**

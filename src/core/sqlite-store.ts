@@ -208,6 +208,9 @@ const SCHEMA_VERSION = "3";
 /** Meta key holding why a keyword-only store has no vectors. */
 const KEYWORD_ONLY_KEY = "keyword_only";
 
+/** Raise it when edge extraction finds more: every file is then read again, without embedding anything. */
+const GRAPH_VERSION = "1";
+
 /** BM25 column weights for (path, symbol, content).
  *
  * Content is the noisiest channel: "chunks" appears hundreds of times in
@@ -226,6 +229,9 @@ export class SqliteStore {
   private _vectorDiagnosis?: NativeBindingDiagnosis;
   /** Set when a read-only open declined to rebuild a mismatched store. */
   private staleReason: string | null = null;
+  /** The files that edges were last pointed at, and the files whose edges came after that. */
+  private resolver: { files: Set<string>; resolve: ReturnType<typeof moduleResolver> } | null = null;
+  private unresolved = new Set<string>();
   /** The file and the kind of index this store opened: see wasReplaced(). */
   private opened = { file: 0n, builtAs: "" };
   private insertChunkStmt!: Statement<any[]>;
@@ -797,8 +803,8 @@ export class SqliteStore {
       const knnK = Math.min(this.getChunkCount() || topK, Math.max(topK * 10, 200));
       rows = this.db.prepare(
         `SELECT v.rowid, v.distance FROM chunks_vec v JOIN chunks c ON c.rowid = v.rowid
-         WHERE v.embedding MATCH ? AND k = ? AND c.path LIKE ? ORDER BY v.distance LIMIT ?`,
-      ).all(vectorToBlob(queryVec), knnK, pathPrefix + "%", topK) as { rowid: number; distance: number }[];
+         WHERE v.embedding MATCH ? AND k = ? AND c.path LIKE ? ESCAPE '\\' ORDER BY v.distance LIMIT ?`,
+      ).all(vectorToBlob(queryVec), knnK, likePrefix(pathPrefix), topK) as { rowid: number; distance: number }[];
     } else {
       rows = this.db.prepare(
         "SELECT rowid, distance FROM chunks_vec WHERE embedding MATCH ? AND k = ? ORDER BY distance",
@@ -814,12 +820,12 @@ export class SqliteStore {
     if (!ftsQuery) return [];
     const sql = pathPrefix
       ? `SELECT f.rowid, bm25(chunks_fts, ${BM25_WEIGHTS}) AS score FROM chunks_fts f JOIN chunks c ON c.rowid = f.rowid
-         WHERE chunks_fts MATCH ? AND c.path LIKE ? ORDER BY score LIMIT ?`
+         WHERE chunks_fts MATCH ? AND c.path LIKE ? ESCAPE '\\' ORDER BY score LIMIT ?`
       : `SELECT rowid, bm25(chunks_fts, ${BM25_WEIGHTS}) AS score FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score LIMIT ?`;
     let rows: { rowid: number; score: number }[];
     try {
       rows = pathPrefix
-        ? (this.db.prepare(sql).all(ftsQuery, pathPrefix + "%", topK) as any)
+        ? (this.db.prepare(sql).all(ftsQuery, likePrefix(pathPrefix), topK) as any)
         : (this.db.prepare(sql).all(ftsQuery, topK) as any);
     } catch {
       return [];
@@ -919,17 +925,52 @@ export class SqliteStore {
   }
 
   addGraphEdges(edges: GraphEdge[]): void {
-    const stmt = this.db.prepare(`
-      INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    const tx = this.db.transaction((items: GraphEdge[]) => {
-      for (const e of items) {
-        stmt.run(e.sourcePath, e.sourceSymbol ?? null, e.targetPath, e.targetSymbol ?? null, e.kind, e.confidence);
+    this.db.transaction(() => {
+      this.addImportColumns();
+      const stmt = this.db.prepare(`
+        INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol)
+        VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol)
+      `);
+      for (const e of edges) {
+        stmt.run({
+          source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, target: e.targetPath, targetSymbol: e.targetSymbol ?? null,
+          kind: e.kind, confidence: e.confidence,
+        });
+        this.unresolved.add(e.sourcePath);
       }
-    });
-    tx(edges);
+    }).immediate();
   }
+
+  /** What an edge said before resolveGraphTargets. 0.9.0 has no such columns, and leaves them empty. */
+  private addImportColumns(): void {
+    for (const column of this.missingImportColumns()) this.db.exec(`ALTER TABLE graph_edges ADD COLUMN ${column} TEXT`);
+  }
+
+  private missingImportColumns(): string[] {
+    const has = new Set((this.db.pragma("table_info(graph_edges)") as { name: string }[]).map(c => c.name));
+    return ["import_path", "import_symbol"].filter(column => !has.has(column));
+  }
+
+  /**
+   * Whether every edge was read by this version. A file is not read again until
+   * it changes, so an index made by an older one lacks what that one did not
+   * see. 0.9.0 also drops the edges to a file that it reads again.
+   */
+  isGraphCurrent(): boolean {
+    return this.getMeta("graph_version") === GRAPH_VERSION && !this.missingImportColumns().length
+      && !this.db.prepare("SELECT 1 FROM graph_edges WHERE import_path IS NULL LIMIT 1").get();
+  }
+
+  /** Before the files are read again for their edges. */
+  dropOldGraph(): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM meta WHERE key = 'graph_version'").run();
+      this.addImportColumns();
+      this.db.prepare("DELETE FROM graph_edges WHERE import_path IS NULL").run();
+    }).immediate();
+  }
+
+  setGraphCurrent(): void { this.setMeta("graph_version", GRAPH_VERSION); }
 
   /** Drops what a file says about others. What others say about it stays: they
    *  are not read again when only this file changes. */
@@ -941,33 +982,49 @@ export class SqliteStore {
    * Points import edges at the files they mean. Extraction sees one file at a
    * time, so it can only record `./b` as "src/b", which no lookup by path finds.
    * That name is kept: when files come, go or are renamed, the edge has to
-   * follow, and the file that has the import is not read again for it.
+   * follow, and the file that has the import is not read again for it. While
+   * the files are the same ones, only new edges are looked at.
    */
   resolveGraphTargets(): void {
-    const resolve = moduleResolver([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
+    const files = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
+    const known = this.resolver;
+    const sameFiles = known !== null && known.files.size === files.size && [...files].every(f => known.files.has(f));
+    const resolver = sameFiles ? known : { files, resolve: moduleResolver(files) };
+    type Edge = { id: number; source: string; target: string; symbol: string | null; name: string; member: string | null };
     this.db.transaction(() => {
-      const columns = this.db.pragma("table_info(graph_edges)") as { name: string }[];
-      if (!columns.some(c => c.name === "import_path")) this.db.exec("ALTER TABLE graph_edges ADD COLUMN import_path TEXT");
-      const edges = this.db.prepare(`
-        SELECT DISTINCT source_path AS source, target_path AS target, COALESCE(import_path, target_path) AS name
-        FROM graph_edges WHERE target_path != source_path OR import_path IS NOT NULL
-      `).all() as { source: string; target: string; name: string }[];
-      const update = this.db.prepare(`
-        UPDATE graph_edges SET target_path = @file, import_path = @name
-        WHERE source_path = @source AND target_path = @target AND COALESCE(import_path, target_path) = @name
-      `);
-      for (const { source, target, name } of edges) {
-        const file = resolve(name, source) ?? name;
-        if (file !== target) update.run({ file, name, source, target });
+      this.addImportColumns();
+      const select = `
+        SELECT id, source_path AS source, target_path AS target, target_symbol AS symbol, import_path AS name, import_symbol AS member
+        FROM graph_edges WHERE import_path != source_path`;
+      const moved: { id: number; file: string; symbol: string | null }[] = [];
+      const look = (edges: Iterable<Edge>) => {
+        for (const e of edges) {
+          // Python: `from pkg import b` is the module pkg/b.py, if there is one.
+          const module = e.member && e.source.endsWith(".py") ? resolver.resolve(`${e.name.replace(/\/$/, "")}/${e.member}`, e.source) : undefined;
+          const file = module ?? resolver.resolve(e.name, e.source) ?? e.name.replace(/^\.\/(?=.)|(?<=.)\/$/g, "");
+          const symbol = module ? null : e.member;
+          if (file !== e.target || symbol !== e.symbol) moved.push({ id: e.id, file, symbol });
+        }
+      };
+      if (sameFiles) {
+        const ofFile = this.db.prepare(`${select} AND source_path = ?`);
+        for (const source of this.unresolved) look(ofFile.iterate(source) as Iterable<Edge>);
+      } else {
+        look(this.db.prepare(select).iterate() as Iterable<Edge>);
       }
+      const move = this.db.prepare("UPDATE graph_edges SET target_path = @file, target_symbol = @symbol WHERE id = @id");
+      for (const edge of moved) move.run(edge);
     }).immediate();
+    this.resolver = resolver;
+    this.unresolved.clear();
   }
 
+  // "+kind": there are few kinds, so SQLite must not use their index to find one file's edges.
   getGraphEdgesFrom(path: string, symbol?: string, kinds?: EdgeKind[]): GraphEdge[] {
     let sql = "SELECT * FROM graph_edges WHERE source_path = ?";
     const params: any[] = [path];
     if (symbol) { sql += " AND source_symbol = ?"; params.push(symbol); }
-    if (kinds?.length) { sql += ` AND kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
+    if (kinds?.length) { sql += ` AND +kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
     sql += " LIMIT 500";
     return (this.db.prepare(sql).all(...params) as any[]).map(rowToEdge);
   }
@@ -977,7 +1034,7 @@ export class SqliteStore {
     const params: any[] = [];
     if (path) { sql += " AND target_path = ?"; params.push(path); }
     if (symbol) { sql += " AND target_symbol = ?"; params.push(symbol); }
-    if (kinds?.length) { sql += ` AND kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
+    if (kinds?.length) { sql += ` AND ${path ? "+" : ""}kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
     sql += " LIMIT 500";
     return (this.db.prepare(sql).all(...params) as any[]).map(rowToEdge);
   }
@@ -1021,6 +1078,14 @@ function sanitizeFtsQuery(q: string): string {
   if (!tokens || !tokens.length) return "";
   const unique = [...new Set(tokens)].slice(0, 16);
   return unique.map(t => `"${t}"`).join(" OR ");
+}
+
+/** LIKE takes "_" and "%" in a folder's name for wildcards. */
+function likePrefix(pathPrefix: string): string { return pathPrefix.replace(/[\\%_]/g, "\\$&") + "%"; }
+
+/** What `likePrefix` matches, for a path that did not come from a query. */
+export function underPrefix(filePath: string, pathPrefix: string): boolean {
+  return filePath.toLowerCase().startsWith(pathPrefix.toLowerCase());
 }
 
 function escapeRegExp(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }

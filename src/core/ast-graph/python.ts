@@ -28,9 +28,8 @@ function visitPyImport(node: TsNode, ctx: Ctx): void {
     if (!child) continue;
     if (child.type === "dotted_name") {
       const module = child.text;
-      const targetPath = resolvePythonModule(ctx.filePath, module);
-      const localName = module.split(".")[0];
-      pushImport(ctx, targetPath, { sourceSymbol: localName, confidence: 0.9 });
+      // `import x.y` binds x, but the code reaches this module as x.y.
+      pushImport(ctx, resolvePythonModule(ctx.filePath, module), { sourceSymbol: module, confidence: 0.9 });
     } else if (child.type === "aliased_import") {
       const moduleNode = child.childForFieldName("name");
       const alias = fieldText(child, "alias");
@@ -112,7 +111,7 @@ function visitPyCall(node: TsNode, ctx: Ctx): void {
   if (fn.type === "identifier") calleeName = fn.text;
   else if (fn.type === "attribute") {
     const obj = fn.childForFieldName("object");
-    if (obj && obj.type === "identifier") calleeName = obj.text;
+    if (obj && (obj.type === "identifier" || obj.type === "attribute")) calleeName = obj.text;
   }
   if (!calleeName) return;
   const target = ctx.importAliases.get(calleeName);

@@ -52,9 +52,10 @@
 - **Callers and callees come with the results.** Import links were stored
   without a file extension and matched no file, so graph expansion added
   nothing. It follows relative imports in TypeScript and JavaScript, `require`
-  too, and imports of the project's own modules in Python. Path aliases such as
+  too, and imports of the project's own modules in Python, also through an
+  `index.ts` or `__init__.py` that passes them on. Path aliases such as
   `@/lib/x`, and imports in other languages, are not followed yet. Existing
-  indexes are repaired on the next index run.
+  indexes are repaired on the next index run, without embedding anything again.
 - When a query cannot be embedded (no network, Ollama stopped), search answers
   from keywords and says so.
 - An index run that is stopped, or whose provider goes down, no longer leaves
