@@ -74,8 +74,10 @@ export function shapeSignals(query: string): { strong: number; weak: number; fou
   // Quoted text and backticked code are explicit symbol references.
   if (/["'`][^"'`]+["'`]/.test(query)) note("quoted code", "strong");
 
-  // File paths / extensions: "src/auth.ts", "router.js", ".env loader".
-  if (/[\w./-]+\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|kt|swift|c|h|cpp|hpp|json|ya?ml|toml)\b/i.test(query)) note("file path", "strong");
+  // File paths / extensions: "src/auth.ts", "router.js", ".env loader". One
+  // path character before the dot is enough to decide; `+` there retried a long
+  // pasted word from every character in it.
+  if (/[\w./-]\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|kt|swift|c|h|cpp|hpp|json|ya?ml|toml)\b/i.test(query)) note("file path", "strong");
 
   for (const token of query.split(/[\s,;:?!()[\]{}]+/)) {
     if (!token) continue;

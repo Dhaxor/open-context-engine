@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyQueryShape, fusionProfile } from "./query-profile";
+import { classifyQueryShape, fusionProfile, shapeSignals } from "./query-profile";
 import { reciprocalRankFusion } from "./retriever";
 import { SearchResult } from "./types";
 
@@ -31,6 +31,25 @@ describe("classifyQueryShape", () => {
   ];
   it.each(intent)("classifies as intent: %s", q => {
     expect(classifyQueryShape(q)).toBe("intent");
+  });
+});
+
+describe("file path signal", () => {
+  it.each(["src/auth.ts", "a.yml", "see ../lib/x.test.JS now", "-.h"])("sees a path in %s", q => {
+    expect(shapeSignals(q).found).toContain("file path");
+  });
+  it.each(["ends.", ".ts", " .env loader", "v1.tsar", "a .py"])("sees none in %s", q => {
+    expect(shapeSignals(q).found).not.toContain("file path");
+  });
+
+  // A pasted base64 blob is one long word of path characters. The limit is far
+  // above the few milliseconds this takes, and far below the quadratic scan's
+  // many seconds.
+  it.each([["letters", "a"], ["dots", "a."]])("does not stall on one long word of %s", (_name, unit) => {
+    const query = unit.repeat(32 * 1024 / unit.length);
+    const start = performance.now();
+    shapeSignals(query);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

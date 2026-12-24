@@ -1,6 +1,28 @@
 import { describe, it, expect } from "vitest";
 import { extractEdgesFromSource } from "./graph-extractor";
 
+/**
+ * Asserts that the extractor scales with a file's length, not with its square.
+ * The large input is 16x the small one, so linear work takes about 16x as long
+ * and quadratic work about 256x; 48x sits between them. The floor keeps timer
+ * noise and a slow CI machine from failing work that is fast either way.
+ */
+function expectLinearTime(language: string, build: (size: number) => string): void {
+  const small = build(8 * 1024);
+  const large = build(128 * 1024);
+  const time = (source: string): number => {
+    const start = performance.now();
+    extractEdgesFromSource("src/a", source, language);
+    return performance.now() - start;
+  };
+  time(small); // compile the patterns first
+  const limit = Math.max(300, 48 * Math.min(time(small), time(small), time(small)));
+  let took = time(large);
+  // One slow run can be the machine; a quadratic pattern is slow every time.
+  if (took > limit) took = Math.min(took, time(large));
+  expect(took).toBeLessThan(limit);
+}
+
 describe("extractEdgesFromSource", () => {
   describe("TypeScript", () => {
     it("extracts named imports", () => {
@@ -67,6 +89,20 @@ describe("extractEdgesFromSource", () => {
       expect(exports).toContain("foo");
       expect(exports).toContain("bar");
     });
+
+    it("reads default, type and aliased names from one import", () => {
+      const code = `import type Base, { type A as B, C   as\tD } from "./types";`;
+      const { edges } = extractEdgesFromSource("src/main.ts", code, "typescript");
+      expect(edges.filter(e => e.kind === "imports").map(e => [e.targetSymbol, e.sourceSymbol])).toEqual([
+        ["default", "Base"], ["A", "B"], ["C", "D"],
+      ]);
+    });
+
+    it("finds an import that follows an unfinished one", () => {
+      const code = `import { half\nimport whole from "./whole";\nimport { x } of\nimport { y } from "./y";`;
+      const { edges } = extractEdgesFromSource("src/main.ts", code, "typescript");
+      expect(edges.filter(e => e.kind === "imports").map(e => e.targetPath)).toEqual(["src/whole", "src/y"]);
+    });
   });
 
   describe("Python", () => {
@@ -108,6 +144,13 @@ describe("extractEdgesFromSource", () => {
       const { exports } = extractEdgesFromSource("handler.go", code, "go");
       expect(exports).toContain("HandleRequest");
     });
+
+    it("extracts exported methods and aliased imports", () => {
+      const code = `import (\n\tlog "example.com/log"\n\t_ "embed"\n)\nfunc (s *Server) Start() {}\nfunc (s *Server) stop() {}`;
+      const { edges, exports } = extractEdgesFromSource("server.go", code, "go");
+      expect(edges.map(e => e.targetPath)).toEqual(["example.com/log", "embed"]);
+      expect(exports).toEqual(["Start"]);
+    });
   });
 
   describe("Rust", () => {
@@ -116,6 +159,14 @@ describe("extractEdgesFromSource", () => {
       const { edges } = extractEdgesFromSource("src/main.rs", code, "rust");
       const imports = edges.filter(e => e.kind === "imports");
       expect(imports.length).toBe(2);
+    });
+
+    it("extracts use lists, and the path alone when the list never closes", () => {
+      const code = `use crate::io::{Read, Write};\nuse super::net::{`;
+      const { edges } = extractEdgesFromSource("src/main.rs", code, "rust");
+      expect(edges.map(e => [e.targetPath, e.sourceSymbol])).toEqual([
+        ["crate/io", "Read"], ["crate/io", "Write"], ["super/net", "net"],
+      ]);
     });
 
     it("extracts impl Trait for Struct", () => {
@@ -149,6 +200,46 @@ describe("extractEdgesFromSource", () => {
       const { edges } = extractEdgesFromSource("Dog.java", code, "java");
       expect(edges.filter(e => e.kind === "extends").length).toBe(1);
       expect(edges.filter(e => e.kind === "implements").length).toBe(2);
+    });
+  });
+
+  describe("C#", () => {
+    it("extracts bases of plain and generic types", () => {
+      const code = `class Plain : Base, IThing { }\nclass Repo<T> : Store<T>, IRepo<T> { }\nclass Alone<T> { }`;
+      const { edges, exports } = extractEdgesFromSource("Repo.cs", code, "c_sharp");
+      expect(exports).toEqual(["Plain", "Repo"]);
+      expect(edges.map(e => [e.sourceSymbol, e.kind, e.targetSymbol])).toEqual([
+        ["Plain", "extends", "Base"], ["Plain", "implements", "IThing"],
+        ["Repo", "extends", "Store"], ["Repo", "implements", "IRepo"],
+      ]);
+    });
+  });
+
+  // One generated or crafted file must not be able to stall indexing. When a
+  // pattern can rescan the same text from every start, each of these takes
+  // seconds, and the first one took minutes at the default 1 MB file limit. The
+  // long runs are shorter because they have a start at every character.
+  describe("stays linear on repeated openings and long runs", () => {
+    const fill = (unit: string, size: number) => unit.repeat(Math.ceil(size / unit.length));
+    const rows: [string, string, (size: number) => string][] = [
+      ["import lists that never close", "typescript", n => fill("import {", n)],
+      ["import lists sharing one brace", "typescript", n => fill("import {", n / 2) + "}" + " ".repeat(n / 2)],
+      ["default plus named imports that never close", "typescript", n => fill("import a,{", n)],
+      ["spaces inside an import name", "typescript", n => `import { a${" ".repeat(n / 4)}b } from "./x"`],
+      ["export lists that never close", "typescript", n => fill("export {", n)],
+      ["spaces inside an export name", "typescript", n => `export { a${" ".repeat(n / 4)}b, c }`],
+      ["spaces inside a from-import name", "python", n => `from . import a${" ".repeat(n / 4)}b`],
+      ["class headers that never close", "python", n => fill("class a(", n)],
+      ["import blocks that never close", "go", n => fill("import(", n)],
+      ["a long word in an import block", "go", n => `import(${"a".repeat(n / 4)})`],
+      ["receivers that never close", "go", n => fill("func (\n", n)],
+      ["receivers sharing one bracket", "go", n => fill("func (\n", n / 2) + ")" + " ".repeat(n / 2)],
+      ["use lists that never close", "rust", n => fill("use crate::a::{", n)],
+      ["type parameters that never close", "c_sharp", n => fill("class a<", n)],
+      ["type parameters sharing one bracket", "c_sharp", n => fill("class a<", n / 2) + ">" + " ".repeat(n / 2)],
+    ];
+    it.each(rows)("%s (%s)", (_name, language, build) => {
+      expectLinearTime(language, build);
     });
   });
 
