@@ -326,7 +326,7 @@ export class SqliteStore {
   /** The name of this store's runs in the index, and the one going on now. */
   private readonly runId = randomUUID();
   private noted = false;
-  private run: { since: number; before: Map<string, number>; timer: ReturnType<typeof setInterval> } | null = null;
+  private run: { since: number; before: Map<string, number>; timer: ReturnType<typeof setInterval>; lacks: boolean } | null = null;
   private insertChunkStmt!: Statement<any[]>;
   private insertVecStmt?: Statement<any[]>;
   private insertFtsStmt!: Statement<any[]>;
@@ -559,22 +559,33 @@ export class SqliteStore {
     }
   }
 
+  isOwnRun(run: IndexRun): boolean { return run.id === this.runId; }
+
   /** The run of another process on this index, if there is one. */
   otherRun(): IndexRun | null {
     const run = liveRun(this.getMeta(RUN_KEY));
     return run && run.id !== this.runId ? run : null;
   }
 
-  /** Whether the last run over the whole workspace was killed: its note is still there. */
+  /** Whether the last run over the whole workspace was killed before it had
+   *  stored everything: its note is still there. */
   private wasCutOff(): boolean {
     const note = this.getMeta(RUN_KEY);
     const run = parseMeta(note) as Partial<IndexRun> | null;
-    return !!run?.id && !run.opening && run.id !== this.runId && !liveRun(note);
+    return !!run?.lacks && run.id !== this.runId && !liveRun(note);
   }
 
   private note(opening: boolean): void {
-    this.setMeta(RUN_KEY, noteRun(this.runId, opening));
+    this.setMeta(RUN_KEY, noteRun(this.runId, opening, this.run?.lacks));
     this.noted = true;
+  }
+
+  /** Whether the index lacks something that our run has not stored yet. A run
+   *  that ends early while it does not leaves the index as good as it was. */
+  setLacking(lacks: boolean): void {
+    if (!this.run || this.run.lacks === lacks) return;
+    this.run.lacks = lacks;
+    this.write(() => this.note(false));
   }
 
   /** Begin a run over the whole workspace. Throws IndexBusyError while another
@@ -589,6 +600,7 @@ export class SqliteStore {
     const since = Date.now();
     const before = this.write(() => {
       claim();
+      if (!this.getMeta(FAILED_KEY) && this.wasCutOff()) this.putFailures([], CUT_OFF, true); // our note takes the place of that one
       this.note(false);
       return new Map((this.db.prepare("SELECT path, last_indexed FROM files").all() as { path: string; last_indexed: number }[]).map(r => [r.path, r.last_indexed]));
     });
@@ -598,7 +610,7 @@ export class SqliteStore {
       catch (err) { log.debug("could not note that the run goes on", { error: errText(err) }); }
     }, RUN_REFRESH_MS);
     timer.unref();
-    this.run = { since, before, timer };
+    this.run = { since, before, timer, lacks: false };
   }
 
   endRun(): void {
@@ -1395,7 +1407,7 @@ export class SqliteStore {
   }
 
   close(): void {
-    try { if (this.run) this.setFailures(new Map(), CUT_OFF); } catch {}
+    try { if (this.run?.lacks) this.setFailures(new Map(), CUT_OFF); } catch {}
     try { this.endRun(); } catch {} // the database can be closed or locked; the note goes stale by itself
     try { this.db?.close(); } catch {}
   }

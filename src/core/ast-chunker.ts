@@ -226,7 +226,7 @@ export class AstChunker {
       }
       const full = exported ?? (spec.containers.has(child.type) ? this.containerName(child, spec) : null);
       if (!full) { this.collect(child, spec, parent, parts); continue; }
-      const isClass = !!exported || spec.classlike?.has(child.type);
+      const isClass = !!exported || (spec.classlike?.has(child.type) && !isNamespace(child));
       const [, scope = parent, name = full] = (isClass && SCOPED.exec(full)) || [];
       parts.scopes.push({ name, start, end, isClass });
       if (!isClass) {
@@ -359,7 +359,7 @@ export class AstChunker {
       const n = node.childForFieldName(f);
       if (n?.text) return n.text;
     }
-    if (/_specifier$/.test(node.type)) return undefined; // `struct { int a; } sizes[] = {`
+    if (/^(?:class|struct|union)_specifier$/.test(node.type)) return undefined; // `struct { int a; } sizes[] = {`
     const id = node.descendantsOfType(["identifier", "type_identifier", "property_identifier", "field_identifier"])[0];
     return id?.text || undefined;
   }
@@ -438,7 +438,7 @@ function scriptDeclares(node: TsNode, parent: TsNode): { name: string; kind: Sym
   const name = declared[0]?.childForFieldName("name");
   if (declared.length !== 1 || name?.type !== "identifier") return undefined;
   const value = declared[0]!.childForFieldName("value");
-  if (/^require\s*\([^()]*\)(?!\s*\()/.test(value?.text ?? "")) return undefined; // an import
+  if (/^require\s*\([^()]*\)(?!\s*(?:\.\s*\w+\s*)*\()/.test(value?.text ?? "")) return undefined; // an import
   if (isScriptFunction(value)) return { name: name.text, kind: "function" };
   return { name: name.text, kind: "variable" };
 }
@@ -523,6 +523,7 @@ function declaratorChainName(node: TsNode): string | undefined {
   const direct = node.childForFieldName("name");
   if (direct?.text) return direct.text;
   let d = node.childForFieldName("declarator");
+  if (/^\(\s*void\s*\)$/.test(d?.text ?? "")) return undefined; // `int WINAPI run(void) {` is read as a function `(void)` that returns a `run`
   while (d) {
     if (/^template_(?:function|method)$/.test(d.type)) return d.childForFieldName("name")?.text;
     if (/identifier$|^operator_|^destructor_name$/.test(d.type)) return d.text.replace(/(\boperator\s+\w[^(]*)\([\s\S]*/, "$1").trimEnd(); // operator bool() const
@@ -532,11 +533,16 @@ function declaratorChainName(node: TsNode): string | undefined {
   return undefined;
 }
 
+/** A Ruby module around classes. One with code of its own is like a class. */
+function isNamespace(node: TsNode): boolean {
+  return node.type === "module" && !node.childForFieldName("body")?.namedChildren.some(c => !/^(?:module|class|comment)$/.test(c?.type ?? ""));
+}
+
 /** `class API Cart : public Base {` reads like a function that returns an `API`. */
 function exportedClass(node: TsNode): string | undefined {
   if (node.type !== "function_definition" || !/^(?:class|struct)_specifier$/.test(node.childForFieldName("type")?.type ?? "")) return undefined;
   const head = node.text.split("{")[0];
-  return head.includes("(") ? undefined : /(\w+)\s*(?:final\s*)?(?::(?!:)|$)/.exec(head)?.[1];
+  return head.includes("(") ? undefined : /\b(\w+)\s*(?:final\s*)?(?::(?!:)|$)/.exec(head)?.[1];
 }
 
 function cSpec(): LanguageSpec {

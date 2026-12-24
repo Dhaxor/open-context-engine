@@ -149,7 +149,7 @@ function cut({ lines, endLine }: Span, room: number): Line[] | null {
   const first = lines.slice(0, end);
   if (end < 5) { // the lines are long: a part of the next one says more than nothing
     if (room < MIN_ROOM) return null;
-    first.push({ ...lines[end], text: lines[end].text.slice(0, room - size - 9) }); // 9 for its number
+    first.push({ ...lines[end], text: lines[end].text.slice(0, Math.max(0, room - size - 9)) }); // 9 for its number
   }
   return [...first, { text: `... (cut here, continues to line ${endLine})` }];
 }

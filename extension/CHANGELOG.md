@@ -47,8 +47,8 @@
   finished. The extension went on with the old one until you reloaded the
   window. An index for other embedding settings is left as it is, also after a
   reload. Search then uses keywords until you run **Open Context: Index
-  Workspace** or change the embedding settings, or until `oce index` builds an
-  index for yours again. While `oce index` is still at work, its index is not
+  Workspace** or choose another embedding provider or model, or until
+  `oce index` builds an index for yours again. While `oce index` is still at work, its index is not
   replaced: a message asks you to run **Open Context: Index Workspace** when it
   has finished. To search the new index, choose the provider and the model it
   was built with, in any order. This works in a folder that you have opened with

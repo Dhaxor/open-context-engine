@@ -91,6 +91,13 @@ describe("packSearchResults", () => {
     expect(output).toContain(`${shown} chunk${shown === 1 ? "" : "s"}, ${20 - shown} dropped by budget.`);
   });
 
+  it("stays within its limit when a long line comes last", () => {
+    for (let first = 400; first < 480; first++) {
+      const { output } = packSearchResults([result("src/a.ts", 1, [first, 400, 4_000].map(n => "x".repeat(n)).join("\n"))], { maxTotalChars: 1_000 });
+      expect(output.length).toBeLessThanOrEqual(1_000);
+    }
+  });
+
   it("drops low-ranked chunks when per-file budget is exceeded", () => {
     const packed = packSearchResults([
       result("src/a.ts", 1, "one", 3),

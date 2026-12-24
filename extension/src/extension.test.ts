@@ -429,6 +429,33 @@ describe("an index that another process rebuilds while it is open here", { timeo
         expect(identity()).toEqual(before);
     });
 
+    it("can be searched after choosing the model first in a window whose own model is not in the list", async () => {
+        vi.stubEnv("VOYAGE_API_KEY", "made-up");
+        await indexElsewhere({});
+        const before = identity();
+        const model = "voyage-3-large";
+        vscode.workspace._config.set("embedding.model", model);
+        await context.workspaceState.update("openContext.lastOpenedIndex", { root: root(), provider: "voyage", model, modelSetting: model, builtAs: `voyage:${model}:1024`, others: false });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keptIndex: { change: { provider: "ollama", model: "nomic-embed-text" } } });
+        await choose({ "embedding.model": "nomic-embed-text" });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only" });
+        expect(identity()).toEqual(before);
+        await choose({ "embedding.provider": "ollama" });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        expect(identity()).toEqual(before);
+    });
+
+    it("is not said to be still at work when only this window indexes", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        vscode.workspace._config.set("autoIndex", true).set("indexOnStartup", true);
+        for (let i = 0; i < 40; i++) add(`f${i}.ts`, `word${i}`);
+        await indexElsewhere({ keywordOnly: "explicit" });
+        await found("alpha");
+        await vi.waitFor(() => expect(messages()).toContain("The index of this folder was built with other settings"));
+        expect(messages()).not.toContain("is building the index");
+    });
+
     it("stays when a key turns up that nobody saved in this window", async () => {
         await indexElsewhere({});
         const before = identity();

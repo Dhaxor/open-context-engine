@@ -345,13 +345,31 @@ describe("an index that another process has rebuilt", () => {
     expect(created).toHaveLength(2);
     expect(created[0].addFiles).toHaveBeenCalledTimes(1);
     expect(created[1].addFiles).toHaveBeenCalledTimes(1);
-    expect(created[1].addFiles).toHaveBeenCalledWith(change);
+    expect(created[1].addFiles).toHaveBeenCalledWith(change, undefined);
+    // The watcher says when it tries again, so that nothing is embedded twice.
+    await watcher.ctx.addFiles(change, true);
+    expect(created[1].addFiles).toHaveBeenLastCalledWith(change, true);
     expect((svc as any)._watcher).toBe(watcher);
     expect(watcher.stop).not.toHaveBeenCalled();
     // Any other failure is reported, not tried again.
     created[1].addFiles.mockClear().mockRejectedValue(new Error("disk full"));
     await expect(watcher.ctx.addFiles(change)).rejects.toThrow("disk full");
     expect(created[1].addFiles).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("other embedding settings", () => {
+  it("replace this window's own index, also when the model setting is left over from it", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    vscode.workspace._config = new Map<string, any>([["embedding.provider", "voyage"], ["embedding.model", "voyage-code-3"]]);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    vi.stubEnv("VOYAGE_API_KEY", "made-up");
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
+    await semanticIndex(root, "voyage:voyage-code-3", 1024);
+    await svc.getContext();
+    vscode.workspace._config.set("embedding.provider", "ollama");
+    await svc.dispose();
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingProvider: "ollama", embeddingModel: "nomic-embed-text" });
   });
 });
 

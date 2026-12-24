@@ -72,8 +72,10 @@ describe("oce commands, end to end", () => {
     const db = new (createRequire(__filename)("better-sqlite3"))(path.join(dir, ".open-context", "context.db"));
     const note = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('index_run', ?)");
     const run_ = { id: "x", pid: process.ppid, host: `${os.hostname()} (${process.platform})` };
+    db.exec(`INSERT INTO meta (key, value) VALUES ('failed_files', '{"count":0,"reason":"of an earlier run"}')`);
     for (const [at, state, says] of [[Date.now(), "indexing", /being updated/], [0, "incomplete", /index is incomplete.*stopped before its end/]] as const) {
-      note.run(JSON.stringify({ ...run_, at }));
+      if (state === "incomplete") db.exec("DELETE FROM meta WHERE key = 'failed_files'");
+      note.run(JSON.stringify({ ...run_, at, lacks: true }));
       for (const command of [["search", "kappaCounter"], ["search", "kappaCounter", "--json"], ["map", "--no-index"]]) {
         out = err = "";
         await run(...command, "-w", dir);
@@ -84,6 +86,7 @@ describe("oce commands, end to end", () => {
       out = "";
       await run("status", "-w", dir);
       expect(out).toContain(`⚠ ${state} `);
+      expect(out.includes("Reason:")).toBe(state === "incomplete");
       out = "";
       await run("status", "-w", dir, "--json");
       expect(JSON.parse(out).index).toMatchObject({ state, failedFiles: 0 });

@@ -103,6 +103,8 @@ export class GraphExpander {
     if (!hops || (own && !own.parentSymbol)) return own;
     // A method is what the file gives out only if it does not pass on another thing with that name.
     const imports = firstWhere(this.graph.getOutgoing(file, undefined, ["imports"]).filter(e => e.targetPath !== file), e => !e.within);
+    // `const { B } = require("./b")` does not, where `export * from` and Python's imports do.
+    if (own && !exported && !file.endsWith(".py") && !imports.some(e => !e.sourceSymbol && e.confidence >= 0.9)) return own;
     const passedOn = imports.filter(e => e.targetSymbol && (e.sourceSymbol === symbol || e.sourceSymbol === exported));
     for (const e of passedOn) {
       const found = this.definitionOf(e.targetPath, e.targetSymbol!, as, hops - 1, seen);

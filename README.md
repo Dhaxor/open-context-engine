@@ -343,7 +343,7 @@ Exposed MCP tools:
 - `codebase-retrieval` — Natural language search over code
 - `list-files` — Browse indexed files with filters
 - `read-file` — Read file contents with optional line ranges
-- `find-symbol-definition` — Exact-name lookup of where a function/class/type is defined
+- `find-symbol-definition` — Exact-name lookup of where a function, class, type, constant or class field is defined
 - `find-symbol-references` — Every indexed usage site of an identifier
 - `repo-map` — Compact map of the codebase: files with the symbols they declare
 - `index-status` — Whether the index is complete (and which files failed, and why), chunk and file count, search mode, embedding model

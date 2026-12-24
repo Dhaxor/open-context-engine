@@ -34,6 +34,7 @@ describe("declarationIn", () => {
     ["TypeScript", "spawn", ["export const { exec, spawn } = tools;"], [11, 11]],
     ["TypeScript", "run", ["const { exec: run, spawn } = tools;"], [11, 11]],
     ["JavaScript", "log", ['const log = require("debug")("cart");'], [11, 11]],
+    ["JavaScript", "router", ['const router = require("express").Router();'], [11, 11]],
     ["C", "sizes", ["static const struct {", "  int width;", "} sizes[] = {", "  { 1 },", "};"], [13, 15]],
     ["C", "names", ["static const char *const names[] = {", '  "a",', "};"], [11, 13]],
     ["C", "colour", ["API_BEGIN", "enum colour {", "  RED,", "};"], [12, 14]],
@@ -82,7 +83,7 @@ describe("declarationIn", () => {
     ["the type of a variable", "C", "server", ["static struct server *owner;", "extern server first;"]],
     ["the type that a function returns", "C++", "Store", ["static Store open(int id);", "const Store &current();"]],
     ["a function without its body", "C", "open_store", ["static int open_store(int id);"]],
-    ["an import", "JavaScript", "cart", ['const cart = require("./cart");', 'const { cart } = require("./cart");', 'const cart = await import("./cart");']],
+    ["an import", "JavaScript", "cart", ['const cart = require("./cart");', 'const { cart } = require("./cart");', 'const cart = await import("./cart");', 'const cart = require("./cart").default;', 'var cart = require("./cart"), fs = require("fs");']],
     ["a row of an object", "TypeScript", "price", ["export default {", "  price: 1,", "  sum: price,", "};"]],
     ["a word in a text", "Python", "note", ["note: read this first", "note : also this"]],
   ])("does not take %s for one (%s)", (_what, language, symbol, lines) => {

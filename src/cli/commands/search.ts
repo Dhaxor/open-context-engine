@@ -86,7 +86,7 @@ export function registerSearchCommands(program: import("commander").Command, io:
         const { buildRepoMap } = await import("../../core/repo-map");
         const map = buildRepoMap(ctx.getStore(), { maxChars: Number(opts.chars) || 4000, pathPrefix: opts.prefix || undefined });
         io.text(map || "Index is empty — run 'oce index' first.");
-        if (gap) io.warn(gap);
+        if (gap && ctx.getIndexHealth().state !== "empty") io.warn(gap);
       } finally {
         ctx.close();
       }

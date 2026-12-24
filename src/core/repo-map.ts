@@ -100,9 +100,12 @@ function collectFiles(store: SqliteStore, pathPrefix?: string): RepoMapFile[] {
     const symbols: RepoMapFile["symbols"] = [];
     const seen = new Set<string>();
     for (const c of joinParts(chunks)) {
-      if (!c.symbolName || seen.has(c.symbolName)) continue;
-      seen.add(c.symbolName);
-      symbols.push({ name: c.symbolName, kind: c.symbolKind, startLine: c.startLine, endLine: c.endLine });
+      if (!c.symbolName) continue;
+      // In C++ nothing around a method says whose it is.
+      const name = c.language === "cpp" && c.parentSymbol ? `${c.parentSymbol}::${c.symbolName}` : c.symbolName;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      symbols.push({ name, kind: c.symbolKind, startLine: c.startLine, endLine: c.endLine });
     }
     const constants = symbols.filter(isConstant);
     if (symbols.length) out.push({ path: p, symbols: [...symbols.filter(s => !isConstant(s)), ...constants], weight: symbols.length - 0.8 * constants.length });

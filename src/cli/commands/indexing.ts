@@ -104,7 +104,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
         if (state !== "ready") {
           const what = { indexing: "a run is going on, so files can still be missing", incomplete: failedFiles ? `${failedFiles} file(s) could not be indexed` : "files can be missing", empty: "run 'oce index' to build it" }[state];
-          text(`⚠ ${state} — ${what}${reason ? `. Reason: ${reason}` : ""}`);
+          text(`⚠ ${state} — ${what}${reason && state !== "indexing" ? `. Reason: ${reason}` : ""}`);
         }
         if (status.staleReason) {
           text(`⚠ stale    ${status.staleReason} — run 'oce index --provider ${report.embedding.provider}' to rebuild.`);

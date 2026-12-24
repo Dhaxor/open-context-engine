@@ -409,6 +409,17 @@ describe("AstChunker keeps the whole file searchable", () => {
     expect(chunks.map(c => c.contents).join("\n")).toContain("int server_start");
   });
 
+  it("names a function that is given to what a required module makes", async () => {
+    const chunks = await chunker.chunkFile(file('const http = require("http");\nconst server = require("http").createServer((req, res) => {\n  res.end();\n});\n', "a.js"));
+    expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(["server"]);
+  });
+
+  it("reads a class line with a very long name fast", async () => {
+    const start = Date.now();
+    await chunker.chunkFile(file(`class API ${"a".repeat(100_000)}<int> {\n  int size;\n};\n`, "a.cpp"));
+    expect(Date.now() - start).toBeLessThan(5_000); // it took forty
+  }, 60_000);
+
   it("reads files with Windows line ends the same way", async () => {
     const src = "/** Doubles. */\nexport const double = (v) => {\n  return v * 2;\n};\n\nconst LIMIT = 3;\n\nfunction last() {\n  return 1;\n}\n";
     const where = async (s: string) => (await chunker.chunkFile(file(s, "a.ts"))).map(c => [c.startLine, c.endLine, c.symbolName]);

@@ -343,6 +343,18 @@ export function readRows(text: string) {
     expect(new GraphExpander(new CodeGraph(ctx.getStore()), ctx.getStore()).expand([{ chunk: method, score: 1 }], "").reasons.size).toBe(0);
   });
 
+  it.each([
+    ["an instance", "class UserController {\n  getUser(id) {\n    return UserService.find(id);\n  }\n}\nmodule.exports = new UserController();\n"],
+    ["an object", "const userController = {\n  getUser(id) {\n    return UserService.find(id);\n  },\n};\nmodule.exports = userController;\n"],
+  ])("takes the method of %s that a file gives out, not one of a file that it requires", async (_, controller) => {
+    write("service.js", "class UserService {\n  getUser(id) {\n    return id;\n  }\n}\nmodule.exports = { UserService };\n");
+    write("controller.js", `const { UserService } = require("./service");\n${controller}`);
+    write("route.js", 'const userController = require("./controller");\nfunction show(req) {\n  return userController.getUser(req.id);\n}\n');
+    await ctx.indexWorkspace();
+    expect(neighbours("show")).toMatchObject({ "controller.js": "calls controller.js:getUser" });
+    expect(neighbours("getUser")).toMatchObject({ "route.js": "route.js:show calls this" });
+  });
+
   it("does not take a method in an interface for a call", async () => {
     write("impl.ts", "export function load(): number {\n  return 1;\n}\n");
     write("iface.ts", 'import { load } from "./impl";\n\nexport interface Store {\n  load(): number;\n  load?<T>(id: T): number;\n}\n\nexport type Loader = {\n  load(): number;\n};\n\nexport function direct() {\n  return load();\n}\n');

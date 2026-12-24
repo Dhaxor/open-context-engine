@@ -14,6 +14,8 @@ export interface IndexRun {
   /** The index was created for a run that has not begun. Nobody waits for that
    *  one to index, but the index is not recreated for another kind meanwhile. */
   opening?: boolean;
+  /** The index lacks something that the run has not stored yet. */
+  lacks?: boolean;
 }
 
 /** Meta key of the note. */
@@ -35,9 +37,9 @@ const HOST = `${os.hostname()} (${process.platform})`;
  *  process often has the number of the one that was killed. */
 const ours = new Set<string>();
 
-export function noteRun(id: string, opening: boolean): string {
+export function noteRun(id: string, opening: boolean, lacks = false): string {
   ours.add(id);
-  return JSON.stringify({ id, pid: process.pid, host: HOST, at: Date.now(), ...(opening ? { opening } : {}) } satisfies IndexRun);
+  return JSON.stringify({ id, pid: process.pid, host: HOST, at: Date.now(), ...(opening ? { opening } : {}), ...(lacks ? { lacks } : {}) } satisfies IndexRun);
 }
 
 export function forgetRun(id: string): void { ours.delete(id); }

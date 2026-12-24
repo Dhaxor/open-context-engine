@@ -16,6 +16,8 @@
   saved for one provider, a project that uses another one sent that one's key
   there. A saved address and model now belong to the provider they were saved
   with. If an embedding address has no provider next to it, `oce` asks for one.
+  `--llm-base-url` with the address of Groq, OpenRouter or Cerebras uses that
+  provider's key; without `-p`, the OpenAI key went there.
 - **On Windows, a repository could run its own programs.** A `git.exe` or
   `rg.exe` in the project folder was started instead of the installed one.
 - `oce mcp --http` without a token refuses requests that come from a website,
@@ -72,30 +74,38 @@
   its size in the index, because every function in it was stored with the whole
   line. It now takes under a second, and its own size.
 - `find-symbol-definition` finds constants, fields of classes, and functions
-  held by a constant.
+  held by a constant. It shows every place with that name, up to five, tests
+  last. In C++, methods written outside their class are found by their name, and
+  as `Cart::add`. Members of interfaces and of C structs are not looked up yet.
 - A result over 8,000 characters was left out of the answer, even the best one.
-  It is now cut, and a long table is found by the rows that match. Lines after a
-  gap in the code have their right numbers.
+  It is now cut, also where a single line is that long. Long tables, JSON and
+  Markdown are stored in smaller parts, so the part that matches is shown. Lines
+  after a gap in the code have their right numbers.
 - When a query cannot be embedded (no network, Ollama stopped), search answers
   from keywords and says so.
 - **Two processes can work on one folder.** One of them indexes at a time, and
   the other waits and says for which. Both could end in "UNIQUE constraint
   failed" or "database is locked" before. A process that was killed holds nobody
-  up. Files saved while the first index is built are in it.
+  up. Files saved while the first index is built are in it, and files that a
+  server or `oce watch` could not store because the index was locked are tried
+  again.
 - An index run that is stopped, or whose provider goes down, no longer leaves
   the index empty: old results stay until the new ones are there.
-- Files made to stall the import parser no longer do.
+- Files made to stall the import parser or a definition lookup no longer do.
 
 **Fixed: MCP**
 
 - Tools say when the index is empty, still being built or incomplete, instead
   of "not found". `index-status` has the details. The built-in agent's tools do
-  the same. Files that failed are remembered in the index, so a new process
-  knows about them.
+  the same, and so do `oce search`, `oce map` and `oce status`. Files that
+  failed, and a run that was stopped too early, are remembered in the index, so
+  a new process knows about them.
 - A running server uses an index that another `oce` command has rebuilt, and
   answers from the old one until then. On Windows it says that the index is
-  being built instead. It used to need a restart, and on Windows files edited
-  before that could lose semantic search.
+  being built instead. If the server's own settings name another provider than
+  the new index has, its tools say so, and how to search or rebuild it. It used
+  to need a restart, and on Windows files edited before that could lose semantic
+  search.
 - The server stops when its client closes the connection. It used to stay
   behind after every closed editor window.
 - When the server cannot start, the client is told why, also when an option of

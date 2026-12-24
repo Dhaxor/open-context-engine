@@ -65,6 +65,17 @@ describe("C", () => {
     for (const c of chunks) expect(c.language).toBe("c");
   });
 
+  it.each([
+    ["int WINAPI run(void) {\n  return 1;\n}", ["run"]],
+    ["MAYBE_UNUSED static inline uint32_t get_pid( void ) {\n  return 1;\n}", ["get_pid"]],
+    ["int run(void) {\n  return 1;\n}", ["run"]],
+    ["enum { BUFFER_SIZE = 1024 };", ["BUFFER_SIZE"]],
+    ["static const struct {\n  int width;\n} sizes[] = {{1}};", []],
+  ])("names what %j declares", async (code, names) => {
+    const { chunks } = await chunkAndEdges(file(code, "src/a.c"));
+    expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(names);
+  });
+
   it("extracts quoted includes as imports (system headers dropped) and non-static exports", async () => {
     const { graph } = await chunkAndEdges(file(src, "src/main.c"));
     const imports = graph.edges.filter(e => e.kind === "imports");
@@ -150,6 +161,15 @@ describe("Ruby", () => {
     expect(byName.get("total")?.parentSymbol).toBe("Invoice");
     expect(byName.get("build")?.parentSymbol).toBe("Invoice");
     expect(byName.get("top_util")?.symbolKind).toBe("method");
+  });
+
+  it.each([
+    ["only names what is in it", "  # All of it.\n  class Invoice\n    def total; 1; end\n  end\n  module Tax\n    RATE = 2\n  end", ["Invoice", "total", "Tax"]],
+    ["has code of its own", "  def self.run\n    1\n  end", ["Billing", "run"]],
+    ["is empty", "", []],
+  ])("a module that %s", async (_, body, names) => {
+    const { chunks } = await chunkAndEdges(file(`module Billing\n${body}\nend\n`, "lib/billing.rb"));
+    expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(names);
   });
 
   it("extracts require_relative as an import, class/module/top-level defs as exports, superclass as extends", async () => {

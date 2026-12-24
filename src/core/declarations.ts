@@ -9,8 +9,9 @@ const BEFORE = "(?:(?:@[\\w.:]+|\\w+)(?:\\([^()]*\\))?\\s+)*";
 const NEVER_LOCAL = /\b(?:const val|static final|final static|static readonly)\b|^\s*#\s*define\b/;
 const CLASS_LINE = /\b(?:class|struct|trait|object|extension|enum|record|module|interface|actor)\b/;
 const SCRIPT = /^(?:typescript|tsx|javascript)$/;
-/** `const cart = require("./cart")` says where it is used, not where it is made. */
-const IMPORTED = /=\s*(?:await\s+import|require)\s*\([^()]*\)(?!\s*\()/;
+/** `const cart = require("./cart")` says where it is used, not where it is made.
+ *  `require("express").Router()` makes something. */
+const IMPORTED = /=\s*(?:await\s+import|require)\s*\([^()]*\)(?!\s*(?:\.\s*\w+\s*)*\()/;
 
 /** `int count = 0;` needs no keyword. */
 const TYPE_FIRST = /^(?:c|cpp|java|c_sharp)$/;

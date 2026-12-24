@@ -90,6 +90,8 @@ export class OpenContext {
   /** The run going on now, and the files it still has to store. */
   private runProgress: { done: number; total: number } | null = null;
   private pendingFiles = new Set<string>();
+  /** Files that are not in the index as they are now, until the run has stored them. */
+  private lacking = new Set<string>();
   /** Whether a run over the whole workspace has ended, however it did. */
   private ran = false;
   private onWait: OpenContextConfig["onWait"];
@@ -278,6 +280,7 @@ export class OpenContext {
         }
         this.runProgress = null;
         this.pendingFiles.clear();
+        this.lacking.clear();
       }
     }), () => { if (!started) onProgress?.("waiting", 0, 0); return !started; });
   }
@@ -320,6 +323,8 @@ export class OpenContext {
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       this.forgetOthers(new Set(files.map(f => f.path)));
       this.store.expectFiles(files.map(f => f.path));
+      const stored = this.store.areChunksCurrent() ? this.store.getFileHashes() : new Map<string, string>();
+      await this.setLacking(files.filter(f => stored.get(f.path) !== computeBlobName(f.path, f.contents)));
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
       if (!failed.length) { // a file that failed may keep what an older version read
         this.store.setGraphCurrent();
@@ -356,6 +361,7 @@ export class OpenContext {
       const alreadyIndexed = unchanged.map(f => f.path);
       const removed = this.forgetOthers(new Set(files.map(f => f.path)));
       this.store.expectFiles(files.map(f => f.path));
+      await this.setLacking(toIndex);
       if (!this.store.isGraphCurrent()) await this.readGraphAgain(unchanged, onProgress);
       const { failed, failedReason } = await this.embedAndStoreFiles(toIndex, onProgress);
       if (again) this.store.setChunksCurrent();
@@ -394,6 +400,10 @@ export class OpenContext {
     return this.withLock(() => this.afterOtherRuns(() => {
       for (const p of paths) this.store.removeByPath(p);
       this.store.updateFailures(new Map(), paths);
+      if (this.failedFiles.size) {
+        for (const p of paths) this.failedFiles.delete(p);
+        this.unrecorded &&= this.failedFiles.size > 0;
+      }
       this.store.resolveGraphTargets();
     }));
   }
@@ -419,6 +429,17 @@ export class OpenContext {
       this.store.addGraphEdges(read.flatMap(r => r.edges));
     }
     this.store.setGraphCurrent();
+  }
+
+  private async setLacking(files: File[]): Promise<void> {
+    this.lacking = new Set(files.map(f => f.path));
+    await this.afterOtherRuns(() => this.store.setLacking(this.lacking.size > 0));
+  }
+
+  private async storeFiles(files: IndexedFile[]): Promise<void> {
+    await this.afterOtherRuns(() => this.store.replaceFiles(files));
+    for (const f of files) { this.pendingFiles.delete(f.path); this.lacking.delete(f.path); }
+    if (!this.lacking.size) await this.afterOtherRuns(() => this.store.setLacking(false));
   }
 
   /**
@@ -455,8 +476,7 @@ export class OpenContext {
       const storeFinished = async (): Promise<void> => {
         const finished = waiting.filter(f => f.chunks.every(c => c.vector));
         waiting = waiting.filter(f => !finished.includes(f));
-        await this.afterOtherRuns(() => this.store.replaceFiles(finished));
-        for (const f of finished) this.pendingFiles.delete(f.path);
+        await this.storeFiles(finished);
       };
       const chunks = waiting.flatMap(f => f.chunks);
       // Keyword-only mode (sqlite-vec unavailable): no embedding round-trips
@@ -464,8 +484,7 @@ export class OpenContext {
       // they're local DB trouble, not retryable provider blips, so the
       // failed[]/circuit-breaker machinery below doesn't apply.
       if (!this.store.isVectorAvailable()) {
-        await this.afterOtherRuns(() => this.store.replaceFiles(waiting));
-        for (const f of waiting) this.pendingFiles.delete(f.path);
+        await this.storeFiles(waiting);
         filesDone += fileBatch.length;
         onProgress?.("indexing", filesDone, files.length);
         continue;

@@ -106,6 +106,13 @@ describe("buildRepoMap", () => {
     });
   });
 
+  it("says whose a C++ method is, and lists those of every class", async () => {
+    const method = (id: string, name: string, parentSymbol: string, line: number) => ({ ...chunk(id, name, "function", line, line), parentSymbol, language: "cpp" });
+    await withStore({ "shop.cpp": [method("1", "total", "Cart", 1), method("2", "total", "Shop", 3)] }, store => {
+      expect(buildRepoMap(store).split("\n").slice(1)).toEqual(["shop.cpp", "  fn Cart::total (1-1)", "  fn Shop::total (3-3)"]);
+    });
+  });
+
   it("honors the path prefix and returns empty for a bare store", async () => {
     await withStore({
       "src/a.ts": [chunk("p1", "A", "class", 1, 2)],

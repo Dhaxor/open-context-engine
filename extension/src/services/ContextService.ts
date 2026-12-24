@@ -13,7 +13,7 @@ import { classifyNativeBindingError, diagnosisOneLiner } from "../../../src/core
 import { OpenContextConfig, EmbeddingConfig, IndexingResult, SearchResult, FreshnessReport } from "../../../src/core/types";
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
-import { embeddingConfigFor, resolveEmbeddingModel, userSetting } from "../shared/model-settings";
+import { embeddingConfigFor, explicitSetting, resolveEmbeddingModel, userSetting } from "../shared/model-settings";
 import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, takesEmbeddingKey, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
 import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs, opensUnchanged, storeDirOf } from "./open-index";
 
@@ -337,7 +337,7 @@ export class ContextService implements vscode.Disposable {
             return change(ctx);
         });
         const index: Pick<OpenContext, "addFiles" | "removeFromIndex"> = {
-            addFiles: files => write(ctx => ctx.addFiles(files)),
+            addFiles: (files, again) => write(ctx => ctx.addFiles(files, again)),
             removeFromIndex: paths => write(ctx => ctx.removeFromIndex(paths)),
         };
         const watcher: FileWatcher = new FileWatcher(index as OpenContext, config);
@@ -381,7 +381,8 @@ export class ContextService implements vscode.Disposable {
         const ctx = await this.getContext();
         const inner = ctx.getStatus();
         let reason = this._keywordReason, kept = this._keptIndex;
-        if (reason?.kind === "rebuilt" && readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() }))?.run) {
+        const builder = reason?.kind === "rebuilt" ? readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() }))?.run : undefined;
+        if (reason?.kind === "rebuilt" && builder && !ctx.getStore().isOwnRun(builder)) {
             reason = { ...reason, building: true };
             kept = undefined; // not what it will be
         }
@@ -832,7 +833,7 @@ export class ContextService implements vscode.Disposable {
 
     private noteOpened({ workspaceRoot, embedding }: OpenContextConfig, others: boolean): void {
         const { provider, model } = embedding;
-        this.lastOpened = { root: workspaceRoot, provider, model, builtAs: builtAs(readStoreIdentity(storeDirOf({ workspaceRoot }))), others };
+        this.lastOpened = { root: workspaceRoot, provider, model, modelSetting: this.modelSetting(), builtAs: builtAs(readStoreIdentity(storeDirOf({ workspaceRoot }))), others };
     }
 
     /** Whether the index in the folder is one that only the user replaces. */
@@ -841,10 +842,19 @@ export class ContextService implements vscode.Disposable {
         const index = readStoreIdentity(storeDirOf({ workspaceRoot }));
         if (!index) return false;
         if (last?.root !== workspaceRoot) return isInTheWay(index.run);
+        const { provider, model } = embedding;
+        if (provider === last.provider && model === last.model) return last.others || this.isNew(index);
         // Other settings ask for another index, unless one of the two is now what
-        // built this one: the other may be the user's next step.
-        const chosen = (["provider", "model"] as const).filter(k => embedding[k] !== last[k]);
-        return chosen.length ? chosen.some(k => embedding[k] === index[k]) : last.others || this.isNew(index);
+        // built this one: the other may be the user's next step. A model of
+        // another provider is only in the setting until that one is chosen.
+        const set = this.modelSetting();
+        return (provider !== last.provider && provider === index.provider)
+            || (model !== last.model && model === index.model)
+            || (!!set && set !== last.modelSetting && embeddingConfigFor(provider, set).model === index.model);
+    }
+
+    private modelSetting(): string | undefined {
+        return explicitSetting(vscode.workspace.getConfiguration("openContext"), "embedding.model");
     }
 
     private isNew(index: StoreIdentity): boolean {
@@ -1045,7 +1055,7 @@ export class ContextService implements vscode.Disposable {
     }
 }
 
-interface LastOpened { root: string; provider: string; model: string; builtAs?: string; others: boolean }
+interface LastOpened { root: string; provider: string; model: string; modelSetting?: string; builtAs?: string; others: boolean }
 
 /** What tells one index from another: not whether it has files in it yet. */
 function builtAs(index: StoreIdentity | null): string | undefined {

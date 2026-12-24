@@ -84,12 +84,17 @@ describe("a run that was killed", () => {
     const first = await create(working);
     await first.incrementalIndex();
     const note = (run: object) => first.getStore().setMetaValue("index_run", JSON.stringify({ id: "x", pid: process.pid, host: os.hostname(), at: Date.now() - 600_000, ...run }));
-    note({ opening: true }); // it never began
+    note({}); // it had nothing left to store
     const second = await create(working, { onMismatch: "refuse" });
     expect(second.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
-    note({});
+    note({ lacks: true });
     expect(second.getIndexHealth()).toEqual({ state: "incomplete", failedFiles: 0, reason: expect.stringMatching(/stopped before its end/), ran: false });
     expect(indexGap(second)).toMatch(/^Note: the index is incomplete, so something missing here may still exist\. Reason: the last index run was stopped/);
+    // The next one is stopped as well, before it has looked at any file.
+    const third = await create(working);
+    third.getStore().startRun();
+    third.close();
+    expect(second.getIndexHealth().state).toBe("incomplete");
     await first.incrementalIndex();
     expect(second.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
   });
@@ -97,6 +102,7 @@ describe("a run that was killed", () => {
   it("is no different when only its index was closed", async () => {
     const reader = await create(working);
     await reader.incrementalIndex();
+    fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 2;\n");
     let closed = () => {};
     const first = await create({ ...working, embed: () => new Promise((_, reject) => { closed = () => reject(new Error("closed")); first.close(); }) });
     const run = first.indexWorkspace().catch(() => {});
@@ -105,6 +111,24 @@ describe("a run that was killed", () => {
     await run;
     await reader.incrementalIndex();
     expect(reader.getIndexHealth().state).toBe("ready");
+  });
+
+  it.each([
+    ["while it looks for files", "incrementalIndex", "collectFiles", "ready"],
+    ["and everything it read was in the index", "indexWorkspace", "embed", "ready"],
+    ["and a file was new", "indexWorkspace", "embed", "incomplete"],
+    ["and a file was new, without embeddings", "incrementalIndex", "replaceFiles", "incomplete"],
+    ["after the new file was in", "indexWorkspace", "recordGitState", "ready"],
+  ] as const)("is closed %s", async (_, how, at, state) => {
+    const config = at === "replaceFiles" ? { keywordOnly: "explicit" as const } : {};
+    const reader = await create(working, config);
+    await reader.incrementalIndex();
+    if (_.includes("new")) fs.writeFileSync(path.join(dir, "b.ts"), "export const b = 2;\n");
+    const ctx = await create({ ...working }, config) as any;
+    const owner = { collectFiles: ctx.fileFilter, embed: ctx.embedder, replaceFiles: ctx.store, recordGitState: ctx }[at];
+    owner[at] = async () => { ctx.close(); throw new Error("closed"); };
+    await expect(ctx[how]()).rejects.toThrow();
+    expect(reader.getIndexHealth().state).toBe(state);
   });
 });
 
@@ -139,8 +163,8 @@ describe("an index that another program keeps locked", () => {
     expect((await create(working, { onMismatch: "verify" })).getIndexHealth().state).toBe("empty");
   });
 
-  it("is given up after a while, with an error that says what to do", async () => {
-    const ctx = await create(working);
+  /** A save that waits as long as it may. */
+  async function saveInVain(ctx: OpenContext): Promise<void> {
     const release = lock(ctx);
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     try {
@@ -151,6 +175,21 @@ describe("an index that another program keeps locked", () => {
       vi.useRealTimers();
       release();
     }
+  }
+
+  it("does not count for a file that was deleted before the next try", async () => {
+    const ctx = await create(working);
+    await ctx.incrementalIndex();
+    await saveInVain(ctx);
+    await ctx.removeFromIndex(["a.txt"]);
+    expect(ctx.getIndexHealth()).toMatchObject({ state: "incomplete", failedFiles: 1 });
+    await ctx.removeFromIndex(["b.ts"]);
+    expect(ctx.getIndexHealth()).toMatchObject({ state: "ready", failedFiles: 0 });
+  });
+
+  it("is given up after a while, with an error that says what to do", async () => {
+    const ctx = await create(working);
+    await saveInVain(ctx);
     expect(ctx.getIndexHealth()).toMatchObject({ failedFiles: 1, reason: expect.stringMatching(/^Another program/) });
     expect(await ctx.addFiles([save], true)).toMatchObject({ newlyIndexed: ["b.ts"], alreadyIndexed: [] });
     expect(ctx.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
