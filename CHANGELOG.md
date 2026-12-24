@@ -49,6 +49,15 @@
 
 **Fixed: search**
 
+- **Code that no search could find is in the index.** In a file with functions,
+  the rest was left out: constants, tables, class fields, statements, and
+  functions held by a constant (`export const run = () => ...`). That was 3% to
+  9% of the code in the four projects we measured. Functions and constants are
+  also found by name. Comments are searched too, and decorators stay with the
+  code below them.
+  A keyword index is read again on the next run. One with embeddings needs
+  `oce index`, or "Index Workspace" in VS Code, because its files have to be
+  embedded again; until then, files are added as they change.
 - **Callers and callees come with the results.** Import links were stored
   without a file extension and matched no file, so graph expansion added
   nothing. It follows relative imports in TypeScript and JavaScript, `require`

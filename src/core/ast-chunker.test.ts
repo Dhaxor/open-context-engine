@@ -136,3 +136,163 @@ describe("AstChunker fallback", () => {
     expect(chunks.length).toBeGreaterThan(0);
   });
 });
+
+describe("AstChunker keeps the whole file searchable", () => {
+  /** Every chunk as "first-last kind Parent.name", in file order. */
+  async function outline(path: string, lines: string[]): Promise<string[]> {
+    const chunks = await chunker.chunkFile(file(lines.join("\n"), path));
+    const covered = new Set(chunks.flatMap(c => Array.from({ length: c.endLine - c.startLine + 1 }, (_, i) => c.startLine + i)));
+    for (const c of chunks) expect(c.contents).toBe(lines.slice(c.startLine - 1, c.endLine).join("\n"));
+    const lost = lines.filter((l, i) => !covered.has(i + 1) && !/^\s*(?:[\])};\s]*|import .*|package .*|using .*|use .*|#include .*|end|<\?php|namespace .*|(?:const|type) \()$/.test(l));
+    expect(lost).toEqual([]);
+    return chunks.sort((a, b) => a.startLine - b.startLine).map(c => `${c.startLine}-${c.endLine} ${c.symbolKind ?? "-"} ${c.parentSymbol ? c.parentSymbol + "." : ""}${c.symbolName ?? "-"}`);
+  }
+
+  it("names functions held by a constant, a class field or `exports`", async () => {
+    expect(await outline("a.tsx", [
+      'import { memo } from "react";',
+      "export const total = (order) => {",
+      "  return order.price;",
+      "};",
+      "const Row = memo(({ id }) => {",
+      "  return <b>{id}</b>;",
+      "});",
+      "export class Shop {",
+      "  open = false;",
+      "  buy = () => {",
+      "    this.open = true;",
+      "  };",
+      "}",
+      "exports.run = function () {",
+      "  return 1;",
+      "};",
+    ])).toEqual(["2-4 function total", "5-7 function Row", "8-9 class Shop", "10-12 method Shop.buy", "14-16 function run"]);
+  });
+
+  it("keeps tables, constants and statements between the functions", async () => {
+    expect(await outline("a.ts", [
+      "function first() { return 1; }",
+      "export const LIMIT = 3;",
+      "export const ROUTES = {",
+      '  home: "/",',
+      "};",
+      "const ids = ROUTES.home.split(\"\").map(c => {",
+      "  return c;",
+      "});",
+      "function last() { return 2; }",
+      "first();",
+      "last();",
+    ])).toEqual(["1-1 function first", "2-2 variable LIMIT", "3-5 variable ROUTES", "6-8 variable ids", "9-9 function last", "10-11 - -"]);
+  });
+
+  it("gives a class its fields, also those below a method", async () => {
+    expect(await outline("a.ts", [
+      "export class Shop extends Base {",
+      "  private items = [];",
+      "",
+      "  add(x) { this.items.push(x); }",
+      "",
+      "  static MAX = 10;",
+      "}",
+      "export class NotFound extends Error {}",
+    ])).toEqual(["1-2 class Shop", "4-4 method Shop.add", "6-7 - Shop.-", "8-8 class NotFound"]);
+  });
+
+  it("cuts an object full of functions like a class", async () => {
+    expect(await outline("a.js", [
+      "const api = {",
+      '  base: "/v1",',
+      "  get(id) {",
+      "    return this.base + id;",
+      "  },",
+      '  key: "abc",',
+      "};",
+    ])).toEqual(["1-2 variable api", "3-5 method api.get", "6-7 - api.-"]);
+  });
+
+  it("does not cut up the callbacks of a test file", async () => {
+    const lines = ['describe("cart", () => {', "  const order = {", "    price: 1,", "  };", '  it("adds", () => {', "    const run = () => {", "      return order;", "    };", "    run();", "  });", "});", "function helper() { return 1; }"];
+    expect(await outline("cart.test.ts", lines)).toEqual(["1-11 - -", "12-12 function helper"]);
+  });
+
+  it("puts decorators and short comments with the code below them", async () => {
+    expect(await outline("a.ts", [
+      "/** Adds the tax. */",
+      "// Rounded up.",
+      "export function tax() { return 1; }",
+      "",
+      "// How orders are stored, kept apart from what uses them.",
+      "",
+      "function next() { return 1; }",
+    ])).toEqual(["1-3 function tax", "5-5 - -", "7-7 function next"]);
+    expect(await outline("a.py", [
+      "# Serves the start page.",
+      '@app.route("/")',
+      "def index():",
+      '    return "hello"',
+      "",
+      "@dataclass",
+      "class Order:",
+      "    price: int = 0",
+      "",
+      "    @property",
+      "    def total(self):",
+      "        return self.price",
+      "",
+      "LIMITS = {",
+      '    "a": 1,',
+      "}",
+    ])).toEqual(["1-4 function index", "6-8 class Order", "10-12 function Order.total", "14-16 variable LIMITS"]);
+  });
+
+  it("keeps a long comment as a chunk of its own, apart from the decorators below it", async () => {
+    const long = ["# Serves the start page. The page is built once and then kept,", "# because every visitor asks for it and it hardly ever changes."];
+    expect(await outline("a.py", [...long, '@app.route("/")', "# Never cached.", "def index():", '    return "hello"'])).toEqual(["1-2 - -", "3-6 function index"]);
+    expect(await outline("a.ts", ["class Shop {", "  /**", "   * Puts one in the basket, or raises the number of what is there already.", "   */", "  add() { return 1; }", "}"]))
+      .toEqual(["1-1 class Shop", "2-4 - Shop.-", "5-5 method Shop.add"]);
+  });
+
+  it("leaves out comments for lawyers and linters, and keeps those about a license plan", async () => {
+    const names = async (comment: string) => (await chunker.chunkFile(file(`${comment}\n\nfunction a() { return 1; }\n`, "a.ts"))).length;
+    expect(await names("// Copyright 2026 Someone. This file is licensed under the terms of the Apache License, version 2.0.")).toBe(1);
+    expect(await names("/* eslint-disable no-console, no-undef, no-empty, no-var, no-eval, no-alert */")).toBe(1);
+    expect(await names("// The license plan decides which of the features a team can use here.")).toBe(2);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ["a.go", ["package x", 'import "fmt"', "const Max = 5", "// Run runs.", "func Run() {", "\tfmt.Println(Max)", "}", "type (", "\tA struct {", "\t\tx int", "\t}", ")"],
+      ["3-3 variable Max", "4-7 function Run", "9-11 type A"]],
+    ["a.rs", ["use std::fmt;", "const MAX: u32 = 5;", "/// A shop.", "#[derive(Debug)]", "pub struct Shop {", "    items: u32,", "}", "impl<T> Show for Shop<T> {", "    /// Adds.", "    fn add(&mut self) {", "        run();", "    }", "}"],
+      ["2-2 variable MAX", "3-7 struct Shop", "8-8 - Shop.-", "9-12 function Shop.add"]],
+    ["A.java", ["package x;", "import java.util.List;", "/** An invoice. */", "public class Invoice {", "  private int total;", "  /** Adds. */", "  public int add(int a) {", "    return total + a;", "  }", "}"],
+      ["3-5 class Invoice", "6-9 method Invoice.add"]],
+    ["A.cs", ["using System;", "namespace Shop {", "  public class Invoice {", "    private int total;", "    public int Add(int a) {", "      return total + a;", "    }", "  }", "}"],
+      ["3-4 class Shop.Invoice", "5-7 method Invoice.Add"]],
+    ["a.cpp", ["#include <vector>", "static const int kMax = 5;", "class Shop {", " public:", "  int items;", "  // Adds.", "  void add(int x) {", "    items += x;", "  }", "};"],
+      ["2-2 - -", "3-5 class Shop", "6-9 function Shop.add"]],
+    ["a.rb", ['require "json"', "MAX = 5", "class Shop < Base", "  attr_reader :items", "  # Adds.", "  def add(x)", "    @items << x", "  end", "end"],
+      ["1-2 - -", "3-4 class Shop", "5-8 method Shop.add"]],
+    ["a.php", ["<?php", "class Shop extends Base {", "  private $items = [];", "  /** Adds. */", "  public function add($x) {", "    $this->items[] = $x;", "  }", "}"],
+      ["2-3 class Shop", "4-7 method Shop.add"]],
+    ["a.kt", ["package x", "class Shop(val name: String) {", "  private val items = listOf<String>()", "  // Adds.", "  fun add(x: String) {", "    println(x)", "  }", "}"],
+      ["2-3 class Shop", "4-7 function Shop.add"]],
+    ["a.swift", ["import Foundation", "class Shop {", "  var items: [String] = []", "  /// Adds.", "  func add(x: String) {", "    items.append(x)", "  }", "}"],
+      ["2-3 class Shop", "4-7 function Shop.add"]],
+  ])("covers %s", async (path, lines, expected) => {
+    expect(await outline(path, lines)).toEqual(expected);
+  });
+
+  it("cuts long runs into pieces and never makes two chunks with one id", async () => {
+    const table = Array.from({ length: 200 }, (_, i) => `register("name-${i}", ${i});`);
+    const chunks = await chunker.chunkFile(file([...table, "function a() { return 1; }", ...table].join("\n"), "a.ts"));
+    expect(Math.max(...chunks.map(c => c.endLine - c.startLine + 1))).toBeLessThanOrEqual(80);
+    expect(new Set(chunks.map(c => c.id)).size).toBe(chunks.length);
+    for (const n of [0, 199]) expect(chunks.filter(c => c.contents.includes(`"name-${n}"`)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads files with Windows line ends the same way", async () => {
+    const src = "/** Doubles. */\nexport const double = (v) => {\n  return v * 2;\n};\n\nconst LIMIT = 3;\n\nfunction last() {\n  return 1;\n}\n";
+    const where = async (s: string) => (await chunker.chunkFile(file(s, "a.ts"))).map(c => [c.startLine, c.endLine, c.symbolName]);
+    expect(await where(src.replace(/\n/g, "\r\n"))).toEqual(await where(src));
+  });
+});

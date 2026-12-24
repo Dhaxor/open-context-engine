@@ -249,7 +249,10 @@ export class OpenContext {
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       this.forgetOthers(new Set(files.map(f => f.path)));
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
-      if (!failed.length) this.store.setGraphCurrent(); // a file that failed may keep what an older version read
+      if (!failed.length) { // a file that failed may keep what an older version read
+        this.store.setGraphCurrent();
+        this.store.setChunksCurrent();
+      }
       this.queryCache.invalidate();
       this.refreshRecencyScores();
       await this.recordGitState();
@@ -267,7 +270,12 @@ export class OpenContext {
       const start = Date.now();
       this.failedFiles.clear(); // no hash was recorded for them, so all are tried again
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
-      const known = this.store.getFileHashes();
+      if (!this.store.getChunkCount()) this.store.setChunksCurrent();
+      // An index that an older version made lacks some code. Without vectors it
+      // costs nothing to read every file again. Embedding everything again takes
+      // time or money, so that waits for a full run.
+      const again = !this.store.areChunksCurrent() && !this.store.isVectorAvailable();
+      const known = again ? new Map<string, string>() : this.store.getFileHashes();
       const toIndex: File[] = [];
       const unchanged: File[] = [];
       for (const file of files) {
@@ -277,6 +285,7 @@ export class OpenContext {
       const removed = this.forgetOthers(new Set(files.map(f => f.path)));
       if (!this.store.isGraphCurrent()) await this.readGraphAgain(unchanged, onProgress);
       const { failed, failedReason } = await this.embedAndStoreFiles(toIndex, onProgress);
+      if (again) this.store.setChunksCurrent();
       if (toIndex.length || removed.length) {
         this.queryCache.invalidate();
         this.refreshRecencyScores();

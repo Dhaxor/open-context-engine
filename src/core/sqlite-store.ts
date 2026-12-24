@@ -211,6 +211,9 @@ const KEYWORD_ONLY_KEY = "keyword_only";
 /** Raise it when edge extraction finds more: every file is then read again, without embedding anything. */
 const GRAPH_VERSION = "1";
 
+/** Raise it when files are cut into chunks in another way. */
+const CHUNK_VERSION = "1";
+
 /** BM25 column weights for (path, symbol, content).
  *
  * Content is the noisiest channel: "chunks" appears hundreds of times in
@@ -971,6 +974,10 @@ export class SqliteStore {
   }
 
   setGraphCurrent(): void { this.setMeta("graph_version", GRAPH_VERSION); }
+
+  /** Whether every file was cut by this version. 0.9.0 left some code out. */
+  areChunksCurrent(): boolean { return this.getMeta("chunk_version") === CHUNK_VERSION; }
+  setChunksCurrent(): void { this.setMeta("chunk_version", CHUNK_VERSION); }
 
   /** Drops what a file says about others. What others say about it stays: they
    *  are not read again when only this file changes. */

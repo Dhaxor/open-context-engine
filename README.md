@@ -573,7 +573,7 @@ extension/                  # VS Code extension (chat, edit review, health)
 
 ## 🧪 How Search Works
 
-1. **Chunking**: Your code is parsed by Tree-sitter into semantic units (functions, classes, methods). Unsupported files fall back to boundary-aware line chunking.
+1. **Chunking**: Your code is parsed by Tree-sitter into semantic units (functions, classes, methods, constants). The code and comments between them are kept too. Unsupported files fall back to boundary-aware line chunking.
 2. **Embedding** (optional): Each chunk is embedded using your chosen provider. Voyage Code-3 is optimized for code and gives the best retrieval quality.
 3. **Indexing**: Vectors go into `sqlite-vec`, text into FTS5, metadata into SQLite tables. All local.
 4. **Query**: Your natural language query is embedded and searched simultaneously via vector similarity and BM25.
