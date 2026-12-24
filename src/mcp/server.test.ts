@@ -74,6 +74,34 @@ describe("MCP server tools", () => {
     ]);
   });
 
+  it("describes its arguments as plain JSON Schema", async () => {
+    const client = await connectedClient();
+    const tools = (await client.listTools()).tools;
+    expect(tools.find(t => t.name === "read-file")!.inputSchema).toEqual({
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative file path" },
+        start_line: { type: "number", description: "Start line" },
+        end_line: { type: "number", description: "End line" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    });
+    const open = tools.filter(t => Object.keys(t.inputSchema.properties ?? {}).length && t.inputSchema.additionalProperties !== false);
+    expect(open.map(t => t.name)).toEqual([]);
+  });
+
+  it("drops an argument it does not know, and refuses a wrong type", async () => {
+    const client = await connectedClient();
+    const extra: any = await client.callTool({ name: "read-file", arguments: { path: "src/auth.ts", bogus: 1 } });
+    expect(extra.isError).toBeFalsy();
+    expect(extra.content[0].text).toContain("function authenticate");
+    const wrong: any = await client.callTool({ name: "read-file", arguments: { path: "src/auth.ts", start_line: "one" } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toMatch(/start_line/);
+  });
+
   it("find-symbol-definition returns the defining chunk", async () => {
     const client = await connectedClient();
     const res: any = await client.callTool({ name: "find-symbol-definition", arguments: { symbol: "authenticate" } });

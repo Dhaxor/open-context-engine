@@ -23,10 +23,6 @@ const external = [
   // Tree-sitter WASM runtime needs access to its own assets
   "web-tree-sitter",
   "tree-sitter-wasms",
-  // Optional providers (only required if user opts in)
-  "@ai-sdk/anthropic",
-  "@ai-sdk/google",
-  "@ai-sdk/openai",
   // Additional runtime deps imported from ../src/
   "openai",
   "minimatch",
