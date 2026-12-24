@@ -1,5 +1,46 @@
-import { describe, it, expect } from "vitest";
-import { applyRecencyBoost, RecencyScores } from "./git-recency";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
+import { execFileSync } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { applyRecencyBoost, getFileRecencyScores, RecencyScores } from "./git-recency";
+
+describe("getFileRecencyScores", () => {
+  let dir: string;
+  const git = (args: string[], env: Record<string, string> = {}) =>
+    execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: dir, stdio: "pipe", env: { ...process.env, ...env } });
+  const commit = (file: string, daysAgo: number) => {
+    const date = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+    fs.writeFileSync(path.join(dir, file), file);
+    git(["add", file]);
+    git(["commit", "-q", "-m", file], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  };
+
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "oce-recency-")); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it("scores files committed inside the window, newer ones higher", () => {
+    git(["init", "-q"]);
+    commit("old.ts", 90);
+    commit("month.ts", 20);
+    commit("today.ts", 0);
+    const { scores } = getFileRecencyScores(dir);
+    expect([...scores.keys()].sort()).toEqual(["month.ts", "today.ts"]);
+    expect(scores.get("today.ts")!).toBeGreaterThan(scores.get("month.ts")!);
+    expect(getFileRecencyScores(dir, 365).scores.has("old.ts")).toBe(true);
+  });
+
+  it("returns nothing outside a git repository", () => {
+    expect(getFileRecencyScores(dir).scores.size).toBe(0);
+  });
+
+  // This is a library entry point, so a plain JS caller can pass any string.
+  // `&` separates commands in both sh and cmd.exe.
+  it("never hands the window to a shell", () => {
+    getFileRecencyScores(dir, '1" & echo ran> injected.txt & echo "' as unknown as number);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+});
 
 describe("applyRecencyBoost", () => {
   const makeResult = (path: string, score: number) => ({
