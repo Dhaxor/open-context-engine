@@ -53,10 +53,14 @@ export async function loadBetterSqlite3(): Promise<typeof import("better-sqlite3
 
 const requireFromHere = createRequire(__filename);
 
+/** The package that holds sqlite-vec for this machine. */
+function sqliteVecPackage(): string {
+  return `sqlite-vec-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+}
+
 function sqliteVecExtensionPath(): string {
-  const { platform, arch } = process;
-  const os = platform === "win32" ? "windows" : platform;
-  const pkg = `sqlite-vec-${os}-${arch}`;
+  const { platform } = process;
+  const pkg = sqliteVecPackage();
   const suffix = platform === "win32" ? "dll" : platform === "darwin" ? "dylib" : "so";
   try {
     return requireFromHere.resolve(`${pkg}/vec0.${suffix}`);
@@ -157,6 +161,8 @@ export interface StoreIdentity {
    *  was recorded reads as "explicit": it may have been chosen, and only
    *  "fallback" is rebuilt without being asked. */
   keywordOnly?: "explicit" | "fallback";
+  /** That reason is a guess: the store does not say. */
+  keywordOnlyAssumed?: true;
   /** Absent when the store predates model identity. */
   provider?: string;
   model?: string;
@@ -184,7 +190,8 @@ export function readStoreIdentity(storeDir: string): StoreIdentity | null {
     const populated = db.prepare("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
     const run = liveRun(meta.get(RUN_KEY));
     if (state !== "vec") {
-      return { populated, hasVectors: false, keywordOnly: meta.get(KEYWORD_ONLY_KEY) === "fallback" ? "fallback" : "explicit", ...(run ? { run } : {}) };
+      const why = meta.get(KEYWORD_ONLY_KEY);
+      return { populated, hasVectors: false, keywordOnly: why === "fallback" ? why : "explicit", ...(why ? {} : { keywordOnlyAssumed: true as const }), ...(run ? { run } : {}) };
     }
     // "provider:model"; an Ollama model has colons of its own.
     const [, provider, model] = /^([^:]+):(.+)$/.exec(meta.get("embedding_model") ?? "") ?? [];
@@ -697,6 +704,27 @@ export class SqliteStore {
       this.setMeta(KEYWORD_ONLY_KEY, "explicit");
     } else if (!populated && this.getMeta(KEYWORD_ONLY_KEY) === null) {
       this.setMeta(KEYWORD_ONLY_KEY, "fallback");
+    }
+  }
+
+  /** Why this machine cannot store vectors, or null when it can. Tried on a
+   *  database in memory, so that no index is opened, created or cleared. */
+  static whyNoVectors(): string | null {
+    if (!SqliteStore.sqliteVecResolvable()) return `the package ${sqliteVecPackage()} is not installed, or there is none for this platform`;
+    let db: BetterSqlite3Database;
+    try {
+      const mod = requireFromHere("better-sqlite3");
+      db = new (mod.default ?? mod)(":memory:") as BetterSqlite3Database;
+    } catch (err) {
+      throw nativeBindingError(err);
+    }
+    try {
+      db.loadExtension(sqliteVecExtensionPath());
+      return null;
+    } catch (err) {
+      return `it does not load: ${errText(err).split("\n")[0]}`;
+    } finally {
+      db.close();
     }
   }
 

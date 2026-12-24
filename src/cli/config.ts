@@ -136,10 +136,13 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   };
   if (provider === "none") {
     // Chosen now, or by whoever built the index; otherwise a fallback, which
-    // the store never lets cost anyone an index that has vectors.
-    config.keywordOnly = chosen ? "explicit" : kept?.keywordOnly ?? "fallback";
+    // the store never lets cost anyone an index that has vectors. When the
+    // index does not say, "explicit" would be written into it, and push-index
+    // would take that as somebody's word.
+    const why = chosen ? "explicit" : kept?.keywordOnly ?? "fallback";
+    config.keywordOnly = !chosen && kept?.keywordOnlyAssumed ? "fallback" : why;
     if (chosen || keywordNoticeShown) return config;
-    if (config.keywordOnly === "fallback") {
+    if (why === "fallback") {
       keywordNoticeShown = true;
       notice(`Using keyword search. ${semanticSearchHint()}`);
     } else if (o.mayRebuild) {

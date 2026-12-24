@@ -108,11 +108,13 @@
   arguments and missing folders are errors. Unquoted searches use every word.
 - `oce setup --global` saves for all projects. `--route` uses your configured
   address. `OLLAMA_BASE_URL` applies to the agent.
-- `push-index` reports files that failed, replaces the artifact in one step and
+- `push-index` publishes nothing when it cannot make embeddings or when files
+  failed, so a CI job where `sqlite-vec` does not work or the provider is down
+  no longer replaces the index your team is using. To share an index without
+  embeddings, add `--provider none`. The artifact is replaced in one step and
   keeps its owner, group and mode. `s3://` is refused with the way that works.
-  Artifacts a machine cannot use are refused before they replace its index. An
-  index without embeddings is published only with `--provider none`, so a CI job
-  that lacks a key or a package no longer replaces the one your team is using.
+- `pull-index` refuses an artifact that this machine cannot use, before it
+  replaces the index.
 - The index no longer shows up in `git status`.
 - The GitHub Action works without extra setup: it indexes for keyword search.
   Its comment holds the review alone, without progress messages.

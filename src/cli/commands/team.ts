@@ -3,6 +3,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { fileURLToPath } from "url";
 import { OpenContext, defaultStorePath } from "../../core/context";
+import { SqliteStore } from "../../core/sqlite-store";
 import { resolveConfig, staticEmbedder, requireTeamIndex } from "../config";
 import { ensureStoreDir } from "../../core/store-dir";
 import { CliIo } from "../io";
@@ -47,6 +48,21 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       }
       const refresh = opts.index !== false;
       const config = resolveConfig(opts, io, { requireCreds: refresh, mayRebuild: refresh });
+      // Refused, not warned about: nobody reads the log of a CI job that
+      // passes, and the upload would replace the index the team is using.
+      if (config.keywordOnly !== "explicit") {
+        const { provider, model } = config.embedding;
+        const broken = provider === "none" ? null : SqliteStore.whyNoVectors();
+        const [why, who, instead] = provider === "none"
+          ? ["no embedding provider is set", "have semantic search", "Name the team's provider with --provider, and set its API key if it needs one."]
+          : [broken && `sqlite-vec does not work on this machine (${broken})`, `use ${provider}:${model}`, "Publish from a machine where sqlite-vec works."];
+        if (why) {
+          io.fatal(
+            `Nothing was published. This index would have no embeddings, because ${why}, and teammates who ${who} could not install it.\n` +
+            `${instead} To share a keyword-only index on purpose, add --provider none.`,
+          );
+        }
+      }
       if (!refresh) {
         config.embedder = staticEmbedder(config.embedding);
         // Exporting as-is must not rebuild: without this, naming a provider
@@ -57,32 +73,26 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       const { pushArtifact } = await import("../../core/index-artifact");
       const ctx = await OpenContext.create(config);
       try {
-        // Refused, not warned about: nobody reads the log of a CI job that
-        // passes, and the upload would replace the index the team is using.
-        const store = ctx.getStore();
-        if (config.keywordOnly !== "explicit" && !store.isVectorAvailable() && !store.getStaleReason()) {
-          const { provider, model } = config.embedding;
-          const [why, who, instead] = provider === "none"
-            ? ["no embedding provider is set", "have semantic search", "Name the team's provider with --provider, and set its API key if it needs one."]
-            : ["sqlite-vec does not work on this machine ('oce status' says why)", `use ${provider}:${model}`, "Publish from a machine where sqlite-vec works."];
-          io.fatal(
-            `Nothing was published. This index would have no embeddings, because ${why}, and teammates who ${who} could not install it.\n` +
-            `${instead} To share a keyword-only index on purpose, add --provider none.`,
-          );
-        }
         if (refresh) {
           info("Refreshing index...");
           const r = await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
           progress("\n");
           if (r.failed?.length) {
-            io.fail(
-              `⚠ ${r.failed.length} file(s) failed to embed, so the artifact is incomplete: teammates will embed them when they pull. ` +
-              "Run push-index again to retry them." +
-              (r.failedReason ? `\n  Reason: ${r.failedReason}` : ""),
+            io.fatal(
+              `Nothing was published. ${r.failed.length} file(s) failed to embed, and teammates who install the index would have to embed them.` +
+              (r.failedReason ? `\n  Reason: ${r.failedReason}` : "") +
+              "\nRun push-index again: the files that are done are kept. To publish the index without the others, add --no-index.",
             );
           }
         }
         if (!ctx.getChunkCount()) { io.fatal("Index is empty — run 'oce index' first."); }
+        const { state, failedFiles, reason } = ctx.getIndexHealth();
+        if (state !== "ready") {
+          io.warn(
+            `⚠ The index is ${state === "indexing" ? "still being built" : `incomplete${failedFiles ? `: ${failedFiles} file(s) could not be indexed` : ""}`}. ` +
+            `Teammates will embed what is missing when they pull.${reason ? `\n  Reason: ${reason}` : ""}`,
+          );
+        }
         let manifest: Awaited<ReturnType<typeof ctx.exportIndex>>;
         let size = "";
         if ("file" in target) {
