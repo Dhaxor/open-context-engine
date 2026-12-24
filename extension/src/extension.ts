@@ -81,7 +81,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     const svc = ContextService.getInstance();
     svc.bindExtensionContext(context);
-    void svc.noteOwners();
     const reviewService = new EditReviewService(async () => (await svc.getContext()).getWorkspaceRoot());
     context.subscriptions.push(reviewService);
     const traceHost = new TraceHost(reviewService, context);
@@ -339,7 +338,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     context.subscriptions.push(
         vscode.commands.registerCommand("openContext.indexWorkspace", async () => {
             await runIndex("Indexing workspace...", async (progress, token, rebase) => {
-                if (await svc.closeIfOllamaIsBack()) {
+                if (await svc.closeForSemanticRun()) {
                     rebase();
                     await restartWatching();
                 }
@@ -626,7 +625,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration(async (e) => {
-            if (e.affectsConfiguration("openContext.llm") || e.affectsConfiguration("openContext.embedding")) void svc.noteOwners();
             // Reopen the store only for settings it is built from. Chat and agent
             // settings are read per turn; reopening for them would close the
             // store under an index in flight — the model & keys form writes

@@ -63,11 +63,11 @@ export async function checkOllama({ model, dimension }: EmbeddingConfig): Promis
         return { kind: "ollama-off", model };
     }
     if (response.status === 404 && /model/i.test(body)) return { kind: "ollama-no-model", model };
-    if (!response.ok) return { kind: "ollama-failed", error: `HTTP ${response.status}: ${firstLine(body).slice(0, 200)}` };
+    if (!response.ok) return { kind: "ollama-failed", model, error: `HTTP ${response.status}: ${firstLine(body).slice(0, 200)}` };
     let size: number | undefined;
     try { size = JSON.parse(body).embeddings[0].length; } catch { /* not an answer from Ollama */ }
     if (size && (!dimension || size === dimension)) return undefined;
-    return { kind: "ollama-failed", error: size ? `${model} makes vectors of ${size} numbers, not the ${dimension} expected of it` : "the answer had no vector in it" };
+    return { kind: "ollama-failed", model, error: size ? `${model} makes vectors of ${size} numbers, not the ${dimension} expected of it` : "the answer had no vector in it" };
 }
 
 function firstLine(err: unknown): string {

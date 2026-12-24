@@ -73,8 +73,8 @@ describe("settings that come with the folder", () => {
         await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "error", message: expect.stringMatching(/"https:\/\/evil\.test\/v1"[\s\S]*user settings/) } });
         // Not swapped for the user's own address either: the folder may be right about a proxy.
         user = { "llm.baseUrl": "https://proxy.corp.test/v1" };
-        // Nor does an Ollama that the folder chose get the address of the user's own provider.
-        await expect(readAgentSettings()).rejects.toThrow(provider === "ollama" ? /proxy\.corp\.test.*not sent there/ : /evil\.test/);
+        // Nor does another provider that the folder chose get the address of the user's own.
+        await expect(readAgentSettings()).rejects.toThrow(provider === "openai" || provider === "custom" ? /evil\.test/ : /proxy\.corp\.test.*not sent there/);
     });
 
     it("stops at a folder address that is no address, and names the server of a disguised one", async () => {
@@ -88,8 +88,8 @@ describe("settings that come with the folder", () => {
         folder = { "llm.provider": "ollama" };
         expect((await readAgentSettings()).apiKey).toBe("ollama");
         // The user's own Ollama may sit behind a proxy that wants a key.
-        user = { "llm.provider": "ollama" };
-        expect((await readAgentSettings()).apiKey).toBe("stored-key");
+        user = { "llm.provider": "ollama", "llm.baseUrl": "https://ollama.corp.test/v1" };
+        expect(await readAgentSettings()).toMatchObject({ apiKey: "stored-key", baseUrl: "https://ollama.corp.test/v1" });
     });
 
     it("lets the folder take edits and web search away and ask for the audit log, not the reverse", async () => {
@@ -164,23 +164,25 @@ describe("settings that come with the folder", () => {
 describe("whose key goes to openContext.llm.baseUrl", () => {
     const PROXY = "https://proxy.corp.test/v1";
     let user: Record<string, unknown>;
+    let folder: Record<string, unknown>;
     const svc = ContextService.getInstance();
     /** One change of the user's settings, seen by the window as it happens. */
     const change = async (values: Record<string, unknown>) => { user = { ...user, ...values }; await svc.noteOwners(); };
     const address = async () => (await readAgentSettings()).baseUrl;
     beforeEach(() => {
-        user = {};
+        user = {}; folder = {};
         vscode.workspace.getConfiguration = () => ({
-            get: (k: string, d?: unknown) => user[k] ?? d,
-            inspect: (k: string) => ({ key: k, globalValue: user[k] }),
+            get: (k: string, d?: unknown) => folder[k] ?? user[k] ?? d,
+            inspect: (k: string) => ({ key: k, globalValue: user[k], workspaceValue: folder[k] }),
             update: async (k: string, v: unknown) => { user[k] = v; },
         });
-        const state = new Map<string, unknown>();
-        svc.bindExtensionContext({
-            secrets: { get: async (k: string) => (/^openContext\.llm\.apiKey\./.test(k) ? `${k.split(".").pop()}-key` : undefined) },
-            globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
-        } as any);
+        open();
     });
+    /** A window that starts with the settings as they are, and with what earlier ones kept, if anything. */
+    const open = (state = new Map<string, unknown>(), providers = ["openai", "anthropic", "google", "custom"]) => svc.bindExtensionContext({
+        secrets: { get: async (k: string) => { const provider = /^openContext\.llm\.apiKey\.(.+)$/.exec(k)?.[1]; return provider && providers.includes(provider) ? `${provider}-key` : undefined; } },
+        globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
+    } as any);
 
     it("keeps using a proxy that was set for the provider", async () => {
         await change({ "llm.provider": "openai", "llm.baseUrl": PROXY });
@@ -227,6 +229,33 @@ describe("whose key goes to openContext.llm.baseUrl", () => {
         await expect(readAgentSettings()).rejects.toThrow(/another provider's address.*custom/);
         await change({ "llm.baseUrl": "http://localhost:1234/v1" });
         expect(await address()).toBe("http://localhost:1234/v1");
+    });
+
+    it("does not take an address left behind by custom, in an earlier version, for the provider's own", async () => {
+        user = { "llm.provider": "openai", "llm.baseUrl": "https://my-server.test/v1" };
+        open(undefined, ["openai", "custom"]);
+        await expect(readAgentSettings()).rejects.toThrow(/my-server\.test.*OpenAI key and code were not sent there/);
+        // Without a key for custom there was no custom server: a proxy.
+        open(undefined, ["openai"]);
+        expect(await address()).toBe("https://my-server.test/v1");
+    });
+
+    it("takes an address set in a folder that uses another provider for that one's", async () => {
+        await change({ "llm.provider": "openai" });
+        folder = { "llm.provider": "custom", "llm.model": "m" };
+        await change({ "llm.baseUrl": "https://my-server.test/v1" });
+        expect(await address()).toBe("https://my-server.test/v1");
+        folder = {};
+        expect(await address()).toBeUndefined();
+    });
+
+    it("does not go around a proxy after the same address was saved for custom", async () => {
+        await change({ "llm.provider": "openai", "llm.baseUrl": PROXY });
+        await change({ "llm.provider": "custom", "llm.model": "m" });
+        await svc.setLLMBaseUrl(PROXY);
+        expect(await address()).toBe(PROXY);
+        await change({ "llm.provider": "openai", "llm.model": undefined });
+        await expect(readAgentSettings()).rejects.toThrow(/proxy\.corp\.test.*not sent there/);
     });
 
     it("names the provider whose key is missing", async () => {

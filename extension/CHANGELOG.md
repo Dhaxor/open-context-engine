@@ -9,8 +9,8 @@
   stricter, not looser. The same goes for edits, web search and the audit log.
 - **Security: each provider has its own API key.** There was one key for all of
   them, and after switching provider the old provider's key went to the new one.
-  The key you have stays with the provider selected when this version first
-  runs; add a key for any other provider you use.
+  The key you have stays with the provider it belongs to, as far as its form and
+  your own settings tell; add a key for any other provider you use.
 - **Security: `openContext.llm.baseUrl` is used for `custom` and for the provider
   it was set for.** Switching from `custom` to `openai` used to send the OpenAI
   key to the custom server. If the address was set for another provider, the
@@ -34,13 +34,16 @@
   does not list now work.
 - **A folder that was never indexed says so** instead of "No results found.".
   Where only keyword search is available, the first search builds the index,
-  also with `openContext.indexOnStartup` off.
+  also with `openContext.indexOnStartup` off. With that off, a keyword index is
+  kept until you run **Open Context: Index Workspace**, instead of being cleared
+  when an embedding key or Ollama turns up.
 - **The model list offers only current models.** New defaults: Claude Opus 5.6
   for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
   Until you set `openContext.agent.maxTokens`, models that think before
   answering get 16000 output tokens instead of 4096.
 - **Callers and callees come with search results.** The links between files
-  matched no file, so nothing was added.
+  matched no file, so nothing was added. They work for relative imports in
+  TypeScript and JavaScript and for the project's own modules in Python.
 - Messages about Ollama say what to run. Model routing uses your
   `openContext.llm.baseUrl`.
 - The screenshots on the Marketplace and Open VSX pages load again.

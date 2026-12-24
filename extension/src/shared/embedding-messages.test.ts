@@ -18,6 +18,12 @@ describe("keywordNotice", () => {
     expect(keywordNotice({ kind: "ollama-no-model", model: "nomic-embed-text" }).message).toContain('run "ollama pull nomic-embed-text", then "Open Context: Index Workspace"');
   });
 
+  it("does not advise the model that has just failed, and asks for the run that is missing", () => {
+    expect(keywordNotice({ kind: "ollama-failed", model: "nomic-embed-text", error: "out of memory" }).message).toContain("out of memory. For semantic search, solve that in Ollama or");
+    expect(keywordNotice({ kind: "ollama-failed", model: "other", error: "x" }).message).toContain("set openContext.embedding.model to nomic-embed-text or");
+    expect(keywordNotice({ kind: "not-built" })).toMatchObject({ message: expect.stringContaining('run "Open Context: Index Workspace"'), action: "Index Workspace" });
+  });
+
   const noKey = (provider: "voyage" | "openai") => ({ kind: "no-key", provider }) as const;
 
   it("asks for the key alone only when that opens the kept index", () => {

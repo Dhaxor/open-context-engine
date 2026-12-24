@@ -14,6 +14,9 @@ export class WorkspaceEdit {
 }
 export class EventEmitter<T> { listeners: ((v: T) => void)[] = []; event = (fn: (v: T) => void) => { this.listeners.push(fn); return { dispose() {} }; }; fire(v: T) { this.listeners.forEach(fn => fn(v)); } }
 export class CancellationError extends Error {}
+export class TreeItem { constructor(public label: string, public collapsibleState?: number) {} }
+export enum TreeItemCollapsibleState { None = 0 }
+export enum StatusBarAlignment { Left = 1, Right = 2 }
 export enum ProgressLocation { Window = 10, Notification = 15 }
 export enum ConfigurationTarget { Global = 1, Workspace = 2 }
 export const workspace: any = {

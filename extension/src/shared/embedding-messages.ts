@@ -14,7 +14,10 @@ export type KeywordReason =
   | { kind: "ollama-off"; model: string }
   /** Ollama runs, but the model was never pulled. */
   | { kind: "ollama-no-model"; model: string }
-  | { kind: "ollama-failed"; error: string };
+  | { kind: "ollama-failed"; model: string; error: string }
+  /** Nothing is missing, but a window that indexes only when asked has found a
+   *  keyword index. */
+  | { kind: "not-built" };
 
 /** A semantic index this window can't use and left alone (see openIndex). */
 export interface KeptIndex {
@@ -52,6 +55,7 @@ function why(reason: KeywordReason): string {
     case "ollama-off": return "Ollama is not answering";
     case "ollama-no-model": return `Ollama does not have the model ${reason.model}`;
     case "ollama-failed": return `Ollama could not embed a test text: ${reason.error}`;
+    case "not-built": return "the semantic index of this folder is not built yet";
   }
 }
 
@@ -79,7 +83,10 @@ export function explainKeywordSearch(reason: KeywordReason, kept?: KeptIndex): s
 
 function nextStep(reason: KeywordReason): string {
   if (reason.kind === "no-key") return "For semantic search, set one (Open Context: Set Embedding API Key) or choose another embedding provider.";
-  if (reason.kind === "ollama-failed") return "For semantic search, set openContext.embedding.model to nomic-embed-text or choose another embedding provider.";
+  if (reason.kind === "ollama-failed") {
+    return `For semantic search, ${reason.model === "nomic-embed-text" ? "solve that in Ollama" : "set openContext.embedding.model to nomic-embed-text"} or choose another embedding provider.`;
+  }
+  if (reason.kind === "not-built") return 'For semantic search, run "Open Context: Index Workspace".';
   const fix = ollamaFix(reason);
   if (fix) return `For semantic search, ${fix}.`;
   return "For semantic search on this machine, set openContext.embedding.provider to ollama."
@@ -141,7 +148,7 @@ export function keywordNotice(reason: KeywordReason, kept?: KeptIndex): KeywordN
   const local = reason.kind === "local-missing" || reason.kind === "local-failed";
   return {
     message: `${start} ${sentence(capitalized(why(reason)))} ${local ? "For free semantic search on your machine, choose Ollama." : nextStep(reason)}`,
-    action: ollamaFix(reason) ? "Index Workspace" : "Choose Provider",
+    action: ollamaFix(reason) || reason.kind === "not-built" ? "Index Workspace" : "Choose Provider",
   };
 }
 

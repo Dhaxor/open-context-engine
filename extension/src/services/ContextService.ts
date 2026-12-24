@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { OpenContext } from "../../../src/core/context";
+import { readStoreIdentity } from "../../../src/core/sqlite-store";
 import { FileFilter, FilterStats } from "../../../src/core/file-filter";
 import { FileWatcher } from "../../../src/core/file-watcher";
 import { classifyNativeBindingError, diagnosisOneLiner } from "../../../src/core/native-binding-error";
@@ -10,7 +11,7 @@ import { OpenContextConfig, EmbeddingConfig, IndexingResult, SearchResult, Fresh
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
 import { embeddingConfigFor, resolveEmbeddingModel, userSetting } from "../shared/model-settings";
-import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
+import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, takesEmbeddingKey, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
 import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs } from "./open-index";
 
 export interface LicenseStatusView { valid: boolean; plan: string; reason: string; inGrace: boolean; daysLeft?: number; org?: string; seats?: number; exp?: number; }
@@ -27,6 +28,9 @@ export class IndexRunInterruptedError extends Error {
 const INDEX_WORKSPACE_ROOT_KEY = "openContext.indexWorkspaceRoot";
 const LLM_SELECTION_KEY = "openContext.llmSelection";
 const OWNERS_KEY = "openContext.providerOf";
+const ADDRESS = "llm.baseUrl";
+/** How a provider's keys start, most specific first. */
+const KEY_SHAPES = [["sk-ant-", "anthropic"], ["sk-", "openai"], ["AIza", "google"], ["pa-", "voyage"]];
 
 export interface ContextStatus {
     indexedFiles: number;
@@ -97,7 +101,14 @@ export class ContextService implements vscode.Disposable {
     }
 
     public bindExtensionContext(ctx: vscode.ExtensionContext): void {
+        if (ctx === this._extContext) return;
         this._extContext = ctx;
+        void this.noteOwners();
+        ctx.subscriptions?.push(vscode.workspace.onDidChangeConfiguration(e => {
+            // Every open window hears of a change in the user's settings. The one
+            // it was made in knows which provider it is for.
+            if (vscode.window.state.focused && (e.affectsConfiguration("openContext.llm") || e.affectsConfiguration("openContext.embedding"))) void this.noteOwners();
+        }));
     }
 
     /** What VS Code keeps for this folder, out of reach of the folder's own files. */
@@ -439,70 +450,99 @@ export class ContextService implements vscode.Disposable {
 
     public async setLLMBaseUrl(url: string): Promise<void> {
         const cfg = vscode.workspace.getConfiguration("openContext");
-        // The form asks for it as the custom endpoint's, whatever is selected by now.
-        this.setOwner("llm.baseUrl", url, "custom");
-        await cfg.update("llm.baseUrl", url, vscode.ConfigurationTarget.Global);
+        // The form asks for it as the custom endpoint's, whatever is selected by
+        // now. The address that was there already may be a proxy for another one too.
+        const shared = url === userSetting(cfg, ADDRESS) && (await this.llmBaseUrlOwner()) !== "custom";
+        this.setOwner(ADDRESS, url, shared ? "" : "custom");
+        await cfg.update(ADDRESS, url, vscode.ConfigurationTarget.Global);
     }
 
     /** The provider openContext.llm.baseUrl was set for, or "" when that is unclear. */
-    public llmBaseUrlOwner(): string {
-        const url = userSetting(vscode.workspace.getConfiguration("openContext"), "llm.baseUrl") ?? "";
-        const owner = this.ownerOf("llm.baseUrl", url, "llm");
+    public async llmBaseUrlOwner(): Promise<string> {
+        const cfg = vscode.workspace.getConfiguration("openContext");
+        const url = userSetting(cfg, ADDRESS) ?? "";
+        // The one this window uses, even if the folder chose it: an address set
+        // while working here is for that one.
+        const provider = cfg.get<string>("llm.provider", "openai");
+        let owner = this.knownOwner(ADDRESS, url);
+        if (owner === undefined) {
+            // An address from before anyone kept track. Selecting another provider
+            // in the form left the custom server's behind, so where `custom` has
+            // a key it can be either's.
+            const leftBehind = url && !this.owners()[ADDRESS]
+                && ((userSetting(cfg, "llm.provider") ?? "openai") !== provider || (provider !== "custom" && await this.ownKey("llm", "custom")));
+            owner = leftBehind ? "" : provider;
+            this.setOwner(ADDRESS, url, owner);
+        }
         // `custom` always uses the address, so it may be the custom server's
         // after all: set first, before the provider was changed to custom.
-        if (url && owner !== "custom" && this.selectedProvider("llm") === "custom") this.setOwner("llm.baseUrl", url, "");
+        if (url && owner !== "custom" && provider === "custom") this.setOwner(ADDRESS, url, "");
         return owner;
     }
 
     // --- Whose key is it ---
     // Each provider has a key of its own. Up to 0.9 there was one for all of
     // them, in SecretStorage or in the settings, and it went to whichever was
-    // selected. Such a key, like the one llm.baseUrl, belongs to the provider
-    // that was selected when it was first seen.
+    // selected. Such a key, like the one llm.baseUrl, is given to one provider
+    // when it is first seen, and to no other after that.
 
     /** Settles that for everything stored now, before the selection can change. */
     public async noteOwners(): Promise<void> {
-        this.llmBaseUrlOwner();
+        await this.llmBaseUrlOwner();
         await this.sharedKey("llm", "");
         await this.sharedKey("embedding", "");
     }
 
-    /** The user's own choice first, so that a folder with another one does not decide whose key this is. */
+    /** The provider the user selected, if it takes a key. Not the folder's: the
+     *  first one opened would decide whose key it is in all the others. */
     private selectedProvider(kind: "llm" | "embedding"): string {
         const cfg = vscode.workspace.getConfiguration("openContext");
-        const standard = kind === "llm" ? "openai" : "voyage";
         const selected = userSetting(cfg, `${kind}.provider`);
-        if (selected) return selected;
-        // Ollama needs no key. If a folder could make one Ollama's, it would go
-        // to a local port that the folder's own containers may be listening on.
-        const inFolder = cfg.get<string>(`${kind}.provider`, standard);
-        return inFolder === "ollama" ? standard : inFolder;
+        if (kind === "embedding") return selected && takesEmbeddingKey(selected) ? selected : "voyage";
+        // An Ollama behind an address of the user's may want one.
+        return selected && (selected !== "ollama" || userSetting(cfg, ADDRESS)) ? selected : "openai";
     }
 
-    private ownerOf(name: string, value: string, kind: "llm" | "embedding"): string {
-        const known = this._extContext?.globalState.get<Record<string, { digest: string; provider: string }>>(OWNERS_KEY)?.[name];
-        if (known?.digest === digestOf(value)) return known.provider;
-        const provider = this.selectedProvider(kind);
-        this.setOwner(name, value, provider);
-        return provider;
+    private async keyOwner(name: string, value: string, kind: "llm" | "embedding"): Promise<string> {
+        const known = this.knownOwner(name, value);
+        if (known !== undefined) return known;
+        const selected = this.selectedProvider(kind);
+        // One with a key of its own did not use this one.
+        const used = !(await this.ownKey(kind, selected));
+        const shape = KEY_SHAPES.find(([start, provider]) => value.startsWith(start) && (kind === "llm" ? provider !== "voyage" : takesEmbeddingKey(provider)))?.[1];
+        const owner = used && selected === "custom" ? selected : shape ?? (used ? selected : "");
+        this.setOwner(name, value, owner);
+        return owner;
+    }
+
+    private owners(): Record<string, { digest: string; provider: string } | undefined> {
+        return this._extContext?.globalState.get(OWNERS_KEY) ?? {};
+    }
+
+    private knownOwner(name: string, value: string): string | undefined {
+        const known = this.owners()[name];
+        return known?.digest === digestOf(value) ? known.provider : undefined;
     }
 
     private setOwner(name: string, value: string, provider: string): void {
-        const owners = this._extContext?.globalState.get<object>(OWNERS_KEY);
-        void this._extContext?.globalState.update(OWNERS_KEY, { ...owners, [name]: { digest: digestOf(value), provider } });
+        void this._extContext?.globalState.update(OWNERS_KEY, { ...this.owners(), [name]: { digest: digestOf(value), provider } });
     }
 
     /** The one key from before each provider had its own, if it is `provider`'s. */
     private async sharedKey(kind: "llm" | "embedding", provider: string): Promise<string | undefined> {
         const name = `openContext.${kind}.apiKey`;
         const secret = await this._extContext?.secrets.get(name);
-        if (secret && this.ownerOf(name, secret, kind) === provider) return secret;
+        if (secret && await this.keyOwner(name, secret, kind) === provider) return secret;
         const setting = userSetting(vscode.workspace.getConfiguration("openContext"), `${kind}.apiKey`);
-        return setting && this.ownerOf(`${name} setting`, setting, kind) === provider ? setting : undefined;
+        return setting && await this.keyOwner(`${name} setting`, setting, kind) === provider ? setting : undefined;
     }
 
     private async getKey(kind: "llm" | "embedding", provider: string): Promise<string | undefined> {
-        return (await this._extContext?.secrets.get(`openContext.${kind}.apiKey.${provider}`)) || this.sharedKey(kind, provider);
+        return (await this.ownKey(kind, provider)) || this.sharedKey(kind, provider);
+    }
+
+    private async ownKey(kind: "llm" | "embedding", provider: string): Promise<string | undefined> {
+        return this._extContext?.secrets.get(`openContext.${kind}.apiKey.${provider}`);
     }
 
     private async setKey(kind: "llm" | "embedding", provider: string, value: string): Promise<void> {
@@ -512,7 +552,7 @@ export class ContextService implements vscode.Disposable {
         else await secrets.delete(`${name}.${provider}`);
         // The shared one would be back as soon as this one is cleared.
         const shared = await secrets.get(name);
-        if (shared && this.ownerOf(name, shared, kind) === provider) await secrets.delete(name);
+        if (shared && await this.keyOwner(name, shared, kind) === provider) await secrets.delete(name);
     }
 
     private embeddingProvider(): string {
@@ -703,8 +743,22 @@ export class ContextService implements vscode.Disposable {
      *  check loads the model. A reopened store checks anew. */
     private _providerCheck: { key: string; reason: Promise<KeywordReason | undefined> } | undefined;
 
-    /** Why the chosen provider can't embed anything yet, if it can't. */
+    /** Why search runs on keywords, if it does. */
     private async findKeywordReason(embedding: EmbeddingConfig, workspaceRoot: string): Promise<KeywordReason | undefined> {
+        return await this.findMissing(embedding, workspaceRoot) ?? (this.keepsKeywordIndex(workspaceRoot) ? { kind: "not-built" } : undefined);
+    }
+
+    /** Opening a keyword index for semantic search clears it. A window that
+     *  indexes only when asked would be left with nothing to search, so it goes
+     *  on with the keyword index until an index run is asked for. */
+    private keepsKeywordIndex(workspaceRoot: string): boolean {
+        if (this._indexIntent || vscode.workspace.getConfiguration("openContext").get<boolean>("indexOnStartup", true) || workspaceRoot !== this.resolveWorkspaceRoot()) return false;
+        const index = readStoreIdentity(path.join(workspaceRoot, ".open-context"));
+        return !!index?.populated && !index.hasVectors;
+    }
+
+    /** Why the chosen provider can't embed anything yet, if it can't. */
+    private async findMissing(embedding: EmbeddingConfig, workspaceRoot: string): Promise<KeywordReason | undefined> {
         const { provider, model, apiKey } = embedding;
         if (provider === "local" || provider === "ollama") {
             // An index Ollama built answers from its words while Ollama is off.
@@ -717,11 +771,14 @@ export class ContextService implements vscode.Disposable {
         return apiKey || embeddingEnvKey(provider) ? undefined : { kind: "no-key", provider };
     }
 
-    /** Look again when Ollama was not usable: it may have been started since.
-     *  Closes the store and returns true when it is usable now. */
-    public async closeIfOllamaIsBack(): Promise<boolean> {
-        if (!this._context || !this._keywordReason?.kind.startsWith("ollama")) return false;
+    /** Before an index run the user asks for: closes a keyword index and returns
+     *  true if the run can build a semantic one, because Ollama has been started
+     *  since, or because only the run was missing. */
+    public async closeForSemanticRun(): Promise<boolean> {
+        const kind = this._keywordReason?.kind;
+        if (!this._context || !(kind === "not-built" || kind?.startsWith("ollama"))) return false;
         this._providerCheck = undefined;
+        this._indexIntent = true;
         if ((await this.resolveConfig(this.requireWorkspaceRoot())).keywordReason) return false;
         await this.dispose();
         return true;
