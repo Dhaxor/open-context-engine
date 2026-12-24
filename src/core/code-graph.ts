@@ -13,19 +13,31 @@ export interface GraphEdge {
 
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs"];
 
+/** What an import can call a file, with how likely it means this one (lower
+ *  wins): src/b/index.ts is "src/b/index", and "src/b" unless there is a src/b.ts. */
+function moduleNames(file: string): [name: string, rank: number][] {
+  const rank = MODULE_EXTENSIONS.findIndex(ext => file.endsWith(ext));
+  if (rank < 0) return [];
+  const stem = file.slice(0, -MODULE_EXTENSIONS[rank].length);
+  const folder = stem.match(/^(.+)\/(?:index|__init__|mod)$/)?.[1];
+  return folder ? [[stem, rank], [folder, rank + MODULE_EXTENSIONS.length]] : [[stem, rank]];
+}
+
 /**
- * The files an import path can mean, most likely first: "src/b" is src/b.ts or
- * src/b/index.ts, and TypeScript code writes "src/b.js" for src/b.ts.
+ * Finds the file that an import path means. The path is often not a file:
+ * code says "src/b" for src/b.ts, and TypeScript says "src/b.js" for it too.
  */
-export function moduleFiles(target: string): string[] {
-  const stem = target.replace(/\.[cm]?js(x?)$/, "");
-  return [...new Set([target, stem])].flatMap(base => [
-    base,
-    ...MODULE_EXTENSIONS.map(ext => base + ext),
-    ...MODULE_EXTENSIONS.map(ext => `${base}/index${ext}`),
-    `${base}/__init__.py`,
-    `${base}/mod.rs`,
-  ]);
+export function moduleResolver(files: Iterable<string>): (target: string) => string | undefined {
+  const exact = new Set(files);
+  const byName = new Map<string, { file: string; rank: number }>();
+  for (const file of exact) {
+    for (const [name, rank] of moduleNames(file)) {
+      const other = byName.get(name);
+      if (!other || rank < other.rank) byName.set(name, { file, rank });
+    }
+  }
+  return target => exact.has(target) ? target
+    : (byName.get(target) ?? byName.get(target.replace(/\.[cm]?jsx?$/, "")))?.file;
 }
 
 export class CodeGraph {

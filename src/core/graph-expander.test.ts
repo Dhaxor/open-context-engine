@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { OpenContext } from "./context";
 import { GraphExpander } from "./graph-expander";
-import { CodeGraph, moduleFiles } from "./code-graph";
+import { CodeGraph, moduleResolver } from "./code-graph";
 import type { SearchResult } from "./types";
 
 let dir: string;
@@ -65,9 +65,9 @@ describe("import edges name real files", () => {
     expect(importersOf("b.ts")).toEqual(["a.ts"]);
   });
 
-  it("tries the path as written first", () => {
-    expect(moduleFiles("src/b")[0]).toBe("src/b");
-    expect(moduleFiles("src/b.js")).toContain("src/b.tsx");
+  it("picks the likeliest of several files with one name", () => {
+    const resolve = moduleResolver(["b.js", "b.py", "b/index.ts", "b.ts", "c.js", "d/index.js", "e.css"]);
+    expect(["b", "b.js", "b/index", "c", "d", "e", "e.css", "f"].map(resolve)).toEqual(["b.ts", "b.js", "b/index.ts", "c.js", "d/index.js", undefined, "e.css", undefined]);
   });
 });
 

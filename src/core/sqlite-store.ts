@@ -3,7 +3,7 @@ import * as path from "path";
 import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
-import { moduleFiles, type GraphEdge, type EdgeKind } from "./code-graph";
+import { moduleResolver, type GraphEdge, type EdgeKind } from "./code-graph";
 import { ensureStoreDir } from "./store-dir";
 import { classifyNativeBindingError, type NativeBindingDiagnosis } from "./native-binding-error";
 
@@ -911,14 +911,13 @@ export class SqliteStore {
    * time, so it can only record `./b` as "src/b", which no lookup by path finds.
    */
   resolveGraphTargets(): void {
-    const indexed = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
+    const resolve = moduleResolver([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
     const targets = this.db.prepare("SELECT DISTINCT target_path AS p FROM graph_edges").all() as { p: string }[];
     const update = this.db.prepare("UPDATE graph_edges SET target_path = ? WHERE target_path = ?");
     this.db.transaction(() => {
       for (const { p } of targets) {
-        if (indexed.has(p)) continue;
-        const file = moduleFiles(p).find(f => indexed.has(f));
-        if (file) update.run(file, p);
+        const file = resolve(p);
+        if (file && file !== p) update.run(file, p);
       }
     })();
   }

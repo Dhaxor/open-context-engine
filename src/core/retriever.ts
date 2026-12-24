@@ -9,7 +9,7 @@ import { expandQuery } from "./query-expander";
 import { fusionProfile } from "./query-profile";
 import { QueryCache } from "./query-cache";
 import { GraphExpander } from "./graph-expander";
-import { moduleFiles } from "./code-graph";
+import { moduleResolver } from "./code-graph";
 import { createLogger, errText } from "./log";
 
 const log = createLogger("retriever");
@@ -456,11 +456,12 @@ export function extractRelativeImportSpecifiers(text: string): string[] {
 }
 
 export function resolveRelativeImportPaths(fromPath: string, specs: string[], indexedPaths: string[]): string[] {
-  const indexed = new Set(indexedPaths);
+  const resolve = moduleResolver(indexedPaths);
   const out: string[] = [];
   for (const spec of specs) {
     const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
-    for (const c of moduleFiles(base)) if (indexed.has(c) && !out.includes(c)) { out.push(c); break; }
+    const file = resolve(base);
+    if (file && !out.includes(file)) out.push(file);
   }
   return out;
 }
