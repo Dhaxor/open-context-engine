@@ -159,11 +159,11 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
   // provider goes with the user's.
   const plain = (name: string) => name.trim().toLowerCase();
   const providersOf = (section: Section, part: OceFileConfig[Section]): string[] => {
-    if (part?.provider) {
-      // `oce setup -p groq` saves "custom" with Groq's address: both names fit.
-      const preset = plain(part.provider) === "custom" ? presetForEndpoint(part.baseUrl) : undefined;
-      return [plain(part.provider), ...(preset ? [preset.id] : [])];
-    }
+    const name = part?.provider && plain(part.provider);
+    // `oce setup -p groq` saves "custom" with Groq's address: both names fit.
+    // So they do for that address alone, which is not one for OpenAI's key.
+    const preset = name === "custom" || (section === "llm" && !name) ? presetForEndpoint(part?.baseUrl) : undefined;
+    if (name || preset) return [name || "custom", ...(preset ? [preset.id] : [])];
     const known = section === "embedding" && part?.model ? findEmbeddingModel(part.model) : undefined;
     return known ? [known.provider] : [];
   };
@@ -181,8 +181,16 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
   const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
     if (section === "embedding" && (provider === "local" || provider === "none")) return undefined;
     const { own, theirs } = partsFor(section, provider);
-    if (section === "embedding" && own?.baseUrl && !providersOf(section, own).length) {
-      throw new Error(`${userFile}: embedding.baseUrl does not say which provider it is for, and your key and code would go there. Nothing was sent.\nIf it is for ${provider}, add "provider": ${JSON.stringify(provider)} next to it.`);
+    // An address without a provider next to it: neither use it for this one
+    // nor go around it on a guess. Servers like OpenAI's serve any model.
+    if (section === "embedding") {
+      for (const [file, part] of [[userFile, user?.embedding], [projectFile, project?.embedding]] as const) {
+        if (!part?.baseUrl || part.provider) continue;
+        const names = [part, user?.embedding].map(p => providersOf(section, p)).find(n => n.length);
+        if (!names?.includes(plain(provider))) {
+          throw new Error(`${file}: embedding.baseUrl does not say which provider it is for, and your key and code would go there. Nothing was sent.\nIf it is for ${provider}, add "provider": ${JSON.stringify(provider)} next to it. Otherwise add the provider it is for.`);
+        }
+      }
     }
     if (!theirs?.baseUrl) return own?.baseUrl || undefined;
     const url = canonicalUrl(theirs.baseUrl);
@@ -204,8 +212,14 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
     );
   };
 
+  const config = mergeFileConfigs(user ?? {}, project ?? {});
+  // Groq's address and no name anywhere: not OpenAI, the agent's default.
+  if (!config.llm?.provider && [user, project].some(f => providersOf("llm", f?.llm).length)) {
+    config.llm = { ...config.llm, provider: "custom" };
+  }
+
   return {
-    config: mergeFileConfigs(user ?? {}, project ?? {}),
+    config,
     baseUrl,
     model: (section, provider) => {
       const { own, theirs } = partsFor(section, provider || project?.[section]?.provider || user?.[section]?.provider);

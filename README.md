@@ -423,7 +423,7 @@ A project's file can only point requests at the provider's own address, or, for 
 
 Without that, `oce` stops and names the address before it sends anything. An address in your own file, a flag or an environment variable needs no permission.
 
-A saved model and address count only for the `provider` named next to them, so one provider's key never goes to another's server. If `llm` names no provider, they are used for `openai` and `custom`.
+A saved model and address count only for the `provider` named next to them, so one provider's key never goes to another's server. If `llm` names no provider, they are used for `openai` and `custom`, unless the address is another provider's own, such as Groq's. An `embedding` address needs its provider next to it; without one, `oce` asks for it instead of guessing.
 
 #### Your MCP servers, in the agent
 

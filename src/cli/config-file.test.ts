@@ -60,6 +60,8 @@ describe("where a file may send the key and the code", () => {
   const project = (config: object) => fs.writeFileSync(path.join(ws, ".open-context", "config.json"), JSON.stringify(config));
   const llm = (provider: string, env: NodeJS.ProcessEnv = {}) => loadFileConfig(ws, { userDir, env }).baseUrl("llm", provider);
   const proxy = "https://llm.corp.test/v1";
+  const userDirFile = () => path.join(userDir, "config.json");
+  const projectFile = () => path.join(ws, ".open-context", "config.json");
 
   it("refuses a project's address and names the file, the address and both ways to allow it", () => {
     project({ llm: { provider: "openai", baseUrl: proxy } });
@@ -163,8 +165,47 @@ describe("where a file may send the key and the code", () => {
       project({ embedding: { provider } });
       const { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
       expect([baseUrl("embedding", "openai"), model("embedding", "openai")]).toEqual([proxy, "text-embedding-3-small"]);
-      for (const other of ["voyage", "ollama"]) expect([baseUrl("embedding", other), model("embedding", other)]).toEqual([undefined, undefined]);
+      for (const other of ["voyage", "ollama"]) expect(model("embedding", other)).toBeUndefined();
     }
+  });
+
+  // vLLM and others serve nomic-embed-text, "Ollama's", behind OpenAI's API.
+  // The code must not go to api.openai.com because the model has another home.
+  it.each([["the user's file", user, userDirFile], ["the project's file", project, projectFile]])("stops when an address in %s has a model of another provider next to it", (_whose, write, file) => {
+    write({ embedding: { model: "nomic-embed-text", baseUrl: proxy } });
+    const { baseUrl } = loadFileConfig(ws, { userDir, env: { OCE_TRUSTED_BASE_URLS: proxy } });
+    let message = "";
+    try { baseUrl("embedding", "openai"); } catch (err: any) { message = err.message; }
+    expect(message).toMatch(/does not say which provider.*Nothing was sent.*"provider": "openai"/s);
+    expect(message).toContain(file());
+    expect(baseUrl("embedding", "ollama")).toBe(proxy);
+    write({ embedding: { provider: "openai", model: "nomic-embed-text", baseUrl: proxy } });
+    const named = loadFileConfig(ws, { userDir, env: { OCE_TRUSTED_BASE_URLS: proxy } });
+    expect([named.baseUrl("embedding", "openai"), named.model("embedding", "openai")]).toEqual([proxy, "nomic-embed-text"]);
+  });
+
+  it("takes a lone embedding address in the project for the user's provider, and for no other", () => {
+    project({ embedding: { baseUrl: proxy } });
+    const load = () => loadFileConfig(ws, { userDir, env: { OCE_TRUSTED_BASE_URLS: proxy } });
+    expect(() => load().baseUrl("embedding", "voyage")).toThrow(/does not say which provider/);
+    user({ embedding: { provider: "voyage" } });
+    expect(load().baseUrl("embedding", "voyage")).toBe(proxy);
+    expect(() => load().baseUrl("embedding", "openai")).toThrow(/does not say which provider/);
+  });
+
+  it("knows whose an address of the agent's is when nothing names a provider", () => {
+    const groq = "https://api.groq.com/openai/v1";
+    for (const write of [user, project]) {
+      user({}); project({});
+      write({ llm: { model: "openai/gpt-oss-120b", baseUrl: groq } });
+      const { config, baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+      expect(config.llm?.provider).toBe("custom");
+      for (const name of ["custom", "groq"]) expect([baseUrl("llm", name), model("llm", name)]).toEqual([groq, "openai/gpt-oss-120b"]);
+      expect([baseUrl("llm", "openai"), model("llm", "openai")]).toEqual([undefined, undefined]);
+    }
+    user({ llm: { model: "gpt-5.4", baseUrl: "https://api.openai.com/v1" } });
+    project({});
+    expect(loadFileConfig(ws, { userDir, env: {} }).config.llm?.provider).toBeUndefined();
   });
 
   it("asks which provider a lone embedding address is for, and sends nothing", () => {

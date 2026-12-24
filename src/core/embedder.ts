@@ -3,6 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { createRequire } from "module";
 import OpenAI from "openai";
+import { ollamaServer } from "./ollama";
 import { EmbeddingConfig } from "./types";
 import { errText } from "./log";
 
@@ -209,8 +210,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private baseUrl: string; private model: string; private dimension: number; private batchSize: number;
 
   constructor(config: EmbeddingConfig) {
-    // Chat needs the address with /v1, so many people have it set that way.
-    this.baseUrl = (config.baseUrl || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/+$/, "").replace(/\/v1$/, "");
+    this.baseUrl = ollamaServer(config.baseUrl);
     this.model = config.model || "nomic-embed-text";
     this.dimension = config.dimension ?? 768;
     this.batchSize = config.batchSize || 64;

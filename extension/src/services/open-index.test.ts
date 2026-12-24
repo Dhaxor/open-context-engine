@@ -59,6 +59,15 @@ describe("checkOllama", () => {
     expect(await checkOllama(ollama)).toBeUndefined();
   });
 
+  it("finds the server when its address ends in /v1, as the chat API wants it", async () => {
+    await answer(200, { embeddings: [Array(768).fill(0.1)] });
+    const asked: (string | undefined)[] = [];
+    server!.on("request", req => asked.push(req.url));
+    vi.stubEnv("OLLAMA_BASE_URL", `${process.env.OLLAMA_BASE_URL}/v1/`);
+    expect(await checkOllama(ollama)).toBeUndefined();
+    expect(asked).toEqual(["/api/embed"]);
+  });
+
   it("tells a stopped Ollama from a missing model and from a model that does not fit", async () => {
     await answer(404, { error: 'model "nomic-embed-text" not found, try pulling it first' });
     expect(await checkOllama(ollama)).toEqual({ kind: "ollama-no-model", model: "nomic-embed-text" });

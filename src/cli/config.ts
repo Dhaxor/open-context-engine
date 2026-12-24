@@ -1,4 +1,4 @@
-import { OpenContextConfig, EMBEDDING_MODELS, DEFAULT_MODEL_FOR_PROVIDER } from "../core/types";
+import { OpenContextConfig, DEFAULT_MODEL_FOR_PROVIDER, findEmbeddingModel } from "../core/types";
 import { SqliteStore, StoreIdentity, readStoreIdentity } from "../core/sqlite-store";
 import { defaultStorePath } from "../core/context";
 import { describeRun } from "../core/index-run";
@@ -36,11 +36,6 @@ export function validateConfig(config: OpenContextConfig): void {
   }
 }
 
-/** Registry entry for a model, by its short name or by the full id a store records. */
-function findModel(name: string) {
-  return EMBEDDING_MODELS[name] ?? Object.values(EMBEDDING_MODELS).find(m => m.model === name);
-}
-
 export interface ResolveOptions {
   /** False when the command will not embed (exporting an existing index), so
    *  no API key is demanded and nothing is said about the search mode. */
@@ -74,10 +69,10 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const named: string | undefined = (opts.provider || process.env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
   let modelKey: string | undefined = opts.model || fileModel("embedding", named);
   const chosen: string | undefined = named
-    || (modelKey && (recorded?.model === modelKey ? recorded.provider : findModel(modelKey)?.provider ?? "local"));
+    || (modelKey && (recorded?.model === modelKey ? recorded.provider : findEmbeddingModel(modelKey)?.provider ?? "local"));
 
   const kept = chosen || !recorded ? null : recordedChoice(recorded, opts, o);
-  if (!chosen && !kept && o.requireCreds !== false && recorded?.populated && recorded.hasVectors && recorded.dimension !== findModel(DEFAULT_MODEL_FOR_PROVIDER.local)?.dimension) {
+  if (!chosen && !kept && o.requireCreds !== false && recorded?.populated && recorded.hasVectors && recorded.dimension !== findEmbeddingModel(DEFAULT_MODEL_FOR_PROVIDER.local)?.dimension) {
     // Written before stores recorded their provider. Guessing would either
     // compare vectors of two models or throw paid embeddings away.
     throw new Error(
@@ -91,7 +86,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   // index already has one.
   if (!modelKey && recorded?.provider === provider && (kept || !o.mayRebuild)) modelKey = recorded.model;
   modelKey = modelKey || DEFAULT_MODEL_FOR_PROVIDER[provider] || "all-MiniLM-L6-v2";
-  const modelInfo = findModel(modelKey);
+  const modelInfo = findEmbeddingModel(modelKey);
   // The registry may map a short key to a fully-qualified model id (e.g.
   // "all-MiniLM-L6-v2" → "Xenova/all-MiniLM-L6-v2"); unknown keys pass through.
   const model = modelInfo?.model ?? modelKey;

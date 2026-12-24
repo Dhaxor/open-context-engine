@@ -17,6 +17,7 @@
  * directly, without a build, so import nothing here at run time.
  */
 
+import { ollamaServer } from "../core/ollama";
 import type { LLMProvider } from "./types";
 
 export type PresetCost = "free" | "free-tier" | "paid";
@@ -283,7 +284,7 @@ export async function probeOllama(baseUrl = "http://localhost:11434", timeoutMs 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")}/api/tags`, { signal: controller.signal });
+    const res = await fetch(`${ollamaServer(baseUrl)}/api/tags`, { signal: controller.signal });
     if (!res.ok) return { up: false, models: [] };
     const body = await res.json() as { models?: { name?: string }[] };
     return { up: true, models: (body.models ?? []).map(m => m.name ?? "").filter(Boolean) };

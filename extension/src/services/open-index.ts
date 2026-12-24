@@ -1,6 +1,7 @@
 import * as path from "path";
 import { OpenContext } from "../../../src/core/context";
 import { createEmbeddingProvider } from "../../../src/core/embedder";
+import { ollamaServer } from "../../../src/core/ollama";
 import { SqliteStore, readStoreIdentity } from "../../../src/core/sqlite-store";
 import { EMBEDDING_MODELS, type EmbeddingConfig, type OpenContextConfig } from "../../../src/core/types";
 import type { KeptIndex, KeywordReason } from "../shared/embedding-messages";
@@ -48,10 +49,9 @@ export async function checkLocalEmbeddings(
  * through the embedder, whose retries would keep every search waiting.
  */
 export async function checkOllama({ model, dimension }: EmbeddingConfig): Promise<KeywordReason | undefined> {
-    const server = (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
     let response: Response, body: string;
     try {
-        response = await fetch(`${server}/api/embed`, {
+        response = await fetch(`${ollamaServer()}/api/embed`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ model, input: ["ready"] }),

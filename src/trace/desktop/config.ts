@@ -9,7 +9,7 @@
  * process.
  */
 
-import { DEFAULT_MODEL_FOR_PROVIDER, EMBEDDING_MODELS, OpenContextConfig } from "../../core/types";
+import { DEFAULT_MODEL_FOR_PROVIDER, OpenContextConfig, findEmbeddingModel } from "../../core/types";
 import { defaultStorePath } from "../../core/context";
 import { readStoreIdentity } from "../../core/sqlite-store";
 import { loadFileConfig } from "../../cli/config-file";
@@ -38,7 +38,7 @@ export function resolveDesktopConfig(opts: DesktopConfigOptions = {}): OpenConte
   const provider = (chosen || recorded?.provider || (recorded?.keywordOnly ? "none" : "voyage")) as OpenContextConfig["embedding"]["provider"];
 
   const modelKey = savedModel || recorded?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "voyage-code-3";
-  const info = EMBEDDING_MODELS[modelKey] ?? Object.values(EMBEDDING_MODELS).find(m => m.model === modelKey);
+  const info = findEmbeddingModel(modelKey);
 
   let apiKey = opts.apiKey;
   let baseUrl = opts.baseUrl || (provider === "ollama" ? env.OLLAMA_BASE_URL : undefined);
