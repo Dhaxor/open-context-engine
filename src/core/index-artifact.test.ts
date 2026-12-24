@@ -458,8 +458,12 @@ describe("replacing an existing index", () => {
       await installArtifact(artifact, path.join(ws, ".store"), TARGETS.semantic);
       await fs.promises.appendFile(path.join(ws, "src/auth.ts"), "export const added = 1;\n");
       await expect(running.incrementalIndex()).rejects.toThrow(/rebuilt by another process.*Nothing was written/);
-      await fs.promises.writeFile(path.join(ws, "src/new.ts"), "export function brandNew() {\n  return 2;\n}\n");
-      await expect(running.addFiles([{ path: "src/new.ts", contents: "export function brandNew() {\n  return 2;\n}\n" }])).rejects.toThrow(/rebuilt by another process/);
+      const contents = "import { authenticate } from \"./auth\";\nexport function brandNew() {\n  return authenticate(\"a\");\n}\n";
+      await fs.promises.writeFile(path.join(ws, "src/new.ts"), contents);
+      await expect(running.addFiles([{ path: "src/new.ts", contents }])).rejects.toThrow(/rebuilt by another process/);
+      const db = new Database(path.join(ws, ".store", "context.db"), { readonly: true });
+      expect(db.prepare("SELECT * FROM graph_edges WHERE source_path = 'src/new.ts'").all()).toEqual([]);
+      db.close();
     } finally {
       running.close();
     }
