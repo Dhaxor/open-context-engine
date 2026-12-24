@@ -236,7 +236,8 @@ export class OpenContext {
       const start = Date.now();
       this.failedFiles.clear();
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
-      for (const p of this.store.getIndexedPaths()) this.store.removeByPath(p);
+      const current = new Set(files.map(f => f.path));
+      for (const p of this.store.getIndexedPaths()) if (!current.has(p)) this.store.removeByPath(p);
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
       this.queryCache.invalidate();
       this.refreshRecencyScores();
@@ -274,7 +275,6 @@ export class OpenContext {
       for (const p of new Set([...known.keys(), ...this.store.getIndexedPaths()])) {
         if (!seen.has(p)) { removed.push(p); this.store.removeByPath(p); }
       }
-      for (const f of toIndex) this.store.removeByPath(f.path);
       const { failed, failedReason } = await this.embedAndStoreFiles(toIndex, onProgress);
       if (toIndex.length || removed.length) {
         this.queryCache.invalidate();
@@ -293,7 +293,6 @@ export class OpenContext {
   async addFiles(files: File[]): Promise<IndexingResult> {
     return this.indexRun("files", undefined, async () => {
       const start = Date.now();
-      for (const f of files) this.store.removeByPath(f.path);
       const { failed, failedReason } = await this.embedAndStoreFiles(files);
       const failedSet = new Set(failed);
       return {
@@ -323,9 +322,10 @@ export class OpenContext {
    *  - After MAX_CONSECUTIVE_WINDOW_FAILURES in a row the provider is treated
    *    as down: remaining files are marked failed without further calls.
    *
-   * A failed window may leave some of its chunks already stored (the window
-   * embeds in sub-batches). They stay searchable — partial context beats
-   * none — and the retry's removeByPath clears them before re-embedding.
+   * A file's previous chunks stay until the window it is in has something to
+   * store, so a run that is stopped, or a provider that is down, does not empty
+   * the index. A window that fails after that leaves the chunks it did store
+   * (it embeds in sub-batches): they are searchable, and a retry replaces them.
    */
   private async embedAndStoreFiles(files: File[], onProgress?: ProgressCb): Promise<{ failed: string[]; failedReason?: string }> {
     // Process files in bounded batches so we never hold the whole repo's chunks
@@ -351,19 +351,24 @@ export class OpenContext {
     for (let fb = 0; fb < files.length; fb += FILE_BATCH) {
       const fileBatch = files.slice(fb, fb + FILE_BATCH);
       const chunks: Chunk[] = [];
+      let replaced = false;
+      const replaceOld = (): void => {
+        if (!replaced) for (const f of fileBatch) this.store.removeByPath(f.path);
+        replaced = true;
+      };
+      const edges: import("./code-graph").GraphEdge[] = [];
       for (const pf of await this.chunkFileBatch(fileBatch, pool)) {
         for (const c of pf.chunks) chunks.push(c);
-        if (pf.edges.length) {
-          this.store.removeGraphEdgesByPath(pf.path);
-          this.store.addGraphEdges(pf.edges);
-        }
+        edges.push(...pf.edges);
       }
       // Keyword-only mode (sqlite-vec unavailable): no embedding round-trips
       // at all — write chunk + FTS rows directly. Store writes propagate:
       // they're local DB trouble, not retryable provider blips, so the
       // failed[]/circuit-breaker machinery below doesn't apply.
       if (!this.store.isVectorAvailable()) {
+        replaceOld();
         this.store.addBatch(chunks);
+        this.store.addGraphEdges(edges);
         for (const file of fileBatch) { this.store.upsertFile(file.path, computeBlobName(file.path, file.contents)); done(file); }
         filesDone += fileBatch.length;
         onProgress?.("indexing", filesDone, files.length);
@@ -374,7 +379,7 @@ export class OpenContext {
       // blip — letting them propagate keeps "failed = will be retried" honest.
       let embedErr: any = null;
       try {
-        await this.embedAndStoreChunks(chunks);
+        await this.embedAndStoreChunks(chunks, replaceOld);
       } catch (err) {
         embedErr = err;
       }
@@ -395,6 +400,8 @@ export class OpenContext {
           break;
         }
       } else {
+        replaceOld();
+        this.store.addGraphEdges(edges);
         // Record hashes for every file in the batch (including files with no chunks).
         for (const file of fileBatch) { this.store.upsertFile(file.path, computeBlobName(file.path, file.contents)); done(file); }
         // Only a window that actually contacted the provider proves it's
@@ -458,7 +465,8 @@ export class OpenContext {
     return out;
   }
 
-  private async embedAndStoreChunks(chunks: Chunk[]): Promise<void> {
+  /** `beforeStore` runs ahead of every write, so not at all if embedding fails first. */
+  private async embedAndStoreChunks(chunks: Chunk[], beforeStore: () => void): Promise<void> {
     if (!chunks.length) return;
     const batchSize = Math.max(8, this.embeddingConfig.batchSize ?? 32);
     const expectedDim = this.embedder.getDimension();
@@ -478,7 +486,7 @@ export class OpenContext {
           if (v) { chunks[i].vector = v; hits.push(chunks[i]); }
           else toEmbed.push(chunks[i]);
         }
-        if (hits.length) this.store.addBatch(hits);
+        if (hits.length) { beforeStore(); this.store.addBatch(hits); }
       }
     }
     for (let offset = 0; offset < toEmbed.length; offset += batchSize * CONCURRENT_EMBED_BATCHES) {
@@ -496,6 +504,7 @@ export class OpenContext {
           if (vs[i].length !== expectedDim) throw new Error(`Embedding dim mismatch: ${vs[i].length} != ${expectedDim}`);
           g[i].vector = vs[i];
         }
+        beforeStore();
         this.store.addBatch(g);
         void this.embedCache?.put(model, expectedDim, g.map((c, i) => ({ hash: contentHash(c.contents), vector: vs[i] })));
       }

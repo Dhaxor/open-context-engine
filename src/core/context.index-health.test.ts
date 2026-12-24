@@ -108,3 +108,44 @@ describe("onMismatch", () => {
     expect((await create(model("two", down), other)).getChunkCount()).toBe(0);
   });
 });
+
+describe("replacing files in the index", () => {
+  const paths = (ctx: OpenContext) => ctx.getStore().getIndexedPaths().sort();
+
+  it("keeps what a full index had when the provider goes down", async () => {
+    fs.writeFileSync(path.join(dir, "b.ts"), "export const b = 2;\n");
+    const ctx = await create(working);
+    await ctx.indexWorkspace();
+    (ctx as any).embedder = down;
+    expect((await ctx.indexWorkspace()).failed).toHaveLength(2);
+    expect(paths(ctx)).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("keeps a changed file's old chunks until the new ones are there, and tries it again", async () => {
+    const ctx = await create(working);
+    await ctx.indexWorkspace();
+    fs.writeFileSync(path.join(dir, "a.ts"), "export const changed = 1;\n");
+    (ctx as any).embedder = down;
+    await ctx.incrementalIndex();
+    expect(ctx.getStore().getChunksByPath("a.ts").map(c => c.contents).join()).toContain("const a");
+    (ctx as any).embedder = working;
+    expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);
+    expect(ctx.getStore().getChunksByPath("a.ts").map(c => c.contents)).toEqual([expect.stringContaining("changed")]);
+  });
+
+  it("drops the chunks of a file that no longer has any", async () => {
+    const ctx = await create(working);
+    await ctx.indexWorkspace();
+    fs.writeFileSync(path.join(dir, "a.ts"), "");
+    await ctx.incrementalIndex();
+    expect(paths(ctx)).toEqual([]);
+  });
+
+  it("drops deleted files on a full index", async () => {
+    const ctx = await create(working);
+    await ctx.indexWorkspace();
+    fs.renameSync(path.join(dir, "a.ts"), path.join(dir, "c.ts"));
+    await ctx.indexWorkspace();
+    expect(paths(ctx)).toEqual(["c.ts"]);
+  });
+});
