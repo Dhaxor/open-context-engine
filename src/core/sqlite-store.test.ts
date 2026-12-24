@@ -352,6 +352,21 @@ describe("SqliteStore read-only opens never destroy the index", () => {
     writer.close();
   });
 
+  it("notices when only some chunks still have a vector", async () => {
+    const dir = await seeded(4);
+    const damaged = new SqliteStore(dir, 4);
+    await damaged.initialize();
+    // The same damage at an equal dimension, then one file indexed on top.
+    (damaged as any).db.exec("DELETE FROM chunks_vec; DELETE FROM chunks_fts;");
+    damaged.add(makeChunk("beta", { vector: makeVec(2, 4) }));
+    damaged.close();
+
+    const reader = new SqliteStore(dir, 4, { readOnly: true });
+    await reader.initialize();
+    expect(reader.getStaleReason()).toContain("lost its vectors");
+    reader.close();
+  });
+
   it("still rebuilds on a normal (writable) open", async () => {
     const dir = await seeded(4);
     const writer = new SqliteStore(dir, 8);
