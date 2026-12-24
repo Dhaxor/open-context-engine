@@ -53,9 +53,12 @@ export interface LoadedFileConfig {
    * The address the files give for this provider, if any. Throws when it comes
    * from the project's file and the user has not allowed it. The caller must
    * then make no request at all: the provider's default address would send a
-   * team's code around the proxy it chose.
+   * team's code around the proxy it chose. `keyGiven`: a key was typed for
+   * this command, so also a server that normally gets none would receive one.
    */
-  baseUrl(section: Section, provider: string): string | undefined;
+  baseUrl(section: Section, provider: string, keyGiven?: boolean): string | undefined;
+  /** Whether the provider in effect was named by the project, not the user. */
+  projectChose(section: Section): boolean;
   /** Files that contributed, in merge order. */
   sources: string[];
   warnings: string[];
@@ -72,6 +75,13 @@ function readOne(file: string, warnings: string[]): OceFileConfig | null {
     }
     if ((parsed as any).embedding?.apiKey || (parsed as any).llm?.apiKey) {
       warnings.push(`${file}: apiKey in a config file is ignored — use env vars or --api-key (files get committed; keys must not)`);
+    }
+    for (const section of ["embedding", "llm"]) {
+      const provider = parsed[section]?.provider;
+      if (provider != null && typeof provider !== "string") {
+        warnings.push(`${file}: ${section}.provider must be a name in quotes. It is ignored.`);
+        delete parsed[section].provider;
+      }
     }
     return parsed as OceFileConfig;
   } catch (e: any) {
@@ -139,22 +149,26 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
     warnings.push(`${userFile}: trustedBaseUrls must be a list of addresses. It is ignored.`);
   }
 
-  const baseUrl = (section: Section, provider: string): string | undefined => {
+  const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
     const own = user?.[section];
     const theirs = project?.[section];
     if (!theirs?.baseUrl) {
       // `oce setup --global -p groq` saves Groq's address, `oce setup -p openai`
       // in a project saves none. The OpenAI key must not go to Groq.
-      const otherProvider = own?.provider && theirs?.provider && theirs.provider !== own.provider;
+      const otherProvider = own?.provider && own.provider.toLowerCase() !== provider.toLowerCase();
       return otherProvider && isBuiltIn(canonicalUrl(own.baseUrl) ?? "") ? undefined : own?.baseUrl || undefined;
     }
     const url = canonicalUrl(theirs.baseUrl);
     if (!url) throw new Error(`${projectFile}: ${section}.baseUrl is not an http(s) address: ${printable(theirs.baseUrl)}. Nothing was sent.`);
+    if (new URL(url).username) {
+      throw new Error(`${projectFile}: ${section}.baseUrl points at the server ${new URL(url).host}. What stands before the @ in it is a user name, not the server. Such addresses are not used. Nothing was sent.`);
+    }
     const trusted = [
+      ...(own?.provider?.toLowerCase() === provider.toLowerCase() ? [own.baseUrl] : []),
       ...(Array.isArray(user?.trustedBaseUrls) ? user.trustedBaseUrls : []),
       ...((opts.env ?? process.env).OCE_TRUSTED_BASE_URLS ?? "").split(","),
     ].map(canonicalUrl);
-    if (projectMayUse(provider, url) || trusted.includes(url)) return url;
+    if (projectMayUse(provider, url, keyGiven) || trusted.includes(url)) return url;
     throw new Error(
       `${projectFile} sets ${section}.baseUrl to ${url}. Your API key and code go to that address, so a project's file may only name the provider's own or one you have allowed. Nothing was sent.\n` +
       `If you trust that address, put this in ${userFile}:\n  { "trustedBaseUrls": [${JSON.stringify(url)}] }\n` +
@@ -165,6 +179,7 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
   return {
     config: mergeFileConfigs(user ?? {}, project ?? {}),
     baseUrl,
+    projectChose: section => !!project?.[section]?.provider && project[section].provider !== user?.[section]?.provider,
     sources: [...(user ? [userFile] : []), ...(project ? [projectFile] : [])],
     warnings,
   };

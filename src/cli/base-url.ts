@@ -49,13 +49,13 @@ export function isBuiltIn(url: string): boolean {
 }
 
 /** Whether a project's file may send `provider` to this canonical address
- *  without the user having allowed it. */
-export function projectMayUse(provider: string, url: string): boolean {
+ *  without the user having allowed it. `keyGiven`: the user typed a key. */
+export function projectMayUse(provider: string, url: string, keyGiven = false): boolean {
   const name = provider.toLowerCase();
   // These two get no key from the environment. With the others a repository
   // could collect the key on a port it controls, such as one its own
   // containers publish, so for them even this machine needs the user's word.
-  if ((name === "ollama" || name === "custom") && isLoopback(url)) return true;
+  if ((name === "ollama" || name === "custom") && isLoopback(url) && !keyGiven) return true;
   // "custom" takes its key from whichever preset the address belongs to.
   if (name === "custom") return !!presetForEndpoint(url);
   // Every other name brings its own key, so only its own address will do.

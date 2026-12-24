@@ -84,11 +84,14 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // LLM settings resolve flags → config file → defaults. The LLM provider is
   // DISTINCT from the embedding provider: `-p anthropic` must not leak into the
   // embedding config.
-  const { config: fileCfg, baseUrl: fileBaseUrl } = loadFileConfig(opts.workspace || process.cwd());
+  const { config: fileCfg, baseUrl: fileBaseUrl, projectChose } = loadFileConfig(opts.workspace || process.cwd());
   const providerName = opts.provider || fileCfg.llm?.provider || "openai";
+  if (opts.apiKey && !opts.provider && providerName === "ollama" && projectChose("llm")) {
+    fatal("--api-key: this project's config picks Ollama, which needs no key. Name the provider your key is for with -p. Nothing was sent.");
+  }
   // The file's model/baseUrl only apply when the file's provider is in effect.
   const fileLlmApplies = !opts.provider || opts.provider === fileCfg.llm?.provider;
-  opts.llmBaseUrl = opts.llmBaseUrl || (providerName === "ollama" && process.env.OLLAMA_BASE_URL) || (fileLlmApplies ? fileBaseUrl("llm", providerName) : undefined);
+  opts.llmBaseUrl = opts.llmBaseUrl || (providerName === "ollama" && process.env.OLLAMA_BASE_URL) || (fileLlmApplies ? fileBaseUrl("llm", providerName, !!opts.apiKey) : undefined);
 
   // A preset supplies the endpoint, default model, and key env var for
   // providers that are otherwise three pieces of trivia away from working.

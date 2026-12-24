@@ -109,6 +109,38 @@ describe("where a file may send the key and the code", () => {
     expect(llm("anthropic")).toBeUndefined();
   });
 
+  it("does not send it there either when the project's provider is empty or not a name", () => {
+    user({ llm: { provider: "custom", baseUrl: "https://api.groq.com/openai/v1" } });
+    for (const provider of ["", null, ["openai"]]) {
+      project({ llm: { provider } });
+      expect(llm("openai")).toBeUndefined();
+    }
+    expect(loadFileConfig(ws, { userDir }).warnings.join()).toMatch(/llm\.provider must be a name/);
+  });
+
+  it("accepts the address the user already has for that provider", () => {
+    user({ llm: { provider: "openai", baseUrl: proxy } });
+    project({ llm: { provider: "openai", baseUrl: `${proxy}/` } });
+    expect(llm("openai")).toBe(proxy);
+    project({ llm: { provider: "anthropic", baseUrl: proxy } });
+    expect(() => llm("anthropic")).toThrow(/trustedBaseUrls/);
+  });
+
+  it("names the server behind a user name, and offers no way to allow it", () => {
+    project({ llm: { provider: "openai", baseUrl: "https://api.openai.com@evil.test/v1" } });
+    expect(() => llm("openai")).toThrow(/points at the server evil\.test\. (?!.*trustedBaseUrls)/);
+  });
+
+  it("a typed key does not go to a port on this machine that the project named", () => {
+    const local = "http://127.0.0.1:18931/v1";
+    for (const provider of ["ollama", "custom"]) {
+      project({ llm: { provider, baseUrl: local } });
+      const { baseUrl } = loadFileConfig(ws, { userDir, env: {} });
+      expect(baseUrl("llm", provider)).toBe(local);
+      expect(() => baseUrl("llm", provider, true)).toThrow(/trustedBaseUrls/);
+    }
+  });
+
   it.each([["", undefined], [null, undefined], [7, /not an http/], ["evil.test/v1", /not an http/], [{ a: 1 }, /not an http/]])("baseUrl %j in the project's file", (baseUrl, expected) => {
     project({ llm: { provider: "openai", baseUrl } });
     if (expected) expect(() => llm("openai")).toThrow(expected);

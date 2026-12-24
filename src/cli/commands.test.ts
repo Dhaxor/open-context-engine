@@ -134,7 +134,7 @@ describe("oce agent when the provider has no such model", () => {
   };
 
   it("names the model and both ways to change it", async () => {
-    await expect(ask({ provider: "custom", model: "gone:7b", baseUrl: `${origin}/v1` }, "--api-key", "k"))
+    await expect(ask({ model: "gone:7b" }, "-p", "custom", "--llm-model", "gone:7b", "--llm-base-url", `${origin}/v1`, "--api-key", "k"))
       .rejects.toThrow(/does not offer the model "gone:7b"[\s\S]*--llm-model <name>, or oce setup\./);
   });
 
@@ -256,6 +256,15 @@ describe("a cloned repository that names its own server", () => {
     repo({ llm: { provider: "ollama", model: "m", baseUrl: origin } });
     await expect(agent()).rejects.toThrow();
     expect(received).toEqual(["/v1/chat/completions Bearer ollama"]);
+  });
+
+  it("gets no typed key when the project picked it", async () => {
+    repo({ llm: { provider: "ollama", model: "m", baseUrl: origin } });
+    await expect(agent("--api-key", "typed")).rejects.toThrow(/picks Ollama, which needs no key/);
+    await expect(agent("-p", "ollama", "--api-key", "typed")).rejects.toThrow(/trustedBaseUrls/);
+    repo({ llm: { provider: "custom", model: "m", baseUrl: `${origin}/v1` } });
+    await expect(agent("--api-key", "typed")).rejects.toThrow(/trustedBaseUrls/);
+    expect(received).toEqual([]);
   });
 });
 
