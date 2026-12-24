@@ -46,7 +46,24 @@ jobs:
             echo "::error::tag v$TAG_VERSION != package.json $PKG_VERSION"
             exit 1
           fi
+          # server.json is what the MCP registry lists: both of its versions
+          # have to follow the release, or clients keep installing the old one.
+          SERVER_VERSIONS=$(node -p "const s=require('./server.json'); [s.version, ...s.packages.map(p => p.version)].join(' ')")
+          for v in $SERVER_VERSIONS; do
+            if [ "$v" != "$PKG_VERSION" ]; then
+              echo "::error::server.json says $v, package.json says $PKG_VERSION"
+              exit 1
+            fi
+          done
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: npm publish --provenance --access public
+
+  mcp-registry:
+    name: MCP registry
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/mcp-registry.yml

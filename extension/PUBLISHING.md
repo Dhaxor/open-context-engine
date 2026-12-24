@@ -109,7 +109,10 @@ its platform package. CI installs the extension the same way.
 Every leg packages its VSIX with `scripts/package-vsix.mjs`, verifies it, and
 runs the native smoke under Node and under Electron 37.2.3 (VS Code 1.103)
 and 43.6.0 (VS Code 1.139); linux-arm64 skips the Electron run. The same
-`v*.*.*` tag also publishes the npm package (`npm-publish.yml`).
+`v*.*.*` tag also publishes the npm package (`npm-publish.yml`), which then
+updates the listing in the official MCP registry (`mcp-registry.yml`, no
+secret needed). `server.json` must carry the release's version; the npm
+workflow stops before publishing if it doesn't.
 
 The publish job runs on a single Ubuntu runner and loops `vsce publish
 --packagePath` explicitly. We do not glob (PowerShell doesn't and the workflow

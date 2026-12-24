@@ -1,0 +1,114 @@
+# List the released version in the official MCP registry
+# (registry.modelcontextprotocol.io), where MCP clients and directories look
+# servers up. Until this existed the listing was updated by hand, and it sat on
+# 0.7.1 while npm moved on to 0.9.0.
+#
+# npm-publish.yml calls this after a release reaches npm. Run it by hand
+# (workflow_dispatch) to bring the listing up to date without a release: it
+# publishes the version in server.json, which must already be on npm.
+#
+# Sign-in is GitHub's OIDC token: the registry grants io.github.Dhaxor/* to
+# workflows in this account's repositories, so there is no secret to store.
+name: Publish to the MCP registry
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish server.json
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write # GitHub's OIDC token for mcp-publisher login
+    env:
+      # Bump both together: the digest is the one GitHub shows for the release
+      # asset mcp-publisher_linux_amd64.tar.gz.
+      MCP_PUBLISHER_VERSION: v1.8.41
+      MCP_PUBLISHER_SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
+      REGISTRY: https://registry.modelcontextprotocol.io
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read server.json
+        id: server
+        run: |
+          set -euo pipefail
+          jq -r '"name=\(.name)\nversion=\(.version)\npackage=\(.packages[0].identifier)\npackage_version=\(.packages[0].version)"' server.json | tee -a "$GITHUB_OUTPUT"
+
+      # The registry refuses a version it already has, so a re-run after a
+      # later step failed would otherwise go red for no reason.
+      - name: Is this version listed already?
+        id: listed
+        env:
+          NAME: ${{ steps.server.outputs.name }}
+          VERSION: ${{ steps.server.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --retry 5 --retry-all-errors -o /dev/null -w '%{http_code}' \
+            "$REGISTRY/v0/servers/$(jq -rn --arg n "$NAME" '$n|@uri')/versions/$VERSION")
+          case "$status" in
+            200) echo "yes=true" >> "$GITHUB_OUTPUT"; echo "$NAME $VERSION is already listed." ;;
+            404) echo "yes=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::the registry answered HTTP $status"; exit 1 ;;
+          esac
+
+      # The registry checks the npm package for a matching mcpName, and a
+      # release takes a moment to show up on npm.
+      - name: Wait for the npm version
+        if: steps.listed.outputs.yes != 'true'
+        env:
+          PACKAGE: ${{ steps.server.outputs.package }}
+          PACKAGE_VERSION: ${{ steps.server.outputs.package_version }}
+        run: |
+          set -euo pipefail
+          url="https://registry.npmjs.org/$(jq -rn --arg n "$PACKAGE" '$n|@uri')/$PACKAGE_VERSION"
+          for attempt in $(seq 1 40); do
+            status=$(curl -sS -o /dev/null -w '%{http_code}' "$url" || true)
+            [ "$status" = "200" ] && exit 0
+            echo "attempt $attempt: $url -> $status"
+            sleep 15
+          done
+          echo "::error::$PACKAGE@$PACKAGE_VERSION is not on npm; release it first."
+          exit 1
+
+      - name: Install mcp-publisher
+        if: steps.listed.outputs.yes != 'true'
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/$archive"
+          echo "$MCP_PUBLISHER_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+
+      - name: Publish
+        if: steps.listed.outputs.yes != 'true'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish
+
+      - name: Confirm the registry serves it as the latest
+        env:
+          NAME: ${{ steps.server.outputs.name }}
+          VERSION: ${{ steps.server.outputs.version }}
+        run: |
+          set -euo pipefail
+          url="$REGISTRY/v0/servers/$(jq -rn --arg n "$NAME" '$n|@uri')/versions/latest"
+          for attempt in $(seq 1 10); do
+            latest=$(curl -sS "$url" | jq -r '.server.version // empty' || true)
+            if [ "$latest" = "$VERSION" ]; then echo "The registry lists $NAME $VERSION."; exit 0; fi
+            echo "attempt $attempt: latest is '${latest:-unknown}'"
+            sleep 15
+          done
+          echo "::error::the registry does not list $VERSION as the latest version of $NAME."
+          exit 1
