@@ -155,8 +155,8 @@ export class AnthropicCaller implements LLMCaller {
 
 /**
  * Google Gemini caller — generativelanguage.googleapis.com SSE streaming.
- * Function calls map to/from our ToolCall shape (Gemini has no call ids, so
- * synthetic ids are minted; tool results round-trip by function NAME).
+ * Function calls map to/from our ToolCall shape. Tool results round-trip by
+ * function NAME plus the call id (minted here for models that send none).
  */
 export class GoogleCaller implements LLMCaller {
   constructor(private model: string, private apiKey: string, private baseUrl: string = "https://generativelanguage.googleapis.com", private maxTokens: number = 4096) {}
@@ -173,12 +173,22 @@ export class GoogleCaller implements LLMCaller {
         if (m.content) parts.push({ text: m.content });
         for (const tc of m.toolCalls ?? []) {
           idToName.set(tc.id, tc.name);
-          parts.push({ functionCall: { name: tc.name, args: tc.arguments } });
+          // Gemini 3 and later reject the next request (400) unless the call
+          // comes back with the signature it arrived with.
+          parts.push({
+            functionCall: { id: tc.id, name: tc.name, args: tc.arguments },
+            ...(tc.signature ? { thoughtSignature: tc.signature } : {}),
+          });
         }
         if (parts.length) contents.push({ role: "model", parts });
       } else if (m.role === "tool") {
         const name = m.toolName ?? idToName.get(m.toolCallId ?? "") ?? "tool";
-        contents.push({ role: "user", parts: [{ functionResponse: { name, response: { result: m.content } } }] });
+        const part = { functionResponse: { ...(m.toolCallId ? { id: m.toolCallId } : {}), name, response: { result: m.content } } };
+        // Results of parallel calls answer one model turn, so they share one
+        // user turn.
+        const last = contents[contents.length - 1];
+        if (last?.role === "user" && last.parts[0]?.functionResponse) last.parts.push(part);
+        else contents.push({ role: "user", parts: [part] });
       }
     }
     const body = {
@@ -226,7 +236,10 @@ export class GoogleCaller implements LLMCaller {
             onStream?.({ type: "text", text: part.text });
           }
           if (part.functionCall) {
-            toolCalls.push({ id: genId(), name: part.functionCall.name, arguments: part.functionCall.args ?? {} });
+            toolCalls.push({
+              id: part.functionCall.id || genId(), name: part.functionCall.name, arguments: part.functionCall.args ?? {},
+              ...(part.thoughtSignature ? { signature: part.thoughtSignature } : {}),
+            });
           }
         }
         if (cand?.finishReason === "MAX_TOKENS") stopReason = "length";
@@ -248,14 +261,31 @@ function safeJson(s: string): Record<string, any> {
   try { return JSON.parse(s); } catch { return { _raw: s }; }
 }
 
+/** Models that think before they answer. Thinking is charged to the same output
+ *  cap as the answer. */
+const THINKING_MODELS = /gemini-|claude-(fable|mythos|opus|sonnet|haiku)-5|glm-5|qwen-3\.8/i;
+
+/**
+ * Output cap per call when none is configured. 4096 is room for an answer, but
+ * a thinking model can spend all of it before the first word. It is not raised
+ * for every model because some free tiers count the cap against the quota
+ * before the call runs.
+ */
+export function defaultMaxTokens(model: string): number {
+  return THINKING_MODELS.test(model) ? 16_000 : 4096;
+}
+
 /** Rough context-window sizes per model family, used to derive sane history
- *  budgets without a tokenizer dependency (estimates stay chars/4). */
+ *  budgets without a tokenizer dependency (estimates stay chars/4). A low
+ *  figure only compacts history sooner; a high one makes requests fail. */
 const MODEL_CONTEXT_WINDOWS: [RegExp, number][] = [
   [/gemini/i, 1_000_000],
   [/claude/i, 200_000],
   [/gpt-5/i, 272_000],
   [/o[134](-|$)/i, 200_000],
   [/gpt-4o|gpt-4\.1|gpt-4-turbo/i, 128_000],
+  // Cerebras's spelling; its trial accounts get 64K of the model's 128K.
+  [/^qwen-3\.8/i, 64_000],
   [/llama|qwen|mistral|deepseek|phi|gemma|codestral/i, 32_000],
 ];
 
@@ -268,5 +298,5 @@ export function contextWindowFor(model: string): number {
 
 function usesMaxCompletionTokens(model: string): boolean {
   const m = model.toLowerCase();
-  return m.startsWith("gpt-5") || m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4");
+  return /^(gpt-[5-9]|o\d)/.test(m);
 }

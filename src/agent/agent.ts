@@ -2,7 +2,7 @@ import { OpenContext } from "../core/context";
 import { RetrieveOptions } from "../core/retriever";
 import { buildRepoMap } from "../core/repo-map";
 import { AgentConfig, AgentHooks, AgentMessage, AgentRunOptions, LLMProvider, RunStats, TokenUsage, ToolCall, ToolDefinition } from "./types";
-import { AnthropicCaller, GoogleCaller, LLMCaller, OpenAICaller, contextWindowFor } from "./providers";
+import { AnthropicCaller, GoogleCaller, LLMCaller, OpenAICaller, contextWindowFor, defaultMaxTokens } from "./providers";
 import { compactHistory, renderTranscript, splitForCompaction, totalTokens, truncateToolResult, withRetry } from "./utils";
 import { editTools, EditApplier, FsEditApplier } from "./edit-tools";
 import { shellTool, webSearchTool, ShellToolOptions, WebSearchOptions } from "./extra-tools";
@@ -319,12 +319,13 @@ export class ContextAgent {
     if (!this.router) {
       // No router: a single fixed caller is built up front, as before. With a
       // router, callers are created lazily per tier inside the router itself.
-      const maxTokens = config.maxTokens ?? 4096;
+      const maxTokens = config.maxTokens ?? defaultMaxTokens(config.model);
       if (config.provider === "ollama") {
         // Fully-local agent: Ollama speaks the OpenAI chat API at /v1. No key
         // is required — the SDK just wants a non-empty string.
-        const base = config.baseUrl
-          ?? (process.env.OLLAMA_BASE_URL ? process.env.OLLAMA_BASE_URL.replace(/\/$/, "") + "/v1" : "http://localhost:11434/v1");
+        // People (and `oce setup`) write the server's address, without /v1.
+        const server = config.baseUrl ?? (process.env.OLLAMA_BASE_URL || "http://localhost:11434");
+        const base = server.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1";
         this.caller = new OpenAICaller(config.model, config.apiKey || "ollama", base, maxTokens);
         return;
       }
