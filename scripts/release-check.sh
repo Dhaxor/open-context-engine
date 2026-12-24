@@ -6,8 +6,12 @@
 # tarball all pass the test suite and fail here.
 #
 #   npm run build && bash scripts/release-check.sh
+#   bash scripts/release-check.sh some.tgz     # check a tarball you already have
 #
-# Needs no API keys: it exercises the keyword-only path a new user starts on.
+# Runs as a new user: empty home folder, no API keys, none of the optional
+# packages, and no way to reach the network. A developer's machine hides
+# exactly that: 0.9.0 shipped with a first `oce index` that failed for everyone
+# who did not already have the optional embeddings package.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,12 +29,18 @@ step() { printf '\n\033[36m▸ %s\033[0m\n' "$1"; }
 fail() { printf '\033[31m✗ %s\033[0m\n' "$1"; exit 1; }
 pass() { printf '\033[32m✓ %s\033[0m\n' "$1"; }
 
-cd "$ROOT"
-VERSION="$(node -p "require('./package.json').version")"
-
-step "pack @dhaxor/open-context@$VERSION"
-TARBALL="$WORK/$(npm pack --silent --pack-destination "$WORK" | tail -1)"
-[ -f "$TARBALL" ] || fail "npm pack produced no tarball"
+if [ $# -gt 0 ]; then
+  [ -f "$1" ] || fail "no such file: $1"
+  TARBALL="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+  cd "$ROOT"
+  step "use $TARBALL"
+else
+  cd "$ROOT"
+  step "pack"
+  TARBALL="$WORK/$(npm pack --silent --pack-destination "$WORK" 2>"$WORK/pack.log" | tail -1)" || { cat "$WORK/pack.log"; fail "npm pack failed"; }
+  [ -f "$TARBALL" ] || fail "npm pack produced no tarball"
+fi
+VERSION="$(tar -xzOf "$TARBALL" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
 pass "$(basename "$TARBALL") ($(du -h "$TARBALL" | cut -f1))"
 
 step "tarball contents"
@@ -67,12 +77,32 @@ OCE="$PREFIX/bin/oce"
 [ -x "$OCE" ] || fail "no oce binary under $PREFIX"
 pass "installed"
 
-# Run as a new user would: no keys of any kind in the environment.
-run_oce() {
+# Run as a new user would: no keys and no settings, in the environment or in the
+# home folder (~/.open-context/config.json), and nothing beyond this machine.
+NEW_HOME="$WORK/home"
+mkdir -p "$NEW_HOME"
+NATIVE_WORK="$(cd "$WORK" && { pwd -W 2>/dev/null || pwd; })" # Node on Windows needs C:/...
+cat > "$WORK/offline.cjs" <<'EOF'
+const { Socket } = require("net");
+const { appendFileSync } = require("fs");
+const { connect } = Socket.prototype;
+Socket.prototype.connect = function (...args) {
+  const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const host = options && options.host;
+  if (!host || /^(127\.|localhost$|::1$)/.test(host)) return connect.apply(this, args);
+  appendFileSync(require("path").join(__dirname, "network.txt"), host + "\n");
+  process.nextTick(() => this.destroy(new Error("release check: no network, tried " + host)));
+  return this;
+};
+EOF
+as_new_user() {
   env -u VOYAGE_API_KEY -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GOOGLE_API_KEY \
-      -u GEMINI_API_KEY -u GROQ_API_KEY -u OCE_EMBEDDING_PROVIDER \
-      NODE_NO_WARNINGS=1 "$OCE" "$@"
+      -u GEMINI_API_KEY -u GROQ_API_KEY -u CEREBRAS_API_KEY -u OPENROUTER_API_KEY \
+      -u OCE_EMBEDDING_PROVIDER -u OCE_CONFIG_DIR -u OLLAMA_BASE_URL -u NODE_PATH \
+      HOME="$NEW_HOME" USERPROFILE="$NATIVE_WORK/home" PATH="$(dirname "$OCE"):$PATH" \
+      NODE_OPTIONS="--require \"$NATIVE_WORK/offline.cjs\"" NODE_NO_WARNINGS=1 "$@"
 }
+run_oce() { as_new_user "$OCE" "$@"; }
 
 step "oce --version"
 GOT="$(run_oce --version)"
@@ -84,26 +114,50 @@ run_oce setup > "$WORK/setup.txt" 2>&1 || fail "oce setup exited non-zero"
 grep -q "Free options" "$WORK/setup.txt" || fail "oce setup did not list the free options"
 pass "lists the free options"
 
-step "first run in a fresh workspace — index and search with no keys"
-WS="$WORK/workspace"
-mkdir -p "$WS/src"
-cat > "$WS/src/config.ts" <<'EOF'
+new_workspace() {
+  mkdir -p "$1/src"
+  cat > "$1/src/config.ts" <<'EOF'
 export function parseConfigFile(path: string): string[] {
   return path.split("/");
 }
 EOF
-cat > "$WS/src/retry.ts" <<'EOF'
+  cat > "$1/src/retry.ts" <<'EOF'
 export async function retryWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
   return fn();
 }
 EOF
+}
+
+step "quick start in a fresh workspace: oce index, oce search, no flags"
+WS="$WORK/workspace"
+new_workspace "$WS"
 ( cd "$WS" && run_oce index > "$WORK/index.txt" 2>&1 ) || { cat "$WORK/index.txt"; fail "oce index failed"; }
 grep -q "Chunks: [1-9]" "$WORK/index.txt" || { cat "$WORK/index.txt"; fail "oce index produced no chunks"; }
 if grep -q "Error\|    at " "$WORK/index.txt"; then cat "$WORK/index.txt"; fail "oce index printed an error or stack trace"; fi
 pass "indexed ($(grep -o 'Chunks: [0-9]*' "$WORK/index.txt"))"
+[ "$(grep -c "keyword search.*npm install -g @huggingface/transformers.*oce index" "$WORK/index.txt")" = "1" ] \
+  || { cat "$WORK/index.txt"; fail "oce index did not say once that it uses keyword search and how to add semantic search"; }
+pass "says it uses keyword search and how to add semantic search"
 ( cd "$WS" && run_oce search parseConfigFile > "$WORK/search.txt" 2>&1 ) || { cat "$WORK/search.txt"; fail "oce search failed"; }
 grep -q "src/config.ts" "$WORK/search.txt" || { cat "$WORK/search.txt"; fail "oce search did not find the symbol"; }
 pass "search finds parseConfigFile in src/config.ts"
+
+step "an index built with -p none survives a plain search"
+( cd "$WS" && run_oce index -p none && run_oce search parseConfigFile && run_oce status ) > "$WORK/survives.txt" 2>&1 \
+  || { cat "$WORK/survives.txt"; fail "a command failed"; }
+grep -q "index  *[1-9][0-9]* chunks" "$WORK/survives.txt" || { cat "$WORK/survives.txt"; fail "the index is gone"; }
+pass "$(grep -o "[0-9]* chunks.*" "$WORK/survives.txt" | tail -1)"
+
+step "oce mcp install, then the server it configured, in a fresh workspace"
+MCP_WS="$WORK/mcp-workspace"
+new_workspace "$MCP_WS"
+( cd "$MCP_WS" && run_oce mcp install claude-code > "$WORK/mcp-install.txt" 2>&1 ) || { cat "$WORK/mcp-install.txt"; fail "oce mcp install failed"; }
+as_new_user node "$ROOT/scripts/mcp-smoke.mjs" "$NATIVE_WORK/mcp-workspace" parseConfigFile src/config.ts > "$WORK/mcp.txt" 2>&1 \
+  || { cat "$WORK/mcp.txt"; fail "the MCP server did not answer from its index"; }
+pass "$(tail -1 "$WORK/mcp.txt")"
+
+[ ! -e "$WORK/network.txt" ] || { sort -u "$WORK/network.txt"; fail "a first run tried to reach the network"; }
+pass "none of it tried to reach the network"
 
 step "oce trace serves Studio and the API"
 PORT=$(( 20000 + RANDOM % 20000 ))
