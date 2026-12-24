@@ -230,6 +230,10 @@ describe("a cloned repository that names its own server", () => {
     expect(JSON.parse(out).embedding.provider).toBe("openai");
     expect(err).toMatch(/trustedBaseUrls/);
     await run("memory", "list", "-w", dir);
+    await run("memory", "add", "the team prefers pnpm", "-w", dir);
+    await run("memory", "search", "pnpm", "-w", dir);
+    expect(out).toContain("the team prefers pnpm");
+    expect(err).toMatch(/Comparing words only/);
     await run("policy", "-w", dir);
     await run("clean", "-w", dir, "--yes");
     await run("setup", "-w", dir, "-p", "openai");

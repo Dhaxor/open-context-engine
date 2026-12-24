@@ -78,10 +78,17 @@ export function registerMemoryCommand(program: import("commander").Command, io: 
     .option("-k, --top <n>", "Max results", "5")
     .action(async (words: string[], opts: any) => {
       const query = words.join(" ");
-      const config = resolveConfig(opts, io, { requireCreds: true });
-      const store = config.storePath || defaultStorePath(config.workspaceRoot);
-      const { createEmbeddingProvider } = await import("../../core/embedder");
-      const mem = new SessionMemory({ storePath: store, embedder: createEmbeddingProvider(config.embedding) });
+      let mem: SessionMemory;
+      try {
+        const config = resolveConfig(opts, io, { requireCreds: true });
+        const { createEmbeddingProvider } = await import("../../core/embedder");
+        mem = new SessionMemory({ storePath: config.storePath || defaultStorePath(config.workspaceRoot), embedder: createEmbeddingProvider(config.embedding) });
+      } catch (err: any) {
+        if (opts.provider) throw err;
+        // Memories do not need the index, so its provider need not work.
+        io.warn(`⚠ Comparing words only. ${String(err?.message ?? err).split("\n")[0]}`);
+        mem = memoryFor(opts, io);
+      }
       const hits = await mem.recall(query, Math.max(1, Math.min(20, Number(opts.top) || 5)));
       if (!hits.length) { info("No relevant memories."); return; }
       for (const e of hits) {

@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { OpenContextConfig, EmbeddingConfig, SearchConfig, File, Chunk, IndexingResult, SearchResult, FreshnessReport, DEFAULT_EMBEDDING_CONFIG, DEFAULT_SEARCH_CONFIG, EMBEDDING_MODELS } from "./types";
-import { EmbeddingProvider, createEmbeddingProvider, isAuthError } from "./embedder";
+import { EmbeddingProvider, createEmbeddingProvider, testEmbedding, isAuthError } from "./embedder";
 import { SqliteStore, readStoreIdentity } from "./sqlite-store";
 import { CodeChunker } from "./chunker";
 import { AstChunker } from "./ast-chunker";
@@ -113,7 +113,7 @@ export class OpenContext {
     const keywordOnly = config.keywordOnly ?? (config.embedding.provider === "none" ? "explicit" : undefined);
     if (config.onMismatch === "verify" && !keywordOnly) await ctx.verifyBeforeRebuild(embeddingModel);
     if (!keywordOnly && !ctx.embedder.getDimension()) {
-      await ctx.embedder.embed(["open context"], "document").catch(err => {
+      await testEmbedding(ctx.embedder).catch(err => {
         throw new Error(`${embeddingModel} embeddings are not working. Reason: ${errText(err)}`, { cause: err });
       });
     }
@@ -149,9 +149,9 @@ export class OpenContext {
     const sameSpace = existing.hasVectors && (builtWith ?? embeddingModel) === embeddingModel && (existing.dimension ?? this.embedder.getDimension()) === this.embedder.getDimension();
     if (sameSpace) return;
     try {
-      await this.embedder.embed(["open context"], "document");
+      await testEmbedding(this.embedder);
     } catch (err) {
-      throw new Error(`${embeddingModel} embeddings are not working, so the existing ${existing.hasVectors ? `${builtWith ?? "semantic"} index` : "keyword index"} was kept. Reason: ${errText(err)}`, { cause: err });
+      throw new Error(`${embeddingModel} embeddings are not working, so the existing ${existing.hasVectors ? `${builtWith ?? "semantic"} index` : "keyword index"} was kept. Reason: ${errText(err)}${existing.hasVectors ? "" : "\nTo go on with keyword search: oce index --provider none"}`, { cause: err });
     }
   }
 

@@ -15,7 +15,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
       const degraded = keywordOnlyWarning(ctx.getStatus());
       if (degraded) error(degraded);
       if (r.failed?.length) {
-        error(`\n⚠ ${r.failed.length} file(s) failed to embed and will be retried on the next index run.`);
+        error(`\n⚠ ${r.failed.length} file(s) failed to embed and were left out. To try them again, run the same command.`);
         if (r.failedReason) error(`  Reason: ${r.failedReason}`);
         process.exitCode = 1;
       }

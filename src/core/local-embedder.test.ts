@@ -118,6 +118,14 @@ describe("transformersInstall", () => {
     expect(transformersInstall(installedIn([".npm", "_npx", "1a2b"], true)).command).toBe("npm install -g @dhaxor/open-context @huggingface/transformers");
   });
 
+  it.each([
+    [["app", "node_modules", ".pnpm", "@dhaxor+open-context@0.9.1"], (at: string) => ({ command: `pnpm add --dir "${path.join(at, "app")}" @huggingface/transformers`, oce: "pnpm exec oce" })],
+    [["pnpm", "global", "5", ".pnpm", "@dhaxor+open-context@0.9.1"], () => ({ command: "pnpm add -g @huggingface/transformers", oce: "oce" })],
+  ])("uses pnpm for a pnpm install (%s)", (parts, expected) => {
+    const at = installedIn(parts, false);
+    expect(transformersInstall(at)).toEqual(expected(root));
+  });
+
   it("gives the plain command outside an npm install", () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-install-"));
     expect(transformersInstall(root).command).toBe("npm install @huggingface/transformers");

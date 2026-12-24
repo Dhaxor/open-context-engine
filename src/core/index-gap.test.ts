@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs"; import * as http from "node:http"; import * as os from "node:os"; import * as path from "node:path";
 import { defaultCodebaseTools } from "../agent/agent";
 import { OpenContext } from "./context";
+import { readStoreIdentity } from "./sqlite-store";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const c of cleanup.splice(0)) c(); });
@@ -43,6 +44,16 @@ describe("a model whose vector length is not known", () => {
     await context.indexWorkspace();
     expect(context.getIndexHealth().state).toBe("ready");
     expect(context.getChunkCount()).toBeGreaterThan(0);
+  });
+  it("does not clear an index for a model that returns another length than expected", async () => {
+    const workspaceRoot = workspace();
+    const keyword = await OpenContext.create({ workspaceRoot, embedding: { provider: "none", model: "none", dimension: 8, batchSize: 8 } });
+    await keyword.indexWorkspace();
+    keyword.close();
+    const embedder = { embed: async (texts: string[]) => texts.map(() => [1, 0, 0]), getDimension: () => 8, getModel: () => "my-model" };
+    await expect(OpenContext.create({ workspaceRoot, embedding: { provider: "ollama", model: "my-model", dimension: 8, batchSize: 8 }, embedder, onMismatch: "verify" }))
+      .rejects.toThrow(/keyword index was kept.*my-model returned 3 numbers per text where 8 were expected[\s\S]*--provider none/);
+    expect(readStoreIdentity(path.join(workspaceRoot, ".open-context"))).toMatchObject({ populated: true, hasVectors: false });
   });
   it("names the model when it cannot be asked", async () => {
     await expect(OpenContext.create({ workspaceRoot: workspace(), embedding: { provider: "ollama", model: "my-model", baseUrl: "http://127.0.0.1:9", dimension: 0, batchSize: 8 } }))
