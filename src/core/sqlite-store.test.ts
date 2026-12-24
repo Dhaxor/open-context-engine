@@ -845,6 +845,19 @@ describe("readStoreIdentity", () => {
     store.close();
   }
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says so when the folder cannot be written", async () => {
+    await build({});
+    const files = () => fs.readdirSync(dir).map(f => path.join(dir, f));
+    try {
+      for (const f of files()) fs.chmodSync(f, 0o444);
+      fs.chmodSync(dir, 0o555);
+      await expect(new SqliteStore(dir, DIM).initialize()).rejects.toThrow(/^Cannot open the index in .*\. oce has to write to this folder/);
+    } finally {
+      fs.chmodSync(dir, 0o755);
+      for (const f of files()) fs.chmodSync(f, 0o644);
+    }
+  });
+
   it("returns null without a store, and for a file that is not one", () => {
     expect(readStoreIdentity(dir)).toBeNull();
     fs.writeFileSync(path.join(dir, "context.db"), "not a database");
@@ -1011,5 +1024,88 @@ describe("two processes that write to one index", () => {
     two.replaceFiles([version("new")]);
     expect(one.getChunksByPath("src/f.ts").map(c => c.id).sort()).toEqual(["new1", "new2", "new3"]);
     expect(one.getFileHashes().get("src/f.ts")).toBe("new");
+  });
+
+  describe("point imports at files", () => {
+    const file = (name: string, ...imports: string[]) => ({
+      path: `src/${name}`, hash: imports.join() || "h", chunks: [],
+      edges: imports.map(i => ({ sourcePath: `src/${name}`, sourceSymbol: i, targetPath: `src/${i}`, targetSymbol: i, kind: "imports" as const, confidence: 1 })),
+    });
+    const links = (s: SqliteStore) => (s as any).db.prepare("SELECT source_path AS f, import_path AS i, target_path AS t FROM graph_edges ORDER BY 1, 2").all().map((r: any) => `${r.f}: ${r.i} -> ${r.t}`);
+    /** Runs before every transaction of this store, when it has worked out what to write. */
+    const beforeWrites = (s: any, meanwhile: (n: number) => void) => {
+      const write = s.write;
+      let n = 0;
+      s.write = (change: () => unknown) => { meanwhile(++n); return write.call(s, change); };
+    };
+
+    it("in parts, so that others can write in between", async () => {
+      const one = await connect(), two = await connect();
+      (two as any).db.pragma("busy_timeout = 0"); // fail instead of waiting
+      one.replaceFiles([file("a.ts", ...Array.from({ length: 5000 }, (_, i) => `f${i}`)), ...Array.from({ length: 5000 }, (_, i) => file(`f${i}.ts`))]);
+      let turns = 0;
+      beforeWrites(one, n => { two.setMetaValue("x", String(n)); turns = n; });
+      one.resolveGraphTargets();
+      expect(turns).toBe(3);
+      expect(links(one).every((l: string) => l.endsWith(".ts"))).toBe(true);
+    });
+
+    // What the other one does between working out the links and storing them, and whether it has done its own.
+    const cases: [string, (two: SqliteStore) => void, boolean, string[]][] = [
+      ["adds files that fit better", s => { s.replaceFiles([file("b.ts"), file("c.ts")]); s.resolveGraphTargets(); }, true, ["src/a.ts: src/b -> src/b.ts", "src/a.ts: src/c -> src/c.ts"]],
+      ["adds them and is killed", s => s.replaceFiles([file("b.ts"), file("c.ts")]), false, ["src/a.ts: src/b -> src/b.ts", "src/a.ts: src/c -> src/c.ts"]],
+      ["removes the file", s => { s.removeByPath("src/c.js"); s.resolveGraphTargets(); }, true, ["src/a.ts: src/b -> src/b", "src/a.ts: src/c -> src/c"]],
+      ["removes the file and puts it back", s => { s.removeByPath("src/c.js"); s.resolveGraphTargets(); s.replaceFiles([file("c.js")]); }, false, ["src/a.ts: src/b -> src/b", "src/a.ts: src/c -> src/c.js"]],
+      ["stores the importer again", s => s.replaceFiles([file("a.ts", "c", "d")]), false, ["src/a.ts: src/c -> src/c.js", "src/a.ts: src/d -> src/d"]],
+    ];
+    it.each(cases)("right when another process %s meanwhile", async (_, meanwhile, finished, expected) => {
+      const one = await connect(), two = await connect();
+      one.replaceFiles([file("a.ts", "b", "c"), file("c.js")]);
+      beforeWrites(one, n => { if (n === 1) meanwhile(two); });
+      one.resolveGraphTargets();
+      if (!finished) (await connect()).resolveGraphTargets(); // whoever comes next
+      expect(links(one)).toEqual(expected);
+    });
+
+    it("after a process that was stopped before it did so", async () => {
+      const server = await connect(), stopped = await connect();
+      server.replaceFiles([file("a.ts", "b"), file("b.ts")]);
+      server.resolveGraphTargets();
+      stopped.replaceFiles([file("a.ts", "b"), file("b.ts", "a")]);
+      stopped.close();
+      server.replaceFiles([file("b.ts", "a")]);
+      server.resolveGraphTargets();
+      expect(links(server)).toEqual(["src/a.ts: src/b -> src/b.ts", "src/b.ts: src/a -> src/a.ts"]);
+    });
+
+    it("at once, when it is known which files there will be", async () => {
+      const store = await connect();
+      store.expectFiles(["src/b.ts", "src/a.ts"]);
+      store.replaceFiles([file("a.ts", "b", "c")]);
+      expect(links(store)).toEqual(["src/a.ts: src/b -> src/b.ts", "src/a.ts: src/c -> src/c"]);
+      store.resolveGraphTargets(); // b.ts could not be indexed
+      expect(links(store)).toEqual(["src/a.ts: src/b -> src/b", "src/a.ts: src/c -> src/c"]);
+    });
+
+    it("and keep the links of an older version until the new ones are read", async () => {
+      const store = await connect();
+      store.replaceFiles([file("a.ts", "b"), file("b.ts", "a")]);
+      (store as any).db.exec("UPDATE graph_edges SET import_path = NULL WHERE source_path = 'src/a.ts'");
+      store.forgetGraphVersion();
+      expect(store.getGraphEdgeCount()).toBe(2); // dropping them at once locks a big index for seconds
+      expect(store.isGraphCurrent()).toBe(false);
+      store.setGraphCurrent();
+      expect(store.getGraphEdgeCount()).toBe(1);
+      expect(store.isGraphCurrent()).toBe(true);
+    });
+
+    it("without writing when there is nothing new", async () => {
+      const one = await connect(), two = await connect();
+      one.replaceFiles([file("a.ts", "b"), file("b.ts")]);
+      one.resolveGraphTargets();
+      const version = (one as any).db.pragma("data_version", { simple: true });
+      two.resolveGraphTargets();
+      expect((one as any).db.pragma("data_version", { simple: true })).toBe(version);
+    });
   });
 });

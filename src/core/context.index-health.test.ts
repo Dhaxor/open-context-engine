@@ -1,11 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { createRequire } from "module";
 import { OpenContext } from "./context";
 import { OpenContextConfig } from "./types";
 import { EmbeddingProvider } from "./embedder";
-import { readStoreIdentity } from "./sqlite-store";
+import { indexGap } from "./index-gap";
+import { SqliteStore, readStoreIdentity } from "./sqlite-store";
 
 const DIM = 4;
 const working: EmbeddingProvider = { embed: async (texts) => texts.map(() => [1, 2, 3, 4]), getDimension: () => DIM, getModel: () => "one" };
@@ -19,6 +21,7 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 1;\n");
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const c of open) c.close();
   await fs.promises.rm(dir, { recursive: true, force: true });
 });
@@ -73,6 +76,87 @@ describe("getIndexHealth", () => {
     (ctx as any).fileFilter.collectFiles = collect;
     await ctx.incrementalIndex();
     expect(ctx.getIndexHealth().state).toBe("ready");
+  });
+});
+
+describe("a run that was killed", () => {
+  it("leaves an index that is not called ready, until one gets to its end", async () => {
+    const first = await create(working);
+    await first.incrementalIndex();
+    const note = (run: object) => first.getStore().setMetaValue("index_run", JSON.stringify({ id: "x", pid: process.pid, host: os.hostname(), at: Date.now() - 600_000, ...run }));
+    note({ opening: true }); // it never began
+    const second = await create(working, { onMismatch: "refuse" });
+    expect(second.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
+    note({});
+    expect(second.getIndexHealth()).toEqual({ state: "incomplete", failedFiles: 0, reason: expect.stringMatching(/stopped before its end/), ran: false });
+    expect(indexGap(second)).toMatch(/^Note: the index is incomplete, so something missing here may still exist\. Reason: the last index run was stopped/);
+    await first.incrementalIndex();
+    expect(second.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
+  });
+
+  it("is no different when only its index was closed", async () => {
+    const reader = await create(working);
+    await reader.incrementalIndex();
+    let closed = () => {};
+    const first = await create({ ...working, embed: () => new Promise((_, reject) => { closed = () => reject(new Error("closed")); first.close(); }) });
+    const run = first.indexWorkspace().catch(() => {});
+    await vi.waitFor(() => expect(reader.getIndexHealth()).toMatchObject({ state: "incomplete", reason: expect.stringMatching(/stopped before its end/) }));
+    closed();
+    await run;
+    await reader.incrementalIndex();
+    expect(reader.getIndexHealth().state).toBe("ready");
+  });
+});
+
+describe("an index that another program keeps locked", () => {
+  const save = { path: "b.ts", contents: "export const b = 2;\n" };
+  /** Locks it; SQLite waits for a moment only, so that the test does not. */
+  function lock(ctx: OpenContext): () => void {
+    (ctx.getStore() as any).db.pragma("busy_timeout = 1");
+    const db = new (createRequire(__filename)("better-sqlite3"))(ctx.getStore().getDbPath());
+    db.exec("BEGIN IMMEDIATE");
+    return () => { db.exec("ROLLBACK"); db.close(); };
+  }
+
+  it("is waited for by a run, a save and a removal, and nothing is embedded twice", async () => {
+    const embed = vi.fn(working.embed);
+    const ctx = await create({ ...working, embed });
+    for (const [write, embeds] of [[() => ctx.indexWorkspace(), 1], [() => ctx.addFiles([save]), 1], [() => ctx.removeFromIndex(["b.ts"]), 0]] as const) {
+      embed.mockClear();
+      const release = lock(ctx);
+      const done = write();
+      await new Promise(r => setTimeout(r, 50));
+      release();
+      await done;
+      expect(embed).toHaveBeenCalledTimes(embeds);
+    }
+    expect(ctx.getStore().getIndexedPaths()).toEqual(["a.ts"]);
+    expect(ctx.getIndexHealth().state).toBe("ready");
+  });
+
+  it("is waited for on opening", async () => {
+    vi.spyOn(SqliteStore.prototype, "initialize").mockRejectedValueOnce(Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }));
+    expect((await create(working, { onMismatch: "verify" })).getIndexHealth().state).toBe("empty");
+  });
+
+  it("is given up after a while, with an error that says what to do", async () => {
+    const ctx = await create(working);
+    const release = lock(ctx);
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const saved = expect(ctx.addFiles([save])).rejects.toMatchObject({ code: "SQLITE_BUSY", message: expect.stringMatching(/^Another program is writing to the index in .*\. Close it, or try again later\.$/) });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await saved;
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
+    expect(ctx.getIndexHealth()).toMatchObject({ failedFiles: 1, reason: expect.stringMatching(/^Another program/) });
+    expect(await ctx.addFiles([save], true)).toMatchObject({ newlyIndexed: ["b.ts"], alreadyIndexed: [] });
+    expect(ctx.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
+    // What went in the last time is left out, unless it has changed.
+    expect(await ctx.addFiles([save, { path: "c.ts", contents: "" }], true)).toMatchObject({ newlyIndexed: ["c.ts"], alreadyIndexed: ["b.ts"] });
+    expect(await ctx.addFiles([{ ...save, contents: "" }], true)).toMatchObject({ newlyIndexed: ["b.ts"] });
   });
 });
 
