@@ -74,9 +74,11 @@ export function joinParts(chunks: Chunk[]): Chunk[] {
   const out: Chunk[] = [];
   for (const c of chunks) {
     const before = out[out.length - 1];
-    const goesOn = before && c.symbolName && before.path === c.path && before.endLine + 1 === c.startLine
+    // A line that is too long by itself is cut as well, and its parts have the same number.
+    const sameLine = before?.endLine === c.startLine && c.startLine === c.endLine;
+    const goesOn = before && c.symbolName && before.path === c.path && (sameLine || before.endLine + 1 === c.startLine)
       && before.symbolName === c.symbolName && before.symbolKind === c.symbolKind && before.parentSymbol === c.parentSymbol;
-    if (goesOn) out[out.length - 1] = { ...before, endLine: c.endLine, contents: `${before.contents}\n${c.contents}` };
+    if (goesOn) out[out.length - 1] = { ...before, endLine: c.endLine, contents: sameLine && before.contents.endsWith(c.contents) ? before.contents : `${before.contents}${sameLine ? "" : "\n"}${c.contents}` };
     else out.push(c);
   }
   return out;

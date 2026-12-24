@@ -35,6 +35,14 @@ describe("CodeChunker", () => {
     for (const ch of chunks) expect(ch.contents.length).toBeLessThanOrEqual(200);
   });
 
+  it("makes parts that a search result can show whole", () => {
+    const c = new CodeChunker(80, 15, 20000);
+    const rows = Array.from({ length: 300 }, (_, i) => `| country ${i} | city ${i} | ${"x".repeat(120)} |`);
+    const chunks = c.chunkFile(file(rows.join("\n"), "cities.md"));
+    expect(Math.max(...chunks.map(ch => ch.contents.length))).toBeLessThanOrEqual(7_000);
+    for (const row of rows) expect(chunks.some(ch => ch.contents.includes(row))).toBe(true);
+  });
+
   it("produces line ranges that cover the whole file", () => {
     const c = new CodeChunker(20, 5, 20000);
     const lines = Array.from({ length: 100 }, (_, i) => `line${i}`);
