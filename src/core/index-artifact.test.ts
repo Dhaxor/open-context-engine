@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { getLoadablePath } from "sqlite-vec";
 import { OpenContext } from "./context";
 import { EmbeddingProvider } from "./embedder";
+import { readStoreIdentity } from "./sqlite-store";
 import { OpenContextConfig } from "./types";
 import { installArtifact, readArtifactManifest, packArtifact, pullArtifact, pushArtifact } from "./index-artifact";
 
@@ -181,6 +182,24 @@ describe("index artifact export/install", () => {
     const store = path.join(await tmpDir("oce-team-store-"), ".store");
     await expect(installArtifact(artifact, store, { model: "voyage-code-3", dimension: 1024 }))
       .rejects.toThrow(/built with mock-model \(4d\)/);
+  });
+
+  it("takes the vector length from the artifact when it is not known here", async () => {
+    const ws1 = await makeWorkspace(FILES);
+    const ctx1 = await makeContext(ws1, countingEmbedder().embedder);
+    await ctx1.indexWorkspace();
+    ctx1.getStore().startRun(); // exported while an MCP server is at it
+    const artifact = path.join(await tmpDir("oce-team-art-"), "index.db.gz");
+    await ctx1.exportIndex(artifact);
+    ctx1.getStore().endRun();
+    const store = path.join(await tmpDir("oce-team-ws2-"), ".store");
+    await expect(installArtifact(artifact, store, { provider: "ollama", model: "mock-model", dimension: 0 }))
+      .resolves.toMatchObject({ dimension: DIM });
+    ctx1.getStore().startRun();
+    expect(readStoreIdentity(store)).toEqual({ populated: true, hasVectors: true, provider: "ollama", model: "mock-model", dimension: DIM });
+    ctx1.close();
+    await expect(installArtifact(artifact, store, { provider: "ollama", model: "other", dimension: 0 }))
+      .rejects.toThrow(/built with ollama:mock-model \(4d\) but this workspace is configured for ollama:other\. /);
   });
 
   it("refuses an artifact from another provider serving the same model name", async () => {
