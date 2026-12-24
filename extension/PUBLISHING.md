@@ -100,8 +100,8 @@ its platform package. CI installs the extension the same way.
 `.github/workflows/release-vsix.yml` defines a 5-leg matrix. Trigger paths:
 
 - **Tag push** (`git tag v0.1.1 && git push origin v0.1.1`) → builds all 5
-  platforms and publishes each to the Marketplace (via `VSCE_PAT`, or Entra
-  ID — see "Marketplace secrets") and to Open VSX.
+  platforms and publishes each to the Marketplace (see "Marketplace: trusted
+  publishing") and to Open VSX.
 - **`workflow_dispatch`** with `publish: false` → builds all 5 without
   publishing. Useful for verifying a release before tagging.
 - **PR touching `extension/**`** → builds and verifies all 5 as a smoke test.
@@ -118,70 +118,27 @@ The publish job runs on a single Ubuntu runner and loops `vsce publish
 --packagePath` explicitly. We do not glob (PowerShell doesn't and the workflow
 needs to be portable if we ever move it).
 
-## Marketplace secrets
+## Marketplace: trusted publishing
 
-Two ways to publish, switched by the repository **variable**
-`MARKETPLACE_AUTH` (Settings → Secrets and variables → Actions → Variables):
+The `publish` job has no Marketplace token. `vsce publish --oidc` trades
+GitHub's OIDC token for a Marketplace one that lasts 15 minutes
+([trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing)).
+Two settings make that work, both in place since 24 December 2026:
 
-| `MARKETPLACE_AUTH` | Job | Needs |
-|---|---|---|
-| unset | `publish` | `VSCE_PAT` secret |
-| `entra` | `publish-entra` | `AZURE_CLIENT_ID` + `AZURE_TENANT_ID` secrets, the `marketplace` environment |
+1. **The policy** at
+   <https://marketplace.visualstudio.com/manage/publishers/open-context>, tab
+   *Trusted Publishing*: owner `Dhaxor`, repository `open-context-engine`,
+   workflow `release-vsix.yml`, environment `marketplace`. Renaming the
+   workflow file or the environment breaks publishing until the policy is
+   recreated with the new name.
+2. **The GitHub environment** `marketplace` (Settings → Environments), limited
+   to tags matching `v*.*.*`, so a branch can never publish.
 
-**`VSCE_PAT` has an end date.** vsce only accepts an Azure DevOps personal
-access token scoped to *All accessible organizations* with **Marketplace →
-Manage** — a *global* PAT — and Azure DevOps global PATs
-[stop working on 1 December 2026](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/).
-Set up Entra ID before then; until you flip the variable, releases keep using
-the PAT.
+If a release stops partway through the platforms, use *Re-run failed jobs*:
+versions already uploaded are skipped.
 
-### Entra ID (secure automated publishing)
-
-The `publish-entra` job has no Marketplace token to leak or rotate. It signs
-in to Microsoft Entra ID with GitHub's OIDC token (`azure/login`, workload
-identity federation) as a user-assigned managed identity, and `vsce publish
---azure-credential` publishes as that identity — the
-[secure automated publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing)
-setup, on GitHub Actions.
-
-1. **Managed identity and federated credential.** Create a user-assigned
-   managed identity in any subscription and resource group, with no role
-   assignments, and give it a federated credential for the `marketplace`
-   environment. In Azure Cloud Shell:
-
-   ```bash
-   az identity create -g <resource-group> -n oce-marketplace-publisher
-   az identity federated-credential create -g <resource-group> \
-     --identity-name oce-marketplace-publisher --name github-marketplace \
-     --issuer https://token.actions.githubusercontent.com \
-     --subject repo:Dhaxor/open-context-engine:environment:marketplace \
-     --audiences api://AzureADTokenExchange
-   az identity show -g <resource-group> -n oce-marketplace-publisher \
-     --query "{AZURE_CLIENT_ID: clientId, AZURE_TENANT_ID: tenantId}"
-   ```
-
-   Entra compares the subject exactly, with no wildcards — that's why it
-   names the environment and not a tag. Use a managed identity, not an app
-   registration: app registrations have been reported to pass `vsce
-   verify-pat` and then fail the publish
-   ([microsoft/vscode-vsce#1023](https://github.com/microsoft/vscode-vsce/issues/1023)).
-2. **Repository secrets.** Add `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`.
-3. **GitHub environment.** Create `marketplace` (Settings → Environments) and
-   restrict it to the tag rule `v*.*.*`, so only release tags can get a token
-   the credential trusts.
-4. **Switch.** Set the repository variable `MARKETPLACE_AUTH` to `entra`.
-5. **Publisher membership.** The Marketplace knows the identity by its Azure
-   DevOps profile ID, which only a sign-in as the identity can read — so the
-   first release does it: its *Check the identity is a publisher member*
-   step prints `Marketplace member ID of this identity: <id>` and stops
-   before uploading. Add that ID under *Members* at
-   <https://marketplace.visualstudio.com/manage/publishers/open-context>
-   with the **Contributor** role, then *Re-run failed jobs*.
-
-If the sign-in fails with **`AADSTS70021`**, the token's subject differs from
-the credential's — `azure/login` logs the subject it presented under
-*Federated token details*. **`AADSTS700024`** means too long passed between
-the sign-in and vsce; keep `azure/login` directly before the vsce steps.
+This replaced a personal access token (`VSCE_PAT`), which expired in December
+2026 and blocked releases until then.
 
 ## Open VSX
 
