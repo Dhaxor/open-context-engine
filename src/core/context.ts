@@ -25,6 +25,8 @@ const log = createLogger("context");
 import { ChunkWorkerPool, defaultPoolSize } from "./chunk-pool";
 import { ARTIFACT_MANIFEST_KEY, IndexArtifactManifest, packArtifact } from "./index-artifact";
 import { EmbedCache, contentHash } from "./embed-cache";
+import { declarationIn } from "./declarations";
+import { isTestPath } from "./repo-map";
 import * as os from "os";
 
 const CONCURRENT_EMBED_BATCHES = 2;
@@ -625,9 +627,14 @@ export class OpenContext {
    *  form; autocomplete needs an answer per keystroke without awaiting. */
   getIndexedPaths(): string[] { return this.store.getIndexedPaths(); }
 
-  /** Chunks whose extracted symbol name matches exactly — definition lookup. */
+  /** Definition lookup: the chunks with exactly this name, or else the
+   *  declarations of it among code that has no name. */
   findSymbolDefinitions(symbol: string, limit = 5): Chunk[] {
-    return this.store.getChunksBySymbol(symbol, limit);
+    const named = this.store.getChunksBySymbol(symbol, limit);
+    if (named.length) return named;
+    return this.store.getChunksReferencingIdentifier(symbol, undefined, 200)
+      .map(chunk => declarationIn(chunk, symbol)).filter(c => c !== undefined)
+      .sort((a, b) => Number(isTestPath(a.path)) - Number(isTestPath(b.path))).slice(0, limit);
   }
 
   /** Chunks whose contents mention the identifier (FTS-accelerated, exact

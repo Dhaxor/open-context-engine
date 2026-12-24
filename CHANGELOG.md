@@ -52,8 +52,8 @@
 - **Code that no search could find is in the index.** In a file with functions,
   the rest was left out: constants, tables, class fields, statements, and
   functions held by a constant (`export const run = () => ...`). That was 3% to
-  9% of the code in the four projects we measured. Functions and constants are
-  also found by name. Comments are searched too, and decorators stay with the
+  9% of the code in the four projects we measured. `find-symbol-definition`
+  finds such functions and constants too. Comments are searched too, and decorators stay with the
   code below them.
   A keyword index is read again on the next run. One with embeddings needs
   `oce index`, or "Index Workspace" in VS Code, because its files have to be
