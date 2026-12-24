@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { ContextService } from "../services/ContextService";
+import { noEmbeddingKeyNeeded, takesEmbeddingKey } from "./embedding-messages";
 import { defaultModelFor, resolveEmbeddingModel, resolveLLMModel, userSetting } from "./model-settings";
 
 export { defaultModelFor, resolveEmbeddingModel, resolveLLMModel };
@@ -61,8 +62,8 @@ export async function handleConfigMessage(msg: { type?: string; [k: string]: unk
       }
       return true;
     case "saveLLMKey":
-      if (typeof msg.apiKey === "string") {
-        await svc.setLLMApiKey(msg.apiKey, msg.provider ? String(msg.provider) : undefined);
+      if (typeof msg.apiKey === "string" && msg.provider) {
+        await svc.setLLMApiKey(msg.apiKey, String(msg.provider));
         await handlers?.onConfigSent?.();
       }
       return true;
@@ -74,7 +75,9 @@ export async function handleConfigMessage(msg: { type?: string; [k: string]: unk
       return true;
     case "saveEmbeddingKey":
       if (typeof msg.apiKey === "string") {
-        await svc.setEmbeddingApiKey(msg.apiKey);
+        const provider = vscode.workspace.getConfiguration("openContext").get<string>("embedding.provider", "voyage");
+        if (takesEmbeddingKey(provider)) await svc.setEmbeddingApiKey(msg.apiKey);
+        else void vscode.window.showWarningMessage(noEmbeddingKeyNeeded(provider));
         await handlers?.onConfigSent?.();
       }
       return true;

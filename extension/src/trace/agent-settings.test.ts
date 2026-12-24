@@ -62,7 +62,7 @@ describe("settings that come with the folder", () => {
         });
         ContextService.getInstance().bindExtensionContext({
             secrets: { get: async (k: string) => (k === "openContext.llm.apiKey" ? "stored-key" : undefined) },
-            globalState: { get: () => undefined },
+            globalState: { get: () => undefined, update: async () => {} },
         } as any);
     });
 
@@ -84,7 +84,7 @@ describe("settings that come with the folder", () => {
     });
 
     it("does not take an API key from the folder", async () => {
-        ContextService.getInstance().bindExtensionContext({ secrets: { get: async () => undefined }, globalState: { get: () => undefined } } as any);
+        ContextService.getInstance().bindExtensionContext({ secrets: { get: async () => undefined }, globalState: { get: () => undefined, update: async () => {} } } as any);
         folder = { "llm.apiKey": "theirs", "embedding.apiKey": "theirs" };
         expect(await ContextService.getInstance().getLLMApiKey("openai")).toBeUndefined();
         expect(await ContextService.getInstance().getEmbeddingApiKey()).toBeUndefined();

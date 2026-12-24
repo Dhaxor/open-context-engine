@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -25,6 +26,7 @@ export class IndexRunInterruptedError extends Error {
 
 const INDEX_WORKSPACE_ROOT_KEY = "openContext.indexWorkspaceRoot";
 const LLM_SELECTION_KEY = "openContext.llmSelection";
+const OWNERS_KEY = "openContext.providerOf";
 
 export interface ContextStatus {
     indexedFiles: number;
@@ -420,35 +422,82 @@ export class ContextService implements vscode.Disposable {
         await cfg.update("llm.baseUrl", url, vscode.ConfigurationTarget.Global);
     }
 
+    // --- Whose key is it ---
+    // Each provider has a key of its own. Up to 0.9 there was one for all of
+    // them, in SecretStorage or in the settings, and it went to whichever was
+    // selected. Such a key belongs to the provider that was selected when it
+    // was first seen.
+
+    /** Settles that for everything stored now, before the selection can change. */
+    public async noteOwners(): Promise<void> {
+        await this.sharedKey("llm", "");
+        await this.sharedKey("embedding", "");
+    }
+
+    /** The user's own choice first, so that a folder with another one does not decide whose key this is. */
+    private selectedProvider(kind: "llm" | "embedding"): string {
+        const cfg = vscode.workspace.getConfiguration("openContext");
+        return userSetting(cfg, `${kind}.provider`) ?? cfg.get<string>(`${kind}.provider`, kind === "llm" ? "openai" : "voyage");
+    }
+
+    private ownerOf(name: string, value: string, kind: "llm" | "embedding"): string {
+        const known = this._extContext?.globalState.get<Record<string, { digest: string; provider: string }>>(OWNERS_KEY)?.[name];
+        if (known?.digest === digestOf(value)) return known.provider;
+        const provider = this.selectedProvider(kind);
+        this.setOwner(name, value, provider);
+        return provider;
+    }
+
+    private setOwner(name: string, value: string, provider: string): void {
+        const owners = this._extContext?.globalState.get<object>(OWNERS_KEY);
+        void this._extContext?.globalState.update(OWNERS_KEY, { ...owners, [name]: { digest: digestOf(value), provider } });
+    }
+
+    /** The one key from before each provider had its own, if it is `provider`'s. */
+    private async sharedKey(kind: "llm" | "embedding", provider: string): Promise<string | undefined> {
+        const name = `openContext.${kind}.apiKey`;
+        const secret = await this._extContext?.secrets.get(name);
+        if (secret && this.ownerOf(name, secret, kind) === provider) return secret;
+        const setting = userSetting(vscode.workspace.getConfiguration("openContext"), `${kind}.apiKey`);
+        return setting && this.ownerOf(`${name} setting`, setting, kind) === provider ? setting : undefined;
+    }
+
+    private async getKey(kind: "llm" | "embedding", provider: string): Promise<string | undefined> {
+        return (await this._extContext?.secrets.get(`openContext.${kind}.apiKey.${provider}`)) || this.sharedKey(kind, provider);
+    }
+
+    private async setKey(kind: "llm" | "embedding", provider: string, value: string): Promise<void> {
+        const secrets = this._extContext!.secrets;
+        const name = `openContext.${kind}.apiKey`;
+        if (value) await secrets.store(`${name}.${provider}`, value);
+        else await secrets.delete(`${name}.${provider}`);
+        // The shared one would be back as soon as this one is cleared.
+        const shared = await secrets.get(name);
+        if (shared && this.ownerOf(name, shared, kind) === provider) await secrets.delete(name);
+    }
+
+    private embeddingProvider(): string {
+        return vscode.workspace.getConfiguration("openContext").get<string>("embedding.provider", "voyage");
+    }
+
     public async hasEmbeddingApiKey(): Promise<boolean> {
         return (await this.getEmbeddingApiKey()) != null;
     }
 
+    /** The key of the embedding provider selected now. */
     public async getEmbeddingApiKey(): Promise<string | undefined> {
-        if (!this._extContext) return undefined;
-        const secret = await this._extContext.secrets.get("openContext.embedding.apiKey");
-        if (secret) return secret;
-        const legacy = userSetting(vscode.workspace.getConfiguration("openContext"), "embedding.apiKey");
-        return legacy || undefined;
+        return this.getKey("embedding", this.embeddingProvider());
     }
 
-    public async getLLMApiKey(provider?: string): Promise<string | undefined> {
-        if (!this._extContext) return undefined;
-        if (provider) {
-            const perProvider = await this._extContext.secrets.get(`openContext.llm.apiKey.${provider}`);
-            if (perProvider) return perProvider;
-        }
-        const shared = await this._extContext.secrets.get("openContext.llm.apiKey");
-        if (shared) return shared;
-        const legacy = userSetting(vscode.workspace.getConfiguration("openContext"), "llm.apiKey");
-        return legacy || undefined;
+    public async getLLMApiKey(provider: string): Promise<string | undefined> {
+        return this.getKey("llm", provider);
     }
 
-    /** Returns whether the index will be rebuilt for the new key. */
+    /** Saves the key of the embedding provider selected now. Returns whether
+     *  the index will be rebuilt for it. */
     public async setEmbeddingApiKey(value: string): Promise<boolean> {
         if (!this._extContext) return false;
-        if (value) await this._extContext.secrets.store("openContext.embedding.apiKey", value);
-        else await this._extContext.secrets.delete("openContext.embedding.apiKey");
+        await this.setKey("embedding", this.embeddingProvider(), value);
         // The key decides between keyword-only and semantic search, so an open
         // context is stale either way — from the command or the settings panel.
         // Watch whenever autoIndex is on, not only if a watcher was running:
@@ -477,11 +526,8 @@ export class ContextService implements vscode.Disposable {
         return this._generation;
     }
 
-    public async setLLMApiKey(value: string, provider?: string): Promise<void> {
-        if (!this._extContext) return;
-        const key = provider ? `openContext.llm.apiKey.${provider}` : "openContext.llm.apiKey";
-        if (value) await this._extContext.secrets.store(key, value);
-        else await this._extContext.secrets.delete(key);
+    public async setLLMApiKey(value: string, provider: string): Promise<void> {
+        if (this._extContext) await this.setKey("llm", provider, value);
     }
 
     public async hasLLMApiKey(provider: string): Promise<boolean> {
@@ -741,6 +787,11 @@ function settingsToChange({ opensWith }: KeptIndex): Pick<KeptIndex, "change"> {
         ...(resolveEmbeddingModel(cfg, opensWith.provider) !== opensWith.model ? { model: opensWith.model } : {}),
     };
     return Object.keys(change).length ? { change } : {};
+}
+
+/** Enough to tell whether a value changed, without keeping a second copy of a key. */
+function digestOf(value: string): string {
+    return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 function statMaybe(p: string): fs.Stats | undefined {

@@ -6,7 +6,7 @@ import type { McpServerConfig } from "../../../src/agent/mcp-client";
 import { canonicalUrl, ownAddress, printable } from "../../../src/cli/base-url";
 import { loadUserMcpServers } from "../../../src/cli/config-file";
 import { ContextService } from "../services/ContextService";
-import { defaultModelFor, explicitSetting, folderSetting, resolveLLMModel, userSetting } from "../shared/model-settings";
+import { defaultModelFor, explicitSetting, folderSetting, llmProviderLabel, resolveLLMModel, userSetting } from "../shared/model-settings";
 import type { SetupNeed } from "./protocol";
 
 const MODES: ApprovalMode[] = ["suggest", "auto-edit", "full-auto"];
@@ -171,5 +171,5 @@ function envKey(provider: LLMProvider): string {
 function missingKeyMessage(provider: LLMProvider): string {
     if (provider === "custom") return "Add the API key for your custom endpoint to start the agent.";
     const envName = provider === "openai" ? "OPENAI_API_KEY" : provider === "anthropic" ? "ANTHROPIC_API_KEY" : "GOOGLE_API_KEY";
-    return `Add your ${provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : "Google"} API key (or set ${envName}) to start the agent.`;
+    return `Add your ${llmProviderLabel(provider)} API key (or set ${envName}) to start the agent.`;
 }

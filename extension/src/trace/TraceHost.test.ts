@@ -7,6 +7,8 @@ import * as vscode from "vscode";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-host-"));
 const fakeCtx = { getWorkspaceRoot: () => root, getPolicy: () => undefined, incrementalIndex: async () => ({}), close: () => {} };
 
+/** A provider the user has no key for. */
+let withoutKey: string | undefined;
 vi.mock("../services/ContextService", () => ({
     ContextService: {
         getInstance: () => ({
@@ -16,7 +18,7 @@ vi.mock("../services/ContextService", () => ({
             getConfigForPath: async (p: string) => ({ workspaceRoot: p }),
             getLicenseStatus: () => ({}),
             getLLMSelection: () => undefined,
-            getLLMApiKey: async () => "key",
+            getLLMApiKey: async (provider: string) => (provider === withoutKey ? undefined : "key"),
             getWebSearchApiKey: async () => undefined,
             getIdeRetrieveOptionsForCurrentContext: async () => ({}),
         }),
@@ -75,11 +77,27 @@ function host() {
 
 beforeEach(() => {
     built.length = 0;
+    withoutKey = undefined;
     vscode.workspace._config = new Map<string, any>([["agent.memory.enabled", false], ["agent.approvalMode", "auto-edit"]]);
     vscode.workspace._configListeners = [];
 });
 
 describe("TraceHost", () => {
+    it("does not go on with the old provider after switching to one without a key", async () => {
+        vi.stubEnv("ANTHROPIC_API_KEY", "");
+        const { host: h } = host();
+        const registry = await h.ready();
+        withoutKey = "anthropic";
+        vscode.workspace._config.set("llm.provider", "anthropic");
+        vscode.workspace._fireConfig("openContext.llm.provider");
+        await expect(h.sessionForTurn(null)).rejects.toThrow(/Add your Anthropic API key/);
+        expect(await registry.create("parallel work")).toMatchObject({ status: "failed", error: expect.stringContaining("Add your Anthropic API key") });
+
+        withoutKey = undefined; // saved
+        await expect(h.sessionForTurn(null)).resolves.toBeDefined();
+        vi.unstubAllEnvs();
+    });
+
     it("applies an approval mode changed in settings to every open session", async () => {
         const { host: h } = host();
         const registry = await h.ready();

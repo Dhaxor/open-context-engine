@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { ContextService, type ContextStatus } from "./services/ContextService";
-import { explainKeywordSearch, keywordNotice, providerLabel } from "./shared/embedding-messages";
+import { explainKeywordSearch, keywordNotice, noEmbeddingKeyNeeded, providerLabel, takesEmbeddingKey } from "./shared/embedding-messages";
+import { llmProviderLabel } from "./shared/model-settings";
 import { AgentView } from "./trace/AgentView";
 import { TraceHost } from "./trace/TraceHost";
 import { TracePanel } from "./trace/TracePanel";
@@ -80,6 +81,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     const svc = ContextService.getInstance();
     svc.bindExtensionContext(context);
+    void svc.noteOwners();
     const reviewService = new EditReviewService(async () => (await svc.getContext()).getWorkspaceRoot());
     context.subscriptions.push(reviewService);
     const traceHost = new TraceHost(reviewService, context);
@@ -514,11 +516,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         vscode.commands.registerCommand("openContext.setEmbeddingApiKey", async () => {
             // The key belongs to whichever provider is selected, so name it.
             const provider = vscode.workspace.getConfiguration("openContext").get<string>("embedding.provider", "voyage");
+            if (!takesEmbeddingKey(provider)) {
+                vscode.window.showInformationMessage(noEmbeddingKeyNeeded(provider));
+                return;
+            }
             const label = providerLabel(provider);
             const value = await vscode.window.showInputBox({
-                prompt: provider === "voyage" || provider === "openai"
-                    ? `${label} embedding API key (stored in VS Code SecretStorage). To use another provider, change openContext.embedding.provider first.`
-                    : `The ${provider} embedding provider needs no API key. To use one, set openContext.embedding.provider to voyage or openai first.`,
+                prompt: `${label} embedding API key (stored in VS Code SecretStorage). To use another provider, change openContext.embedding.provider first.`,
                 password: true,
             });
             if (value === undefined) return;
@@ -526,17 +530,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             // when the workspace is meant to have an index.
             const rebuilding = await svc.setEmbeddingApiKey(value);
             vscode.window.showInformationMessage(
-                !value ? "Embedding API key cleared."
+                !value ? `${label} embedding API key cleared.`
                     : rebuilding ? `${label} key saved — re-indexing with semantic search.`
                     : `${label} key saved. Run "Open Context: Index Workspace" to build the index.`,
             );
         }),
 
         vscode.commands.registerCommand("openContext.setLLMApiKey", async () => {
-            const value = await vscode.window.showInputBox({ prompt: "LLM API key (stored securely via VS Code SecretStorage)", password: true });
+            const provider = vscode.workspace.getConfiguration("openContext").get<string>("llm.provider", "openai");
+            const label = `${llmProviderLabel(provider)} API key`;
+            const value = await vscode.window.showInputBox({
+                prompt: `Agent: ${label}${provider === "ollama" ? " (usually not needed)" : ""}, stored in VS Code SecretStorage. To use another provider, change openContext.llm.provider first.`,
+                password: true,
+            });
             if (value === undefined) return;
-            await svc.setLLMApiKey(value);
-            vscode.window.showInformationMessage(value ? "LLM API key saved." : "LLM API key cleared.");
+            await svc.setLLMApiKey(value, provider);
+            vscode.window.showInformationMessage(`Agent: ${label} ${value ? "saved" : "cleared"}.`);
         }),
 
         vscode.commands.registerCommand("openContext.explainWithContext", async () => {
@@ -614,6 +623,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration(async (e) => {
+            if (e.affectsConfiguration("openContext.llm") || e.affectsConfiguration("openContext.embedding")) void svc.noteOwners();
             // Reopen the store only for settings it is built from. Chat and agent
             // settings are read per turn; reopening for them would close the
             // store under an index in flight — the model & keys form writes

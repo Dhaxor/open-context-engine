@@ -11,6 +11,10 @@ export function defaultModelFor(provider: string): string {
   return provider;
 }
 
+export function llmProviderLabel(provider: string): string {
+  return ({ openai: "OpenAI", anthropic: "Anthropic", google: "Google", ollama: "Ollama", custom: "custom endpoint" } as Record<string, string>)[provider] ?? provider;
+}
+
 /** Default embedding model per embedding provider. The local default must
  *  download on a fresh machine — jina-embeddings-v2-base-code is gated on
  *  Hugging Face (401 until access is granted), so it is opt-in. */

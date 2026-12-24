@@ -33,6 +33,14 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
+export function takesEmbeddingKey(provider: string): boolean {
+  return provider === "voyage" || provider === "openai";
+}
+
+export function noEmbeddingKeyNeeded(provider: string): string {
+  return `The embedding provider ${provider} needs no API key, so nothing was saved. To use one, set openContext.embedding.provider to voyage or openai first.`;
+}
+
 const LOCAL_MISSING = "local embeddings need the @huggingface/transformers package, which this extension does not include";
 const INSTALL_LOCAL = "run `npm install @huggingface/transformers` in your home folder and reload the window";
 
@@ -89,15 +97,16 @@ function semanticIndex(kept: KeptIndex): string {
  * and that clears it.
  */
 function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
-  const fix = ollamaFix(reason);
-  const replace = fix ? `Or ${fix}: that builds a new index in its place.` : "Semantic search with any other model builds a new index in its place.";
   const { opensWith, change = {} } = kept;
-  if (!opensWith) return `This extension has no settings that can search it; the oce command line may. ${fix ? replace : "Semantic search here builds a new index in its place."}`;
+  const otherKey = reason.kind === "no-key" && opensWith?.provider !== reason.provider;
+  const selected = otherKey ? `set ${withArticle(providerLabel(reason.provider))} API key` : ollamaFix(reason);
+  const replace = selected ? `Or ${selected}: that builds a new index in its place.` : "Semantic search with any other model builds a new index in its place.";
+  if (!opensWith) return `This extension has no settings that can search it; the oce command line may. ${replace}`;
   const steps: string[] = [];
   if (change.model) steps.push(`set openContext.embedding.model to ${change.model}`);
   if (change.provider) steps.push(`choose ${change.provider} as the embedding provider`);
   const { provider } = opensWith;
-  if (provider === "voyage" || provider === "openai") {
+  if (takesEmbeddingKey(provider)) {
     // A key for the provider selected now is known to be missing.
     steps.push(change.provider ? `set ${withArticle(providerLabel(provider))} API key if there is none yet` : `set the ${providerLabel(provider)} API key`);
   } else if (provider === "local" && reason.kind !== "local-failed") {

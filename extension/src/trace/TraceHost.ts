@@ -535,7 +535,7 @@ export class TraceHost implements vscode.Disposable {
 
         const registry = new SessionRegistry({
             ...(this.parallel ? { worktrees } : {}),
-            build: spec => this.buildSibling(spec, settings),
+            build: spec => this.buildSibling(spec),
         });
         registry.onChange(() => this.sessionsEmitter.fire());
 
@@ -564,9 +564,8 @@ export class TraceHost implements vscode.Disposable {
     /** A parallel session: its own worktree, its own index of it. */
     private async buildSibling(
         spec: { id: string; workspace: string; branch?: string; title: string },
-        initial: AgentSettings,
     ): Promise<BuiltSessionHandle> {
-        const settings = await readAgentSettings().catch(() => initial);
+        const settings = await readAgentSettings();
         const svc = ContextService.getInstance();
         const { ctx } = await openIndex(await svc.getConfigForPath(spec.workspace));
         try {
@@ -749,8 +748,9 @@ export class TraceHost implements vscode.Disposable {
     private async rebuildIfStale(id: string): Promise<void> {
         const built = this.builds.get(id);
         if (!built || built.session.isRunning()) return;
-        let settings: AgentSettings;
-        try { settings = await readAgentSettings(); } catch { return; }
+        // Throws when a provider without a key was picked: going on would send
+        // the turn to the provider the user just left.
+        const settings = await readAgentSettings();
         const svc = ContextService.getInstance();
         const s = built.stamp;
         const stale = s.fingerprint !== settings.fingerprint

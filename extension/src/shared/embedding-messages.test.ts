@@ -42,7 +42,8 @@ describe("keywordNotice", () => {
   it("goes by the size of an index that does not name its model", () => {
     const old = keywordNotice(noKey("voyage"), { opensWith: { provider: "openai", model: "text-embedding-3-small" }, change: { provider: "openai" } });
     expect(old.message).toContain("its size fits text-embedding-3-small");
-    expect(old.message).not.toContain("Voyage API key.");
+    expect(old.message).toContain("To search it, choose openai");
+    expect(old.message).toContain("Or set a Voyage API key: that builds a new index in its place.");
     expect(old.action).toBe("Choose Provider");
   });
 

@@ -16,6 +16,7 @@ vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructo
 // a dev dependency and an installed extension does not.
 vi.mock("./open-index", async (original) => ({ ...(await original<typeof import("./open-index")>()), checkLocalEmbeddings: vi.fn(async () => undefined), checkOllama: vi.fn(async () => undefined) }));
 
+import { handleConfigMessage } from "../shared/open-context-config";
 import { ContextService } from "./ContextService";
 import { SqliteStore } from "../../../src/core/sqlite-store";
 import { checkLocalEmbeddings, checkOllama } from "./open-index";
@@ -178,5 +179,73 @@ describe("when the embedding provider can't be used", () => {
       opensWith: { provider: "openai", model: "text-embedding-3-large" },
       change: { model: "text-embedding-3-large" },
     });
+  });
+});
+
+describe("a key belongs to one provider", () => {
+  const start = (settings: [string, any][], secrets: Record<string, string> = {}) => {
+    vscode.workspace._config = new Map(settings);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"))) }];
+    const ec = extCtx(); for (const [k, v] of Object.entries(secrets)) void ec.secrets.store(k, v);
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(ec);
+    return { svc, ec };
+  };
+
+  it("keeps the agent key saved by an earlier version for the provider it was used with", async () => {
+    const { svc } = start([["llm.provider", "anthropic"]], { "openContext.llm.apiKey": "old-key", "openContext.llm.apiKey.google": "google-key" });
+    await svc.noteOwners();
+    vscode.workspace._config.set("llm.provider", "openai");
+    expect(await svc.getLLMApiKey("anthropic")).toBe("old-key");
+    expect(await svc.getLLMApiKey("openai")).toBeUndefined();
+    expect(await svc.getLLMApiKey("google")).toBe("google-key");
+
+    // Clearing Anthropic's key clears the old one too; it does not come back.
+    await svc.setLLMApiKey("sk-new", "openai");
+    await svc.setLLMApiKey("", "anthropic");
+    expect(await svc.getLLMApiKey("anthropic")).toBeUndefined();
+    expect(await svc.getLLMApiKey("openai")).toBe("sk-new");
+  });
+
+  it("does the same for the embedding key, and falls back to keywords for a provider without one", async () => {
+    const { svc } = start([["embedding.provider", "voyage"]], { "openContext.embedding.apiKey": "old-voyage" });
+    await svc.noteOwners();
+    expect((await svc.getWorkspaceConfig()).embedding.apiKey).toBe("old-voyage");
+
+    vscode.workspace._config.set("embedding.provider", "openai");
+    await svc.dispose();
+    const { embedding } = await svc.getWorkspaceConfig();
+    expect(embedding).toMatchObject({ provider: "openai", apiKey: undefined });
+    expect((await svc.getStatus()).keywordReason).toEqual({ kind: "no-key", provider: "openai" });
+
+    await svc.setEmbeddingApiKey("new-openai");
+    expect((await svc.getWorkspaceConfig()).embedding.apiKey).toBe("new-openai");
+    vscode.workspace._config.set("embedding.provider", "voyage");
+    expect((await svc.getWorkspaceConfig()).embedding.apiKey).toBe("old-voyage");
+  });
+
+  it("treats a key in the settings the same way, until another one is put there", async () => {
+    const real = vscode.workspace.getConfiguration;
+    const { svc } = start([["llm.provider", "openai"], ["llm.apiKey", "from-settings"]]);
+    vscode.workspace.getConfiguration = () => ({ ...real(), inspect: (k: string) => ({ globalValue: vscode.workspace._config.get(k) }) });
+    try {
+      await svc.noteOwners();
+      vscode.workspace._config.set("llm.provider", "anthropic");
+      await svc.noteOwners();
+      expect(await svc.getLLMApiKey("anthropic")).toBeUndefined();
+      expect(await svc.getLLMApiKey("openai")).toBe("from-settings");
+      vscode.workspace._config.set("llm.apiKey", "another");
+      await svc.noteOwners();
+      expect(await svc.getLLMApiKey("anthropic")).toBe("another");
+      expect(await svc.getLLMApiKey("openai")).toBeUndefined();
+    } finally { vscode.workspace.getConfiguration = real; }
+  });
+
+  it("does not save an embedding key for a provider that takes none", async () => {
+    const { svc, ec } = start([["embedding.provider", "ollama"]]);
+    vscode.window._messages.length = 0;
+    await handleConfigMessage({ type: "saveEmbeddingKey", apiKey: "pa-test" });
+    expect(vscode.window._messages[0].message).toContain("nothing was saved");
+    expect(await ec.secrets.get("openContext.embedding.apiKey.ollama")).toBeUndefined();
+    expect(await svc.hasEmbeddingApiKey()).toBe(false);
   });
 });
