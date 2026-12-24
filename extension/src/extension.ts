@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
+import { chooseAddress } from "./trace/agent-settings";
 import { ContextService, type ContextStatus } from "./services/ContextService";
 import { explainKeywordSearch, keywordNotice, noEmbeddingKeyNeeded, providerLabel, takesEmbeddingKey } from "./shared/embedding-messages";
 import { llmProviderLabel } from "./shared/model-settings";
@@ -215,7 +216,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     // settings page and Index Health carry it. `chosen`: the user just picked
     // the provider, so answer even if this was said before.
     const announceKeywordSearch = async (s: ContextStatus, chosen = false) => {
-        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown"];
+        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown", "openContext.notBuiltNoticeShown"];
         if (s.searchMode === "hybrid") {
             // Healthy again — re-arm so a future degraded period gets its one
             // notice instead of being suppressed forever.
@@ -225,9 +226,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             return;
         }
         const reason = s.keywordReason;
-        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : flags[3];
-        // A kept semantic index is this folder's news; the rest is the machine's.
-        const memory = s.keptIndex ? context.workspaceState : context.globalState;
+        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : reason.kind === "not-built" ? flags[4] : flags[3];
+        // An index of this folder that is kept is this folder's news; the rest is the machine's.
+        const memory = s.keptIndex || reason?.kind === "not-built" ? context.workspaceState : context.globalState;
         if (!chosen && memory.get<boolean>(flag)) return;
         if (reason) {
             await memory.update(flag, true);
@@ -256,6 +257,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             outputChannel?.appendLine(`[${new Date().toISOString()}] watch reindex: ${result.failed.length} file(s) failed to embed (will retry on next index). ${result.failedReason ?? ""}`);
         }
         void refreshStatus();
+    }));
+    context.subscriptions.push(svc.onDidOpenIndex(async () => {
+        // Nothing else says it in a window without a startup run, which ends in the same two lines.
+        if (vscode.workspace.getConfiguration("openContext").get<boolean>("indexOnStartup", true)) return;
+        await refreshStatus();
+        const s = await svc.getStatus();
+        if (s.indexedFiles) await announceKeywordSearch(s);
     }));
     context.subscriptions.push(svc.onKeywordIndexBuilt(async () => {
         await refreshStatus();
@@ -549,6 +557,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             await svc.setLLMApiKey(value, provider);
             vscode.window.showInformationMessage(`Agent: ${label} ${value ? "saved" : "cleared"}.`);
         }),
+
+        vscode.commands.registerCommand("openContext.chooseLLMAddress", chooseAddress),
 
         vscode.commands.registerCommand("openContext.explainWithContext", async () => {
             const editor = vscode.window.activeTextEditor;

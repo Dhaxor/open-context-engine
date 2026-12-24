@@ -21,7 +21,7 @@ import { ContextService } from "../services/ContextService";
 import { openIndex } from "../services/open-index";
 import type { EditReviewService, EditScope } from "../services/EditReviewService";
 import { VSCodeEditApplier } from "../services/VSCodeEditApplier";
-import { configuredApprovalMode, readAgentSettings, saveApprovalMode, SetupError, shellSettings, type AgentSettings } from "./agent-settings";
+import { configuredApprovalMode, memoryEnabled, readAgentSettings, saveApprovalMode, SetupError, shellSettings, type AgentSettings } from "./agent-settings";
 import { migrateLegacyChats } from "./legacy-history";
 import type { HistoryRow, HostState, McpStatusRow, MemoryKind, MemoryList, MemoryRow, SessionRow, SetupNeed } from "./protocol";
 
@@ -136,6 +136,7 @@ export class TraceHost implements vscode.Disposable {
             this.disposables.push(extCtx.secrets.onDidChange(() => { this.stateEmitter.fire(); void this.refresh(); }));
         }
         this.disposables.push(
+            ContextService.getInstance().onAddressChosen(() => { this.stateEmitter.fire(); void this.refresh(); }),
             vscode.workspace.onDidChangeConfiguration(e => {
                 if (!e.affectsConfiguration("openContext")) return;
                 // The mode is live state, not part of a stack's fingerprint:
@@ -840,10 +841,6 @@ function shellSandboxKind(settings: AgentSettings, workspace: string): SandboxKi
 
 function detectSandboxKind(workspace: string): SandboxKind {
     try { return detectSandbox(workspace || process.cwd()).kind; } catch { return "none"; }
-}
-
-function memoryEnabled(): boolean {
-    return vscode.workspace.getConfiguration("openContext").get<boolean>("agent.memory.enabled", true);
 }
 
 function memoryKind(kind: string): MemoryKind {

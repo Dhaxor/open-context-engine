@@ -6,17 +6,16 @@
   `openContext.llm.baseUrl` and API keys in settings are read from your user
   settings only. If a folder names a different address, the agent stops and says
   so. A folder's settings can make approval mode and the shell settings
-  stricter, not looser. The same goes for edits, web search and the audit log.
+  stricter, not looser. The same goes for edits, web search, memory, the audit
+  log and the agent's limits.
 - **Security: each provider has its own API key.** There was one key for all of
   them, and after switching provider the old provider's key went to the new one.
-  The key you have stays with the provider it belongs to, as far as its form and
-  your own settings tell; add a key for any other provider you use.
-- **Security: `openContext.llm.baseUrl` is used for `custom` and for the provider
-  it was set for.** Switching from `custom` to `openai` used to send the OpenAI
-  key to the custom server. If the address was set for another provider, the
-  agent stops and says what to do. With `openai` selected, the address of another
-  built-in provider, such as openrouter.ai, is no longer accepted: choose
-  `custom` for it.
+  The key you have stays with the provider you had selected, or with the one its
+  form names; add a key for any other provider you use.
+- **Security: the agent asks before another provider uses the address in
+  `openContext.llm.baseUrl`.** Switching from `custom` to `openai` used to send
+  the OpenAI key to the custom server. If you use a proxy, you are asked once
+  for each provider. **Open Context: Choose Model Address** changes the answer.
 - **An approval mode picked in the composer is for the open folder only.** It was
   saved for every folder, so Full auto in a throwaway checkout carried over to
   the next project. `openContext.agent.approvalMode` sets it everywhere.

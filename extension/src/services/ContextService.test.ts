@@ -75,7 +75,7 @@ describe("when the embedding provider can't be used", () => {
   });
 
   it("uses the key when there is one", async () => {
-    const { svc } = open([["embedding.provider", "openai"]], { "openContext.embedding.apiKey": "sk-test" });
+    const { svc } = open([["embedding.provider", "openai"]], { "openContext.embedding.apiKey": "sk-proj-test" });
     expect((await svc.getStatus()).searchMode).toBe("hybrid");
     expect(created[0].config.keywordOnly).toBeUndefined();
   });
@@ -197,9 +197,15 @@ describe("a window that indexes only when asked", () => {
     expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "not-built" }, degradedReason: expect.stringContaining("not built yet") });
     expect(created[0].config.keywordOnly).toBe("fallback");
 
+    // Another setting changes: the store is opened again, and nothing is built.
+    await svc.dispose();
+    expect(await svc.getStatus()).toMatchObject({ keywordReason: { kind: "not-built" } });
+    expect(created[1].config.keywordOnly).toBe("fallback");
+    expect(svc.needsRebuild(1)).toBe(false);
+
     expect(await svc.closeForSemanticRun()).toBe(true);
     await svc.indexWorkspace();
-    expect(created[1].config.keywordOnly).toBeUndefined();
+    expect(created[2].config.keywordOnly).toBeUndefined();
 
     // One that indexes on startup is about to build the semantic one.
     await svc.clearIndexWorkspaceRoot();
@@ -226,7 +232,7 @@ describe("a key belongs to one provider", () => {
 
   it("keeps the agent key saved by an earlier version for the provider it was used with", async () => {
     const { svc } = user([["llm.provider", "anthropic"]], { "openContext.llm.apiKey": "old-key", "openContext.llm.apiKey.google": "google-key" });
-    await svc.noteOwners();
+    await svc.noteKeyOwners();
     vscode.workspace._config.set("llm.provider", "openai");
     expect(await svc.getLLMApiKey("anthropic")).toBe("old-key");
     expect(await svc.getLLMApiKey("openai")).toBeUndefined();
@@ -240,8 +246,8 @@ describe("a key belongs to one provider", () => {
   });
 
   it("does the same for the embedding key, and falls back to keywords for a provider without one", async () => {
-    const { svc } = start([["embedding.provider", "voyage"]], { "openContext.embedding.apiKey": "old-voyage" });
-    await svc.noteOwners();
+    const { svc } = user([["embedding.provider", "voyage"]], { "openContext.embedding.apiKey": "old-voyage" });
+    await svc.noteKeyOwners();
     expect((await svc.getWorkspaceConfig()).embedding.apiKey).toBe("old-voyage");
 
     vscode.workspace._config.set("embedding.provider", "openai");
@@ -258,13 +264,13 @@ describe("a key belongs to one provider", () => {
 
   it("treats a key in the settings the same way, until another one is put there", async () => {
     const { svc } = user([["llm.provider", "openai"], ["llm.apiKey", "from-settings"]]);
-    await svc.noteOwners();
+    await svc.noteKeyOwners();
     vscode.workspace._config.set("llm.provider", "anthropic");
-    await svc.noteOwners();
+    await svc.noteKeyOwners();
     expect(await svc.getLLMApiKey("anthropic")).toBeUndefined();
     expect(await svc.getLLMApiKey("openai")).toBe("from-settings");
     vscode.workspace._config.set("llm.apiKey", "another");
-    await svc.noteOwners();
+    await svc.noteKeyOwners();
     expect(await svc.getLLMApiKey("anthropic")).toBe("another");
     expect(await svc.getLLMApiKey("openai")).toBeUndefined();
   });
@@ -298,20 +304,34 @@ describe("a key belongs to one provider", () => {
     expect(await custom.getLLMApiKey("anthropic")).toBeUndefined();
   });
 
-  it("notes the owner of a key when a setting changes in the window in use", async () => {
+  it.each([
+    ["anthropic", "sk-1234"], ["google", "sk-1234"], ["ollama", "sk-1234"], ["openai", "sk-or-v1-1"],
+  ])("leaves a gateway's key with %s", async (provider, key) => {
+    const { svc } = user([["llm.provider", provider], ["llm.baseUrl", "https://gateway.test/v1"]], { "openContext.llm.apiKey": key });
+    expect(await svc.getLLMApiKey(provider)).toBe(key);
+    vscode.workspace._config = new Map([["llm.provider", "openai"]]);
+    expect(await svc.getLLMApiKey(provider === "openai" ? "custom" : "openai")).toBeUndefined();
+  });
+
+  it("notes the owner of a key as soon as it is put in the settings", async () => {
     const { svc, ec } = user([["llm.provider", "openai"]]);
-    await svc.noteOwners();
-    const noted = () => ec.globalState.get("openContext.providerOf")?.["openContext.llm.apiKey setting"]?.provider;
-    vscode.workspace._config.set("llm.apiKey", "typed-for-openai");
-    vscode.window.state.focused = false;
-    vscode.workspace._fireConfig("openContext.llm");
-    await new Promise(r => setTimeout(r, 20));
+    await svc.noteKeyOwners();
+    const noted = () => ec.globalState.get("openContext.providerOf.openContext.llm.apiKey setting")?.provider;
     expect(noted()).toBeUndefined();
-    vscode.window.state.focused = true;
+    vscode.workspace._config.set("llm.apiKey", "typed-for-openai");
     vscode.workspace._fireConfig("openContext.llm");
     await vi.waitFor(() => expect(noted()).toBe("openai"));
     vscode.workspace._config.set("llm.provider", "anthropic");
     expect(await svc.getLLMApiKey("anthropic")).toBeUndefined();
+  });
+
+  it("goes by the provider selected when the key was looked at, not a moment later", async () => {
+    const { svc } = user([["llm.provider", "openai"]], { "openContext.llm.apiKey": "old-key" });
+    const noted = svc.noteKeyOwners();
+    vscode.workspace._config.set("llm.provider", "anthropic");
+    await noted;
+    expect(await svc.getLLMApiKey("anthropic")).toBeUndefined();
+    expect(await svc.getLLMApiKey("openai")).toBe("old-key");
   });
 
   it("does not save an embedding key for a provider that takes none", async () => {

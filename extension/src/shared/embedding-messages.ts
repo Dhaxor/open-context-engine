@@ -156,7 +156,7 @@ export function keywordNotice(reason: KeywordReason, kept?: KeptIndex): KeywordN
  *  fails for lack of setup rather than a key; the rest keep their own message. */
 export function explainEmbeddingError(message: string, provider: string, model: string): string {
   if (provider !== "ollama") return message;
-  if (/\b404\b.*not found/i.test(message)) return `Ollama does not have the model ${model}. Run "ollama pull ${model}", then try again.`;
+  if (/\b404\b.*not found|does not have the model/i.test(message)) return `Ollama does not have the model ${model}. Run "ollama pull ${model}", then try again.`;
   if (/fetch failed|not running|ECONNREFUSED|timeout|timed out/i.test(message)) return `Ollama is not answering. Start it, run "ollama pull ${model}" if you have not yet, then try again.`;
   return message;
 }

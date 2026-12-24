@@ -14,6 +14,7 @@ vi.mock("../services/ContextService", () => ({
     ContextService: {
         getInstance: () => ({
             getContext: async () => fakeCtx,
+            onAddressChosen: () => ({ dispose() {} }),
             searchable,
             getIndexWorkspaceRoot: () => root,
             getContextGeneration: () => 1,

@@ -156,7 +156,7 @@ export class VsCodeTransport implements TraceTransport {
   search(query: string) { return this.call<SearchHit[]>("search", { query }); }
   /** A review turn over a turn's edits (`ids`) or, without them, everything uncommitted. */
   reviewChanges(ids?: string[]) { return this.call<{ files: number }>("reviewChanges", ids ? { ids } : {}); }
-  command(name: "settings" | "index" | "studio" | "llmKey" | "health" | "folder" | "memorySetting" | "memoryFile") { return this.call("command", { name }).catch(() => {}); }
+  command(name: "settings" | "index" | "studio" | "llmKey" | "address" | "health" | "folder" | "memorySetting" | "memoryFile") { return this.call("command", { name }).catch(() => {}); }
 
   // ─── memory ──────────────────────────────────────────────────────────────
 

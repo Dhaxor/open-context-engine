@@ -227,7 +227,9 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         {},
         { model: this.model, input: batch },
       ), retries).catch(err => {
-        throw isRefused(err) ? new Error(`Ollama is not running at ${this.baseUrl}`, { cause: err }) : err;
+        if (isRefused(err)) throw new Error(`Ollama is not running at ${this.baseUrl}`, { cause: err });
+        if (err instanceof HTTPError && err.status === 404 && /model/i.test(err.message)) throw new Error(`Ollama does not have the model ${this.model}. Run "ollama pull ${this.model}"`, { cause: err });
+        throw err;
       });
       if (!Array.isArray(json.embeddings)) throw new Error("Ollama: unexpected response shape (missing embeddings[])");
       out.push(...json.embeddings);

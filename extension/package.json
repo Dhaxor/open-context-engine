@@ -139,6 +139,11 @@
         "category": "Open Context"
       },
       {
+        "command": "openContext.chooseLLMAddress",
+        "title": "Choose Model Address",
+        "category": "Open Context"
+      },
+      {
         "command": "openContext.undoLastEdit",
         "title": "Undo Last Agent Edit",
         "category": "Open Context",
@@ -493,7 +498,7 @@
         "openContext.llm.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom uses (e.g. https://openrouter.ai/api/v1). To send another provider through a proxy, select that provider first, then set the address here: it is only used for the provider it was set for, and for custom. User settings only: your API key and code go there, so a folder cannot choose it.",
+          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom uses (e.g. https://openrouter.ai/api/v1). It can also be a proxy for another provider: the agent asks once whether that provider uses it. User settings only: your API key and code go there, so a folder cannot choose it.",
           "order": 5.5
         },
         "openContext.llm.apiKey": {

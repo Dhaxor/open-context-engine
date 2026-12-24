@@ -58,3 +58,20 @@ it("does not ask for a key that the embedding provider cannot use", async () => 
     expect(vscode.window.showInputBox).not.toHaveBeenCalled();
     expect(messages()).toContain("ollama needs no API key");
 });
+
+it("says why search uses keywords when it finds such an index and builds nothing itself", async () => {
+    const svc = ContextService.getInstance();
+    await svc.searchRaw("alpha");
+    await vi.waitFor(() => expect(messages()).toContain("search is using keywords"));
+    vscode.window._messages.length = 0;
+    vi.stubEnv("VOYAGE_API_KEY", "a key that is there the next time");
+    await svc.dispose();
+    await svc.searchRaw("alpha");
+    await vi.waitFor(() => expect(messages()).toContain("not built yet"));
+    // Once: the next change of a setting opens it again.
+    vscode.window._messages.length = 0;
+    await svc.dispose();
+    await svc.searchRaw("alpha");
+    await new Promise(r => setTimeout(r, 50));
+    expect(messages()).toBe("");
+});

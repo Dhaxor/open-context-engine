@@ -309,6 +309,7 @@ export class TraceBridge implements vscode.Disposable {
             index: ["openContext.indexWorkspace"],
             studio: ["openContext.openTrace"],
             llmKey: ["openContext.setLLMApiKey"],
+            address: ["openContext.chooseLLMAddress"],
             health: ["openContext.showIndexHealth"],
             folder: ["vscode.openFolder"],
             memorySetting: ["workbench.action.openSettings", "openContext.agent.memory"],

@@ -23,7 +23,10 @@ export class SearchProvider {
                 detail: r.chunk.contents.split("\n").slice(0, 3).join("  ").trim(),
             }));
 
-            await vscode.window.showQuickPick(items, { title: keywordOnlyReason ? "Search Results (keywords only: embeddings are not working)" : "Search Results" });
+            await vscode.window.showQuickPick(items, {
+                title: keywordOnlyReason ? "Search Results (keywords only)" : "Search Results",
+                placeHolder: keywordOnlyReason && `Embeddings did not work: ${svc.explainError(keywordOnlyReason)}`,
+            });
         } catch (err: any) {
             vscode.window.showErrorMessage("Search failed: " + svc.explainError(err));
         }
