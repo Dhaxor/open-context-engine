@@ -8,11 +8,12 @@ export function registerAgentCommands(program: import("commander").Command, io: 
   const { text, progress } = io;
 
   withStoreOptions(program.command("agent", { isDefault: true }).description("Interactive coding agent (default command — bare `oce` starts it)")
+    .allowExcessArguments(true) // answered below: as the default command this also gets every mistyped one
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <provider>", "LLM provider: openai | anthropic | google | ollama | custom")
     .option("--llm-model <model>", "LLM model (default: provider-appropriate)")
     .option("--llm-base-url <url>", "LLM endpoint override (custom/ollama — e.g. an LM Studio or remote Ollama URL)")
-    .option("--embedding-provider <provider>", "Embedding provider (defaults to config file / voyage — separate from the LLM provider)")
+    .option("--embedding-provider <provider>", "Embedding provider (default: config file, then local; separate from the LLM provider)")
     .option("--embedding-model <model>", "Embedding model")
     .option("--api-key <key>", "LLM API key"))
     .option("--print <query>", "Non-interactive: answer one query and exit")
@@ -34,7 +35,13 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--audit", "Append runs and tool calls to the tamper-evident audit log (.open-context/audit/)")
     .option("--no-embed-cache", "Disable the shared embedding cache")
     .option("--classic", "Use the line-printer REPL instead of the full-screen Trace interface")
-    .action(async (opts) => {
+    .action(async (opts, command) => {
+    if (command.args.length) {
+      io.fatal(
+        `Did not understand "${command.args.join(" ")}". Run 'oce --help' for the commands. ` +
+        `To ask the agent one question, put it in quotes: oce --print "where is the login code?"`,
+      );
+    }
     const interactive = !opts.print;
     const diag = io.diagnosticsFor(opts);
     // The full-screen interface needs a real terminal and the retrieval

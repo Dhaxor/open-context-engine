@@ -1,11 +1,15 @@
 import { OpenContext } from "../../core/context";
 import { resolveConfig, withStoreOptions } from "../config";
 import { CliIo } from "../io";
+import { requireWorkspace } from "../workspace";
 
 export function registerSearchCommands(program: import("commander").Command, io: CliIo): void {
   const { text, json, progress } = io;
 
-  withStoreOptions(program.command("search <query>").description("Search codebase").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Provider").option("-m, --model <model>", "Model").option("--api-key <key>", "API key").option("-k, --top-k <n>", "Max results").option("--json", "Emit results as JSON (path, lines, score, snippet)")).action(async (query, opts) => {
+  // A query without quotes arrives as several arguments. Search for all of it,
+  // not just the first word.
+  withStoreOptions(program.command("search <query...>").description("Search codebase").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Provider").option("-m, --model <model>", "Model").option("--api-key <key>", "API key").option("-k, --top-k <n>", "Max results").option("--json", "Emit results as JSON (path, lines, score, snippet)")).action(async (words: string[], opts) => {
+    const query = words.join(" ");
     const ctx = await OpenContext.create(resolveConfig(opts, io));
     try {
       if (opts.json) {
@@ -28,14 +32,15 @@ export function registerSearchCommands(program: import("commander").Command, io:
     }
   });
 
-  program.command("multi-search <query>").description("Search across multiple repositories at once (Team license required)")
+  program.command("multi-search <query...>").description("Search across multiple repositories at once (Team license required)")
     .option("--repos <paths>", "Comma-separated repo paths to search")
     .option("-p, --provider <provider>", "Embedding provider")
     .option("-m, --model <model>", "Embedding model")
     .option("--api-key <key>", "API key")
     .option("-k, --top-k <n>", "Max results", "15")
     .option("--no-index", "Skip indexing; query the existing per-repo indexes")
-    .action(async (query: string, opts: any) => {
+    .action(async (words: string[], opts: any) => {
+      const query = words.join(" ");
       const { loadEnterpriseEdition, getLicense } = await import("../../core/license");
       const ee = await loadEnterpriseEdition(getLicense());
       if (!ee) {
@@ -43,6 +48,7 @@ export function registerSearchCommands(program: import("commander").Command, io:
       }
       const repoPaths = String(opts.repos || "").split(",").map((s: string) => s.trim()).filter(Boolean);
       if (!repoPaths.length) { io.fatal("Specify repos with --repos <path1,path2,...>."); }
+      for (const repo of repoPaths) requireWorkspace(repo, io);
       const base = resolveConfig(opts, io);
       const mr = await ee.createMultiRepoContext({ repos: repoPaths.map((p: string) => ({ path: p })), base });
       if (opts.index !== false) {

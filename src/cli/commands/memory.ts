@@ -2,12 +2,14 @@ import { resolveConfig } from "../config";
 import { CliIo } from "../io";
 import { SessionMemory, renderMarkdown } from "../../agent/session-memory";
 import { defaultStorePath } from "../../core/context";
+import { ensureStoreDir } from "../../core/store-dir";
 
 const KINDS = ["fact", "preference", "codebase_insight", "conversation_summary"] as const;
 const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
-function memoryFor(opts: any, io: CliIo): SessionMemory {
+function memoryFor(opts: any, io: CliIo, o: { create?: boolean } = {}): SessionMemory {
   const config = resolveConfig(opts, io, { requireCreds: false });
   const store = config.storePath || defaultStorePath(config.workspaceRoot);
+  if (o.create) ensureStoreDir(store);
   // Lexical-only on purpose: list/add/forget never touch the embedding
   // provider, so a keyword-only workspace gets no surprise network calls.
   return new SessionMemory({ storePath: store });
@@ -42,15 +44,16 @@ export function registerMemoryCommand(program: import("commander").Command, io: 
       info(`${entries.length} entr${entries.length === 1 ? "y" : "ies"} · markdown twin alongside memories.json`);
     });
 
-  memory.command("add <content>")
+  memory.command("add <content...>")
     .description("Add a memory explicitly (e.g. oce memory add \"the team prefers pnpm\").")
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("--store-path <path>", "Custom store directory")
     .option("--kind <kind>", `Memory kind (default: preference) (${KINDS.join("|")})`, "preference")
     .option("--supersedes <id>", "Id of an older memory this one replaces")
-    .action(async (content: string, opts: any) => {
+    .action(async (words: string[], opts: any) => {
+      const content = words.join(" ");
       if (!KINDS.includes(opts.kind)) io.fatal(`Unknown kind '${opts.kind}' — expected one of: ${KINDS.join(", ")}`);
-      const mem = memoryFor(opts, io);
+      const mem = memoryFor(opts, io, { create: true });
       const entry = mem.add({ kind: opts.kind, content, source: "cli", tags: [], ...(opts.supersedes ? { supersedes: opts.supersedes } : {}) });
       info(`Remembered ${entry.id}${entry.supersedes ? ` (supersedes ${entry.supersedes})` : ""}`);
     });
@@ -65,7 +68,7 @@ export function registerMemoryCommand(program: import("commander").Command, io: 
       else io.fatal(`No memory with id ${id}.`);
     });
 
-  memory.command("search <query>")
+  memory.command("search <query...>")
     .description("Recall memories the way the agent does — hybrid lexical + semantic ranking.")
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <provider>", "Embedding provider")
@@ -73,7 +76,8 @@ export function registerMemoryCommand(program: import("commander").Command, io: 
     .option("--api-key <key>", "API key")
     .option("--store-path <path>", "Custom store directory")
     .option("-k, --top <n>", "Max results", "5")
-    .action(async (query: string, opts: any) => {
+    .action(async (words: string[], opts: any) => {
+      const query = words.join(" ");
       const config = resolveConfig(opts, io, { requireCreds: true });
       const store = config.storePath || defaultStorePath(config.workspaceRoot);
       const { createEmbeddingProvider } = await import("../../core/embedder");

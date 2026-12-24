@@ -3,6 +3,7 @@ import "./require-node"; // first: explains an unsupported Node before a depende
 import { Command } from "commander";
 import { packageVersion } from "../version";
 import { createCliIo, CliFatalError, CliIo } from "./io";
+import { checkWorkspaces } from "./workspace";
 import { registerIndexingCommands } from "./commands/indexing";
 import { registerSearchCommands } from "./commands/search";
 import { registerAgentCommands } from "./commands/agent";
@@ -18,6 +19,12 @@ import { registerMemoryCommand } from "./commands/memory";
 export function buildProgram(io: CliIo = createCliIo()): import("commander").Command {
   const program = new Command();
   program.name("oce").description("Open Context Engine").version(packageVersion());
+  // Set before any command is added, so every command inherits it. Commander
+  // ignores extra arguments by default, which made `oce index ./other` index
+  // the current folder and say it was done.
+  program.allowExcessArguments(false);
+  program.showHelpAfterError("(add --help to see what it takes)");
+  checkWorkspaces(program, io);
   registerIndexingCommands(program, io);
   registerSearchCommands(program, io);
   registerAgentCommands(program, io);
