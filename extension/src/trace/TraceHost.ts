@@ -660,7 +660,7 @@ export class TraceHost implements vscode.Disposable {
             delegate: true,
             env: true,
             traced: true,
-            agent: settings.limits,
+            agent: { ...settings.limits, changeModelHint: "To use another, run \"Open Context Settings\" or set openContext.llm.model." },
             onEdit: edit => this.review.record(edit, scope),
             onPolicyBlock: (_cap, reason) => warnOnce(`Workspace policy: ${reason}.`),
             ...(input.extraTools ? { extraTools: input.extraTools } : {}),

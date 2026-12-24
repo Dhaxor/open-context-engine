@@ -3,9 +3,9 @@ import { EMBEDDING_MODELS } from "../../../src/core/types";
 
 /** Default chat model per LLM provider. */
 export function defaultModelFor(provider: string): string {
-  if (provider === "anthropic") return "claude-opus-4-7";
+  if (provider === "anthropic") return "claude-opus-5-6";
   if (provider === "openai") return "gpt-5.4";
-  if (provider === "google") return "gemini-3.1-pro-preview";
+  if (provider === "google") return "gemini-helium";
   if (provider === "ollama") return "llama3.1";
   if (provider === "custom") return "";
   return provider;
@@ -22,8 +22,8 @@ export const DEFAULT_EMBEDDING_MODEL_BY_PROVIDER: Record<string, string> = {
 };
 
 /** A setting's value only if the user set it somewhere — not package.json's default. */
-function explicitSetting(cfg: vscode.WorkspaceConfiguration, key: string): string | undefined {
-  const i = cfg.inspect<string>(key);
+export function explicitSetting<T = string>(cfg: vscode.WorkspaceConfiguration, key: string): T | undefined {
+  const i = cfg.inspect<T>(key);
   return i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue ?? undefined;
 }
 

@@ -5,16 +5,8 @@ import type { LLMProvider } from "../../../src/agent/types";
 import type { McpServerConfig } from "../../../src/agent/mcp-client";
 import { loadUserMcpServers } from "../../../src/cli/config-file";
 import { ContextService } from "../services/ContextService";
-import { resolveLLMModel } from "../shared/model-settings";
+import { defaultModelFor, explicitSetting, resolveLLMModel } from "../shared/model-settings";
 import type { SetupNeed } from "./protocol";
-
-const DEFAULT_LLM_MODEL: Record<string, string> = {
-    openai: "gpt-5.4",
-    anthropic: "claude-opus-4-7",
-    google: "gemini-3.1-pro-preview",
-    ollama: "llama3.1",
-    custom: "",
-};
 
 const MODES: ApprovalMode[] = ["suggest", "auto-edit", "full-auto"];
 
@@ -39,7 +31,7 @@ export interface AgentSettings {
     routing: { enabled: boolean; fastModel: string; reasoningModel: string };
     memory: boolean;
     audit: boolean;
-    limits: { maxSteps: number; maxTokens: number; historyTokenBudget: number; maxToolResultChars: number; maxRetries: number };
+    limits: { maxSteps: number; maxTokens?: number; historyTokenBudget: number; maxToolResultChars: number; maxRetries: number };
     mode: ApprovalMode;
     /** The user's MCP servers whose tools the agent gets. */
     mcpServers: Record<string, McpServerConfig>;
@@ -62,7 +54,7 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     // Not cfg.get: package.json's default ("gpt-5.4"), or a model saved for
     // another provider, would follow the user into a provider picked in
     // settings.json.
-    const model = resolveLLMModel(cfg, provider, svc.getLLMSelection()) || DEFAULT_LLM_MODEL[provider] || "gpt-4o";
+    const model = resolveLLMModel(cfg, provider, svc.getLLMSelection()) || defaultModelFor("openai");
     const baseUrl = cfg.get<string>("llm.baseUrl", "") || undefined;
     // Ollama runs locally and needs no key; the SDK just wants a non-empty string.
     const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (provider === "ollama" ? "ollama" : "");
@@ -81,7 +73,9 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     };
     const limits = {
         maxSteps: cfg.get<number>("agent.maxSteps", 25),
-        maxTokens: cfg.get<number>("agent.maxTokens", 4096),
+        // Only what the user set: the right default depends on the model
+        // (defaultMaxTokens), and routing can pick a different one per query.
+        maxTokens: explicitSetting<number>(cfg, "agent.maxTokens"),
         historyTokenBudget: cfg.get<number>("agent.historyTokenBudget", 120000),
         maxToolResultChars: cfg.get<number>("agent.maxToolResultChars", 24000),
         maxRetries: cfg.get<number>("agent.maxRetries", 3),
