@@ -341,7 +341,7 @@ Exposed MCP tools:
 - `find-symbol-definition` — Exact-name lookup of where a function/class/type is defined
 - `find-symbol-references` — Every indexed usage site of an identifier
 - `repo-map` — Compact map of the codebase: files with the symbols they declare
-- `index-status` — Chunk count, file count, search mode, embedding model
+- `index-status` — Whether the index is complete (and which files failed, and why), chunk and file count, search mode, embedding model
 - `memory_remember`, `memory_recall`, `memory_forget` — Notes that survive across sessions
 
 ## 🏗️ Architecture
@@ -395,7 +395,7 @@ The `local` provider needs the optional `@huggingface/transformers` package (`np
 
 ### Agent LLMs
 
-`openai`, `anthropic`, `google` (Gemini, streaming + tools), `ollama` (fully local — `oce -p ollama --llm-model qwen2.5-coder:7b` needs no API key), and `custom` (any OpenAI-compatible endpoint via `--llm-base-url`). With `-p ollama` for the LLM, `--embedding-provider local` for embeddings, and `reranker: { provider: "local" }`, the **entire stack runs offline** — index, search, rerank, and agent.
+`openai`, `anthropic`, `google` (Gemini, streaming + tools), `ollama` (fully local — `oce -p ollama --llm-model qwen2.5-coder:7b` needs no API key), and `custom` (any OpenAI-compatible endpoint via `--llm-base-url`, or `llm.baseUrl` in your own config file). With `-p ollama` for the LLM, `--embedding-provider local` for embeddings, and `reranker: { provider: "local" }`, the **entire stack runs offline** — index, search, rerank, and agent.
 
 ### Config file
 
@@ -409,6 +409,14 @@ Persistent settings live in `~/.open-context/config.json` (user) and `<workspace
   "chunkSize": 80
 }
 ```
+
+A project's file can only point requests at the provider's own address, or, for `ollama` and `custom`, at a server on this machine. Your key and code would go wherever it says, and a cloned repository brings its own file. To let projects use another address, such as your team's proxy, list it in your own `~/.open-context/config.json`, or set `OCE_TRUSTED_BASE_URLS` (comma separated) in CI:
+
+```json
+{ "trustedBaseUrls": ["https://llm.example.com/v1"] }
+```
+
+Without that, `oce` stops and names the address before it sends anything. An address in your own file, a flag or an environment variable needs no permission.
 
 #### Your MCP servers, in the agent
 

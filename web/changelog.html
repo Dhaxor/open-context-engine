@@ -81,6 +81,53 @@
 
   <section class="doc">
     <!-- changelog:start -->
+    <h2 id="v0-9-1">0.9.1 <span class="tagline">the first run works</span></h2>
+    <p><strong>Security</strong></p>
+    <ul>
+      <li><strong>A cloned repository could take your API key.</strong> In 0.9.0 and earlier, a project's <code>.open-context/config.json</code> could name its own server address, and <code>oce</code> sent it the key from your environment, the conversation and your code. An address that is not the provider's own now needs your permission, once: <code>trustedBaseUrls</code> in <code>~/.open-context/config.json</code>, or <code>OCE_TRUSTED_BASE_URLS</code> in CI. If your team commits a proxy address, each person has to allow it. If you ran the agent in a repository you do not trust, replace the key.</li>
+      <li><strong>On Windows, a repository could run its own programs.</strong> A <code>git.exe</code> or <code>rg.exe</code> in the project folder was started instead of the installed one.</li>
+      <li><code>oce mcp --http</code> without a token refuses requests that come from a website, and any request over 1 MB.</li>
+    </ul>
+    <p><strong>Fixed: a new install</strong></p>
+    <ul>
+      <li><strong><code>oce index</code> with no settings works.</strong> It needed a package that npm does not install, so every file failed and search found nothing. With nothing set up, <code>oce</code> now uses keyword search and prints how to add semantic search. Install the package and the next <code>oce index</code> moves the index up.</li>
+      <li><strong>Reading never clears an index.</strong> A plain <code>oce search</code> after <code>oce index -p none</code> emptied it. Only <code>oce index</code>, <code>oce watch</code>, <code>oce mcp</code>, <code>push-index</code> and <code>pull-index</code> may rebuild one; the other commands use the index as it was built, or stop and name the command to run.</li>
+      <li><strong>Working default models.</strong> Google, Groq, Cerebras and OpenRouter had retired the models <code>oce setup</code> recommended. Setup picks current ones, a saved config that names one shut down for everyone switches over with a notice, and the defaults are looked up every week. Configs saved for Groq, Cerebras and OpenRouter find their key, and the one for Ollama reaches the server. Gemini 3 and later can use tools over several steps. When a provider no longer has your model, <code>oce</code> names it and says how to pick another. Cerebras is listed as paid: its trial needs a payment method.</li>
+    </ul>
+    <p><strong>Fixed: search</strong></p>
+    <ul>
+      <li><strong>Callers and callees come with the results.</strong> Import links were stored without a file extension and matched no file, so graph expansion added nothing. Existing indexes are repaired on the next <code>oce index</code>.</li>
+      <li>When a query cannot be embedded (no network, Ollama stopped), search answers from keywords and says so.</li>
+      <li>An index run that is stopped, or whose provider goes down, no longer leaves the index empty: old results stay until the new ones are there.</li>
+      <li>Files made to stall the import parser no longer do.</li>
+    </ul>
+    <p><strong>Fixed: MCP</strong></p>
+    <ul>
+      <li>Tools say when the index is empty, still being built or incomplete, instead of &quot;not found&quot;. <code>index-status</code> has the details.</li>
+      <li>The server stops when its client closes the connection. It used to stay behind after every closed editor window.</li>
+      <li>When the server cannot start, the client is told why.</li>
+      <li>Tool descriptions reach the client also in projects that have their own <code>zod</code>.</li>
+    </ul>
+    <p><strong>Fixed: the CLI</strong></p>
+    <ul>
+      <li><code>oce index &lt;folder&gt;</code> indexes that folder, not the current one. Extra arguments and missing folders are errors. Unquoted searches use every word.</li>
+      <li><code>oce setup --global</code> saves for all projects. <code>--route</code> uses your configured address. <code>OLLAMA_BASE_URL</code> applies to the agent.</li>
+      <li><code>push-index</code> reports files that failed, replaces the artifact in one step and keeps who can read it. <code>s3://</code> is refused with the way that works. Artifacts a machine cannot use are refused before they replace its index.</li>
+      <li>The index no longer shows up in <code>git status</code>.</li>
+      <li>The GitHub Action works without extra setup: it indexes for keyword search.</li>
+    </ul>
+    <p>Node 22.12 or newer is required.</p>
+    <h3>VS Code extension</h3>
+    <ul>
+      <li><strong>Security: an address from a folder no longer gets your key.</strong> <code>openContext.llm.baseUrl</code> and API keys in settings are read from your user settings only. If a folder names a different address, the agent stops and says so. A folder's settings can make approval mode and the shell settings stricter, not looser.</li>
+      <li><strong>Security: on Windows, a program in the folder is not run</strong> in place of the installed one, such as a <code>git.exe</code>.</li>
+      <li><strong><code>local</code> embeddings without their package no longer leave an empty index.</strong> Search works by keyword until the provider you choose has what it needs, and the notice says what that is. A folder indexed with embeddings can be searched without that key: the index is kept, with a keyword index beside it.</li>
+      <li><strong>The model list offers only current models.</strong> New defaults: Claude Opus 5.6 for Anthropic and Gemini Helium for Google. A model you set yourself is kept. Until you set <code>openContext.agent.maxTokens</code>, models that think before answering get 16000 output tokens instead of 4096.</li>
+      <li><strong>Callers and callees come with search results.</strong> The links between files matched no file, so nothing was added.</li>
+      <li>Messages about Ollama say what to run. Model routing uses your <code>openContext.llm.baseUrl</code>.</li>
+      <li>The screenshots on the Marketplace and Open VSX pages load again.</li>
+    </ul>
+
     <h2 id="v0-9-0">0.9.0 <span class="tagline">the agent meets you where you work</span> <span class="date">2026-11-16</span></h2>
     <ul>
       <li><strong>Your MCP servers, in the agent.</strong> <code>mcpServers</code> in <code>~/.open-context/config.json</code> (the shape Claude Code and Cursor use: <code>command</code>/<code>args</code>/<code>env</code> for stdio, <code>url</code>/<code>headers</code> for Streamable HTTP or SSE; <code>${env:NAME}</code> and <code>${workspaceFolder}</code> expand) gives <code>oce agent</code>, <code>oce trace</code> and the VS Code agent those servers' tools, namespaced <code>mcp__&lt;server&gt;__&lt;tool&gt;</code>. A tool marked <code>readOnlyHint</code> runs freely; every other one asks in every approval mode — full-auto included — until answered &quot;always&quot; or listed in the server's <code>autoApprove</code>. Servers come from user config only: a workspace's <code>.open-context/config.json</code> cannot start programs (<code>McpToolHub</code>, <code>src/agent/mcp-client.ts</code>; <code>--no-mcp</code> to skip).</li>

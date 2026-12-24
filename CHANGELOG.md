@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.9.1 — the first run works
+
+**Security**
+
+- **A cloned repository could take your API key.** In 0.9.0 and earlier, a
+  project's `.open-context/config.json` could name its own server address, and
+  `oce` sent it the key from your environment, the conversation and your code.
+  An address that is not the provider's own now needs your permission, once:
+  `trustedBaseUrls` in `~/.open-context/config.json`, or
+  `OCE_TRUSTED_BASE_URLS` in CI. If your team commits a proxy address, each
+  person has to allow it. If you ran the agent in a repository you do not
+  trust, replace the key.
+- **On Windows, a repository could run its own programs.** A `git.exe` or
+  `rg.exe` in the project folder was started instead of the installed one.
+- `oce mcp --http` without a token refuses requests that come from a website,
+  and any request over 1 MB.
+
+**Fixed: a new install**
+
+- **`oce index` with no settings works.** It needed a package that npm does not
+  install, so every file failed and search found nothing. With nothing set up,
+  `oce` now uses keyword search and prints how to add semantic search. Install
+  the package and the next `oce index` moves the index up.
+- **Reading never clears an index.** A plain `oce search` after
+  `oce index -p none` emptied it. Only `oce index`, `oce watch`, `oce mcp`,
+  `push-index` and `pull-index` may rebuild one; the other commands use the
+  index as it was built, or stop and name the command to run.
+- **Working default models.** Google, Groq, Cerebras and OpenRouter had retired
+  the models `oce setup` recommended. Setup picks current ones, a saved config
+  that names one shut down for everyone switches over with a notice, and the
+  defaults are looked up every week. Configs saved for Groq, Cerebras and
+  OpenRouter find their key, and the one for Ollama reaches the server. Gemini 3
+  and later can use tools over several steps. When a provider no longer has your
+  model, `oce` names it and says how to pick another. Cerebras is listed as
+  paid: its trial needs a payment method.
+
+**Fixed: search**
+
+- **Callers and callees come with the results.** Import links were stored
+  without a file extension and matched no file, so graph expansion added
+  nothing. Existing indexes are repaired on the next `oce index`.
+- When a query cannot be embedded (no network, Ollama stopped), search answers
+  from keywords and says so.
+- An index run that is stopped, or whose provider goes down, no longer leaves
+  the index empty: old results stay until the new ones are there.
+- Files made to stall the import parser no longer do.
+
+**Fixed: MCP**
+
+- Tools say when the index is empty, still being built or incomplete, instead
+  of "not found". `index-status` has the details.
+- The server stops when its client closes the connection. It used to stay
+  behind after every closed editor window.
+- When the server cannot start, the client is told why.
+- Tool descriptions reach the client also in projects that have their own `zod`.
+
+**Fixed: the CLI**
+
+- `oce index <folder>` indexes that folder, not the current one. Extra
+  arguments and missing folders are errors. Unquoted searches use every word.
+- `oce setup --global` saves for all projects. `--route` uses your configured
+  address. `OLLAMA_BASE_URL` applies to the agent.
+- `push-index` reports files that failed, replaces the artifact in one step and
+  keeps who can read it. `s3://` is refused with the way that works. Artifacts a
+  machine cannot use are refused before they replace its index.
+- The index no longer shows up in `git status`.
+- The GitHub Action works without extra setup: it indexes for keyword search.
+
+Node 22.12 or newer is required.
+
 ## 0.9.0 — the agent meets you where you work
 
 - **Your MCP servers, in the agent.** `mcpServers` in

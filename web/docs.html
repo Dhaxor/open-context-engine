@@ -158,6 +158,11 @@ oce index</pre>
     "url": "http://127.0.0.1:8940/mcp",
     "headers": { "Authorization": "Bearer &lt;the same token&gt;" } } } }</pre>
 
+    <h2>Which servers a project may use</h2>
+    <p>A project's <code>.open-context/config.json</code> can only point requests at the provider's own address, or, for <code>ollama</code> and <code>custom</code>, at a server on this machine: your key and code go wherever it says, and a cloned repository brings its own file. To let projects use another address, such as your team's proxy, list it in your own <code>~/.open-context/config.json</code>:</p>
+    <pre>{ "trustedBaseUrls": ["https://llm.example.com/v1"] }</pre>
+    <p>In CI, set <code>OCE_TRUSTED_BASE_URLS</code> (comma separated). Without either, <code>oce</code> stops and names the address before it sends anything.</p>
+
     <h2>Use your own MCP servers in the agent</h2>
     <p>The other direction: give OCE's agent (<code>oce agent</code>, <code>oce trace</code>, the <a href="/vscode">VS Code extension</a>) the tools of the MCP servers you already use. List them in <code>~/.open-context/config.json</code> — user-level only, so a cloned repository can never start programs:</p>
     <pre>{ "mcpServers": {

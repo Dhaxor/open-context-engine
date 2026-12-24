@@ -1,5 +1,28 @@
 # Change Log
 
+## 0.9.1 — the first run works
+
+- **Security: an address from a folder no longer gets your key.**
+  `openContext.llm.baseUrl` and API keys in settings are read from your user
+  settings only. If a folder names a different address, the agent stops and says
+  so. A folder's settings can make approval mode and the shell settings
+  stricter, not looser.
+- **Security: on Windows, a program in the folder is not run** in place of the
+  installed one, such as a `git.exe`.
+- **`local` embeddings without their package no longer leave an empty index.**
+  Search works by keyword until the provider you choose has what it needs, and
+  the notice says what that is. A folder indexed with embeddings can be searched
+  without that key: the index is kept, with a keyword index beside it.
+- **The model list offers only current models.** New defaults: Claude Opus 5.6
+  for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
+  Until you set `openContext.agent.maxTokens`, models that think before
+  answering get 16000 output tokens instead of 4096.
+- **Callers and callees come with search results.** The links between files
+  matched no file, so nothing was added.
+- Messages about Ollama say what to run. Model routing uses your
+  `openContext.llm.baseUrl`.
+- The screenshots on the Marketplace and Open VSX pages load again.
+
 ## 0.9.0 — the agent meets you where you work
 
 - **Fix with agent.** Errors and warnings get a **Fix with Open Context
