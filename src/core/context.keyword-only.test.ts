@@ -159,8 +159,8 @@ describe("an index whose files an older version cut, which left code out", () =>
       fs.writeFileSync(path.join(dir, "a.ts"), source);
       fs.writeFileSync(path.join(dir, "b.ts"), "export function other() { return 3; }\n");
       await ctx.incrementalIndex();
-      // 0.9.0 does not know of the columns that say what an edge is for.
-      (ctx.getStore() as any).db.exec("DELETE FROM chunks WHERE symbol_name = 'secondThing'; UPDATE graph_edges SET import_path = NULL WHERE source_path = 'a.ts'");
+      // 0.9.0 writes the id of a chunk as its hash. It has no edge for many a file.
+      (ctx.getStore() as any).db.exec("DELETE FROM chunks WHERE symbol_name = 'secondThing'; UPDATE chunks SET hash = id WHERE path = 'a.ts'; DELETE FROM graph_edges WHERE source_path = 'a.ts'");
       expect(names(ctx)).toEqual(["first"]);
       embedded.length = 0;
       expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);

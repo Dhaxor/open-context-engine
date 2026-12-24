@@ -1013,7 +1013,7 @@ export class SqliteStore {
       path: chunk.path,
       start_line: chunk.startLine,
       end_line: chunk.endLine,
-      hash: chunk.id,
+      hash: CHUNK_VERSION, // 0.9.0 has the id here: see forgetOlderFiles()
       symbol_name: chunk.symbolName ?? null,
       symbol_kind: chunk.symbolKind ?? null,
       parent_symbol: chunk.parentSymbol ?? null,
@@ -1322,8 +1322,8 @@ export class SqliteStore {
   /** A server of 0.9.0 that still runs stores the files that are saved in its
    *  own way, also in an index of this version. Without a hash they are read again. */
   forgetOlderFiles(): void {
-    if (!this.areChunksCurrent() || this.isGraphCurrent() || this.missingImportColumns().length) return;
-    this.write(() => this.db.prepare("DELETE FROM files WHERE path IN (SELECT source_path FROM graph_edges WHERE import_path IS NULL)").run());
+    if (!this.areChunksCurrent()) return;
+    this.write(() => this.db.prepare("DELETE FROM files WHERE path IN (SELECT path FROM chunks WHERE hash = id)").run());
   }
 
   /** Drops what a file says about others. What others say about it stays: they

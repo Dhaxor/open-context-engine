@@ -38,6 +38,9 @@ describe("declarationIn", () => {
     ["C", "sizes", ["static const struct {", "  int width;", "} sizes[] = {", "  { 1 },", "};"], [13, 15]],
     ["C", "names", ["static const char *const names[] = {", '  "a",', "};"], [11, 13]],
     ["C", "colour", ["API_BEGIN", "enum colour {", "  RED,", "};"], [12, 14]],
+    ["C", "separator", ["#ifdef _WIN32", "  static const char separator = '\\\\';", "#else"], [12, 12]],
+    ["C", "current", ["enum { IDLE, BUSY } *current;"], [11, 11]],
+    ["C", "defaults", ["static const struct { int width; } defaults = { 1 };"], [11, 11]],
   ])("finds one in %s (%s)", (language, symbol, lines, [startLine, endLine]) => {
     expect(declarationIn(chunk(language, lines), symbol)).toMatchObject({ symbolName: symbol, startLine, endLine, contents: lines.slice(startLine - 11, endLine - 10).join("\n") });
   });
@@ -163,6 +166,17 @@ describe("a definition lookup", () => {
   }, find => {
     expect(find("machine_state")).toEqual(["src/machine.c:4 } machine_state;"]);
     expect(find("IDLE")).toEqual(["src/machine.c:1 static enum {"]);
+  }));
+
+  it("finds what C and C++ hide behind `#ifdef`, one line and a macro", () => lookup({
+    "src/paths.c": "#include <stdio.h>\n#ifdef _WIN32\n  static const char separator = '\\\\';\n#else\n  static const char separator = '/';\n#endif\nint run(void) { return 1; }\n",
+    "src/state.c": "enum { IDLE, BUSY } state;\nint go(void) { return state; }\n",
+    "src/shop.cpp": "SHOP_API std::string shop_version(int major) {\n  return \"1\";\n}\nstd::string Shop::name() {\n  return \"a\";\n}\n",
+  }, find => {
+    expect(find("separator")[0]).toBe("src/paths.c:3   static const char separator = '\\\\';");
+    expect(find("state")).toEqual(["src/state.c:1 enum { IDLE, BUSY } state;"]);
+    expect(find("shop_version")).toEqual(["src/shop.cpp:1 SHOP_API std::string shop_version(int major) {"]);
+    expect(find("Shop::name")).toEqual(["src/shop.cpp:4 std::string Shop::name() {"]);
   }));
 
   it("shows a constant with one very long line once", () => lookup({

@@ -531,8 +531,11 @@ function declaratorChainName(node: TsNode): string | undefined {
   let d = node.childForFieldName("declarator");
   if (/^\(\s*void\s*\)$/.test(d?.text ?? "")) return undefined; // `int WINAPI run(void) {` is read as a function `(void)` that returns a `run`
   while (d) {
-    // `LRESULT CALLBACK WndProc(` is read as `CALLBACK::WndProc` without the `::`.
-    if (d.type === "qualified_identifier" && d.children.some(c => c?.type === "::" && c.isMissing)) { d = d.childForFieldName("name"); continue; }
+    // `LRESULT CALLBACK WndProc(` is read as `CALLBACK::WndProc` without the `::`,
+    // and `API std::string name(` as `std::string::name` without the last one.
+    let after: TsNode | null = null;
+    for (let q: TsNode | null = d; q?.type === "qualified_identifier"; q = q.childForFieldName("name")) if (q.children.some(c => c?.type === "::" && c.isMissing)) after = q.childForFieldName("name");
+    if (after) { d = after; continue; }
     if (/^template_(?:function|method)$/.test(d.type)) return d.childForFieldName("name")?.text;
     if (/identifier$|^operator_|^destructor_name$/.test(d.type)) return d.text.replace(/(\boperator\s+\w[^(]*)\([\s\S]*/, "$1").trimEnd(); // operator bool() const
     // What a `&` or a bracket stands before has no field of its own.

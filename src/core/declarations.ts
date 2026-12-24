@@ -42,7 +42,7 @@ export function declarationIn(chunk: Chunk, symbol: string): Chunk | undefined {
   const head = isClass ? code.findIndex(line => CLASS_LINE.test(line) && line.includes(chunk.symbolName!)) : -1;
   // Variables of a function or a loop stand deeper than the declarations.
   const depths = code.slice(head + 1).filter(line => !/^[\s})\];,]*$|^\s*\w+\s*:\s*$|^#/.test(line)).map(indent);
-  const level = head >= 0 ? Math.min(...depths.filter(d => d > indent(code[head]))) : isClass || chunk.parentSymbol ? Math.min(...depths) : 0;
+  const level = head >= 0 ? Math.min(...depths.filter(d => d > indent(code[head]))) : isClass || chunk.parentSymbol || /^c(?:pp)?$/.test(language) ? Math.min(...depths) : 0; // C indents inside `#ifdef`
   // `class Cart(` and `val items: List<Item>,` below it.
   const opened = language === "kotlin" && head >= 0 && /\(\s*$/.test(code[head]);
   const headEnd = opened ? code.findIndex((line, i) => i > head && indent(line) <= indent(code[head])) : head;
@@ -69,7 +69,7 @@ function patternsFor(symbol: string, language: string, inClass: boolean): RegExp
   if (TYPE_FIRST.test(language)) {
     patterns.push(`^\\s*#\\s*define\\s+${name}(?![\\w$])`);
     patterns.push(`^\\s*${BEFORE}(?:class|struct|union|enum|interface)\\s+${name}\\b(?:[^;()=]*\\{|\\s*$)`);
-    patterns.push(`^${NO_TYPE}\\s*(?:\\[[^\\];]*\\]\\s*)?(?:\\}\\s*|${TYPE})${name}\\s*(?:\\[[^\\]]*\\]\\s*)*(?:=(?!=)|;|:\\s*\\d+\\s*;|,[^()]*;\\s*$${language === "cpp" ? "|\\{" : ""})`);
+    patterns.push(`^${NO_TYPE}\\s*(?:\\[[^\\];]*\\]\\s*)?(?:(?:[\\w\\s]*\\{[^{}]*)?\\}[\\s*]*|${TYPE})${name}\\s*(?:\\[[^\\]]*\\]\\s*)*(?:=(?!=)|;|:\\s*\\d+\\s*;|,[^()]*;\\s*$${language === "cpp" ? "|\\{" : ""})`);
   } else if (language === "php") {
     const variable = `\\$${escape(symbol.replace(/^\$/, ""))}\\s*`;
     patterns.push(`^\\s*${BEFORE}const\\s+(?:[?\\w\\\\|]+\\s+)?${name}\\s*=`);
