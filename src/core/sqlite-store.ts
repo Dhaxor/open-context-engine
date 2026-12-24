@@ -4,6 +4,7 @@ import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
 import type { GraphEdge, EdgeKind } from "./code-graph";
+import { errText } from "./log";
 import { classifyNativeBindingError, type NativeBindingDiagnosis } from "./native-binding-error";
 
 /**
@@ -47,10 +48,14 @@ export async function loadBetterSqlite3(): Promise<typeof import("better-sqlite3
 
 const requireFromHere = createRequire(__filename);
 
+/** The package that holds sqlite-vec for this machine. */
+function sqliteVecPackage(): string {
+  return `sqlite-vec-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
+}
+
 function sqliteVecExtensionPath(): string {
-  const { platform, arch } = process;
-  const os = platform === "win32" ? "windows" : platform;
-  const pkg = `sqlite-vec-${os}-${arch}`;
+  const { platform } = process;
+  const pkg = sqliteVecPackage();
   const suffix = platform === "win32" ? "dll" : platform === "darwin" ? "dylib" : "so";
   try {
     return requireFromHere.resolve(`${pkg}/vec0.${suffix}`);
@@ -300,6 +305,27 @@ export class SqliteStore {
     try { sqliteVecExtensionPath(); return true; } catch { return false; }
   }
 
+  /** Why this machine cannot store vectors, or null when it can. Tried on a
+   *  database in memory, so that no index is opened, created or cleared. */
+  static whyNoVectors(): string | null {
+    if (!SqliteStore.sqliteVecResolvable()) return `the package ${sqliteVecPackage()} is not installed, or there is none for this platform`;
+    let db: BetterSqlite3Database;
+    try {
+      const mod = requireFromHere("better-sqlite3");
+      db = new (mod.default ?? mod)(":memory:") as BetterSqlite3Database;
+    } catch (err) {
+      throw nativeBindingError(err);
+    }
+    try {
+      db.loadExtension(sqliteVecExtensionPath());
+      return null;
+    } catch (err) {
+      return `it does not load: ${errText(err).split("\n")[0]}`;
+    } finally {
+      db.close();
+    }
+  }
+
   /** Whether the store holds any indexed chunk. `chunks` is a plain table, so
    *  this works whether or not sqlite-vec is loaded. */
   private hasIndexedChunks(): boolean {
@@ -455,7 +481,11 @@ export class SqliteStore {
         this.staleReason = reason;
         return;
       }
-      console.warn(`${capitalize(reason)}. Clearing existing index — a re-index is required.`);
+      // Without a stamp and without chunks there was no index, only the empty
+      // tables that a read-only open leaves in a new folder.
+      if (this.getMeta("vector_state") !== null || this.hasIndexedChunks()) {
+        console.warn(`${capitalize(reason)}. Clearing existing index — a re-index is required.`);
+      }
       this.db.exec("DELETE FROM chunks; DELETE FROM files; DELETE FROM graph_edges;");
     }
     if (this.opts.readOnly) return;

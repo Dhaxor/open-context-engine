@@ -1,5 +1,6 @@
 import * as path from "path";
 import { OpenContext, defaultStorePath } from "../../core/context";
+import { SqliteStore } from "../../core/sqlite-store";
 import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { keywordOnlyWarning } from "../session";
@@ -82,9 +83,12 @@ export function registerIndexingCommands(program: import("commander").Command, i
         if (opts.json) { json(report); return; }
         text(`workspace  ${report.workspace}`);
         text(`store      ${storeDir} (${(dbSizeBytes / 1e6).toFixed(1)} MB)`);
-        const mode = status.degradedKind === "keyword_only"
-          ? "keyword search — no embedding provider (run 'oce setup' for semantic)"
-          : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
+        const broken = config.keywordOnly === "fallback" ? SqliteStore.whyNoVectors() : null;
+        const mode = broken
+          ? `keyword search — sqlite-vec does not work on this machine (${broken})`
+          : status.degradedKind === "keyword_only"
+            ? "keyword search — no embedding provider (run 'oce setup' for semantic)"
+            : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
         if (status.staleReason) {
           text(`⚠ stale    ${status.staleReason} — run 'oce index' to rebuild.`);

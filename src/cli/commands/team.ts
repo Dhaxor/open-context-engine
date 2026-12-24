@@ -2,6 +2,7 @@ import * as os from "os";
 import * as path from "path";
 import * as fs from "fs";
 import { OpenContext, defaultStorePath } from "../../core/context";
+import { SqliteStore } from "../../core/sqlite-store";
 import { resolveConfig, staticEmbedder, requireTeamIndex } from "../config";
 import { CliIo } from "../io";
 
@@ -21,6 +22,17 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       requireTeamIndex(io, "push-index");
       const refresh = opts.index !== false;
       const config = resolveConfig(opts, io, { requireCreds: refresh });
+      // Refused, not warned about: nobody reads the log of a CI job that
+      // passes, and the upload would replace the index the team is using.
+      // Before the index is opened, which would clear one that has embeddings.
+      const broken = config.keywordOnly === "explicit" ? null : SqliteStore.whyNoVectors();
+      if (broken) {
+        io.fatal(
+          `Nothing was published. This index would have no embeddings, because sqlite-vec does not work on this machine (${broken}), ` +
+          `and teammates who use ${config.embedding.provider}:${config.embedding.model} could not install it.\n` +
+          "Publish from a machine where sqlite-vec works. To share a keyword-only index on purpose, add --provider none.",
+        );
+      }
       if (!refresh) {
         config.embedder = staticEmbedder(config.embedding);
         // Exporting as-is must not rebuild: without this, naming a provider
@@ -31,20 +43,17 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       const { pushArtifact } = await import("../../core/index-artifact");
       const ctx = await OpenContext.create(config);
       try {
-        // Refused, not warned about: nobody reads the log of a CI job that
-        // passes, and the upload would replace the index the team is using.
-        const store = ctx.getStore();
-        if (config.keywordOnly !== "explicit" && !store.isVectorAvailable() && !store.getStaleReason()) {
-          io.fatal(
-            "Nothing was published. This index would have no embeddings, because sqlite-vec does not work on this machine ('oce status' says why), " +
-            `and teammates who use ${config.embedding.provider}:${config.embedding.model} could not install it.\n` +
-            "Publish from a machine where sqlite-vec works. To share a keyword-only index on purpose, add --provider none.",
-          );
-        }
         if (refresh) {
           info("Refreshing index...");
-          await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
+          const r = await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
           progress("\n");
+          if (r.failed?.length) {
+            io.fatal(
+              `Nothing was published. ${r.failed.length} file(s) failed to embed, and teammates who install the index would have to embed them.` +
+              (r.failedReason ? `\n  Reason: ${r.failedReason}` : "") +
+              "\nRun push-index again: the files that are done are kept. To publish the index without the others, add --no-index.",
+            );
+          }
         }
         if (!ctx.getChunkCount()) { io.fatal("Index is empty — run 'oce index' first."); }
         const isLocal = !/^https?:\/\//i.test(dest);
