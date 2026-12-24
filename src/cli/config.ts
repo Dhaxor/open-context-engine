@@ -115,7 +115,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
     }
   };
   if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
-  else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; }
+  else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || urlFromFile() || "http://localhost:11434"; }
   const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
   const config: OpenContextConfig = {

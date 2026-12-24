@@ -1,5 +1,5 @@
 import { OpenContext, keywordOnlyNote } from "../../core/context";
-import { resolveConfig, withStoreOptions } from "../config";
+import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { requireWorkspace } from "../workspace";
 
@@ -70,9 +70,12 @@ export function registerSearchCommands(program: import("commander").Command, io:
     .option("--prefix <prefix>", "Restrict the map to files under this path prefix")
     .option("--no-index", "Print the map from the existing index without refreshing")
     .action(async (opts: any) => {
-      const ctx = await OpenContext.create(resolveConfig(opts, io));
+      const refresh = opts.index !== false;
+      const config = resolveConfig(opts, io, { requireCreds: refresh });
+      if (!refresh) config.embedder = staticEmbedder(config.embedding);
+      const ctx = await OpenContext.create(config);
       try {
-        if (opts.index !== false) {
+        if (refresh) {
           await ctx.incrementalIndex((s, c, t) => t > 0 && io.progress(`[${s}] ${c}/${t}   `));
           io.progress("\n");
         }

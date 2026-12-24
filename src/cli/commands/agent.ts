@@ -13,7 +13,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("-p, --provider <provider>", "LLM provider: openai | anthropic | google | ollama | custom")
     .option("--llm-model <model>", "LLM model (default: provider-appropriate)")
     .option("--llm-base-url <url>", "LLM endpoint override (custom/ollama — e.g. an LM Studio or remote Ollama URL)")
-    .option("--embedding-provider <provider>", "Embedding provider (default: config file, then local; separate from the LLM provider)")
+    .option("--embedding-provider <provider>", "Embedding provider, separate from the LLM provider (default: the one 'oce index' would use)")
     .option("--embedding-model <model>", "Embedding model")
     .option("--api-key <key>", "LLM API key"))
     .option("--print <query>", "Non-interactive: answer one query and exit")

@@ -144,6 +144,16 @@ describe("oce agent when the provider has no such model", () => {
     expect(paths).toEqual(["/v1/chat/completions"]);
   });
 
+  it("asks the Ollama that OLLAMA_BASE_URL names, not the one in the file", async () => {
+    vi.stubEnv("OLLAMA_BASE_URL", origin);
+    try {
+      await expect(ask({ provider: "ollama", model: "gone:7b", baseUrl: "http://127.0.0.1:1" })).rejects.toThrow(/ollama pull gone:7b/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(paths).toEqual(["/v1/chat/completions"]);
+  });
+
   it("replaces a saved model that was shut down for everyone, and says so", async () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: any) => { urls.push(String(url)); return new Response("no", { status: 401 }); });
@@ -262,7 +272,7 @@ describe("oce setup", () => {
 
   it("lists local embeddings with the package they need, and says what runs by default", async () => {
     await run("setup", "-w", dir);
-    expect(out).toMatch(/ local +free.*npm install -g @huggingface\/transformers \(large download\)/);
+    expect(out).toMatch(/ local +free.*npm install .*@huggingface\/transformers \(about \d+ MB\)/);
     expect(out).toMatch(/With nothing set, oce uses local if that package is installed next to it, otherwise keyword search/);
     expect(out).not.toMatch(/what runs when nothing is set/);
   });

@@ -247,6 +247,9 @@ export function checkReady(resolved: ResolvedProvider): { ok: true } | { ok: fal
   const preset = resolved.preset;
   // Local runtimes need no key — reachability is checked when the call is made.
   if (resolved.provider === "ollama") return { ok: true };
+  if (resolved.provider === "custom" && !resolved.baseUrl) {
+    return { ok: false, message: "Provider 'custom' needs the address of its server: --llm-base-url <url>, or llm.baseUrl in ~/.open-context/config.json." };
+  }
   if (resolved.apiKey) return { ok: true };
 
   const lines: string[] = [];

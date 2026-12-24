@@ -48,7 +48,9 @@ export function registerReviewCommand(program: Command, io: CliIo): void {
       io.text(`Reviewing ${files.length} changed file(s): ${files.map(f => f.path).join(", ")}\n`);
 
       const built = await buildSession({
-        opts: { ...opts, fullAuto: true, index: true, watch: false, memory: false, audit: false, delegate: false, plan: false },
+        // The diff is somebody else's text: the reviewer gets no tool that changes
+        // anything, and none of the user's own MCP servers.
+        opts: { ...opts, fullAuto: true, mcp: false, index: true, watch: false, memory: false, audit: false, delegate: false, plan: false },
         diag: io.diagnosticsFor(opts),
         interactive: false,
         traced: false,

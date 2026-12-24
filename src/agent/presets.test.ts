@@ -176,6 +176,12 @@ describe("checkReady", () => {
     expect(checkReady(resolveProvider({ provider: "ollama", env: {} as any }))).toEqual({ ok: true });
   });
 
+  it("asks for the address of a custom provider before sending its key anywhere", () => {
+    const ready = checkReady(resolveProvider({ provider: "custom", model: "m", apiKey: "k", env: {} as any }));
+    expect(ready).toMatchObject({ ok: false, message: expect.stringContaining("--llm-base-url") });
+    expect(checkReady(resolveProvider({ provider: "custom", model: "m", apiKey: "k", baseUrl: "http://127.0.0.1:1/v1", env: {} as any })).ok).toBe(true);
+  });
+
   it("names the free paths rather than dead-ending on 'set OPENAI_API_KEY'", () => {
     const result = checkReady(resolveProvider({ provider: "openai", env: {} as any }));
     expect(result.ok).toBe(false);

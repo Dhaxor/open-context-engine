@@ -57,6 +57,11 @@ describe("the [workspace] argument", () => {
     expect(indexed(here)).toBe(false);
   });
 
+  it("refuses an empty -w, which is an unset variable and not the current folder", async () => {
+    await expect(run("index", "-w", "", "-p", "none")).rejects.toThrow(/workspace is empty/);
+    expect(indexed(here)).toBe(false);
+  });
+
   it("still means the current folder when left out", async () => {
     await run("index", "-p", "none");
     expect(indexed(here)).toBe(true);

@@ -1,10 +1,10 @@
 import { resolveActivationEmail } from "../config";
 import * as fs from "fs";
 import * as path from "path";
-import { createRequire } from "module";
 import { CliIo } from "../io";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, checkOrgDomainBinding, licenseConfigDir } from "../../core/license";
 import { ensureStoreDir } from "../../core/store-dir";
+import { localEmbeddingsInstalled, transformersInstall, transformersInstallSize } from "../../core/embedder";
 import { loadPolicy, describePolicy } from "../../core/policy";
 import { defaultAuditDir, readAuditEvents, verifyAuditChain } from "../../core/audit";
 import { DEFAULT_MODEL_FOR_PROVIDER } from "../../core/types";
@@ -46,22 +46,9 @@ export async function maybeExchangePolarKey(key: string, io: CliIo): Promise<str
   return token;
 }
 
-const LOCAL_EMBEDDINGS_PACKAGE = "@huggingface/transformers";
-
-/** Whether this copy of oce can load the optional package that local
- *  embeddings run on. It is not a dependency, so most installs lack it. */
-function localEmbeddingsInstalled(): boolean {
-  try {
-    createRequire(__filename).resolve(LOCAL_EMBEDDINGS_PACKAGE);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** What an embedding choice still needs before `oce index` can use it. */
 function missingForEmbeddings(provider: string): string | null {
-  if (provider === "local" && !localEmbeddingsInstalled()) return `npm install -g ${LOCAL_EMBEDDINGS_PACKAGE}   (large download)`;
+  if (provider === "local" && !localEmbeddingsInstalled()) return `${transformersInstall().command}   (about ${transformersInstallSize()})`;
   if (provider === "voyage" && !process.env.VOYAGE_API_KEY) return "export VOYAGE_API_KEY=...   (key at https://dash.voyageai.com)";
   if (provider === "openai" && !process.env.OPENAI_API_KEY) return "export OPENAI_API_KEY=...";
   return null;
@@ -210,7 +197,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       // large install; without it the engine runs keyword search, which works.
       const hasEmbedModel = ollama.models.some(m => m.startsWith("nomic-embed-text"));
       text("\nSemantic search (embeddings — separate from the chat model):");
-      text(`  ${localEmbeddingsInstalled() ? "✓" : " "} local       free, in-process, no key — npm install -g ${LOCAL_EMBEDDINGS_PACKAGE} (large download)`);
+      text(`  ${localEmbeddingsInstalled() ? "✓" : " "} local       free, in-process, no key — ${transformersInstall().command} (about ${transformersInstallSize()})`);
       text(`  ${ollama.up && hasEmbedModel ? "✓" : " "} ollama      free, local — ollama pull nomic-embed-text`);
       text(`  ${process.env.VOYAGE_API_KEY ? "✓" : " "} voyage      best code retrieval — key at https://dash.voyageai.com`);
       text(`  ${process.env.OPENAI_API_KEY ? "✓" : " "} openai      text-embedding-3-small — uses OPENAI_API_KEY`);

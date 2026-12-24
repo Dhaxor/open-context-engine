@@ -83,13 +83,13 @@ export function registerIndexingCommands(program: import("commander").Command, i
         text(`workspace  ${report.workspace}`);
         text(`store      ${storeDir} (${(dbSizeBytes / 1e6).toFixed(1)} MB)`);
         const mode = status.degradedKind === "keyword_only"
-          ? "keyword search — no embedding provider (run 'oce setup' for semantic)"
+          ? `keyword search${config.keywordOnly === "fallback" ? " — no embedding provider ('oce setup' lists them)" : ""}`
           : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
         if (status.staleReason) {
           text(`⚠ stale    ${status.staleReason} — run 'oce index' to rebuild.`);
         }
-        text(`embedding  ${report.embedding.provider}/${report.embedding.model} (${report.embedding.dimension}d)`);
+        text(`embedding  ${report.embedding.provider === "none" ? "none" : `${report.embedding.provider}/${report.embedding.model} (${report.embedding.dimension}d)`}`);
         text(`policy     ${report.policy ? report.policy.summary : "(disabled)"}`);
         text(`license    ${report.license.plan}${report.license.org ? ` (${report.license.org})` : ""}`);
       } finally {

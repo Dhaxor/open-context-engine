@@ -88,7 +88,7 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   const providerName = opts.provider || fileCfg.llm?.provider || "openai";
   // The file's model/baseUrl only apply when the file's provider is in effect.
   const fileLlmApplies = !opts.provider || opts.provider === fileCfg.llm?.provider;
-  opts.llmBaseUrl = opts.llmBaseUrl || (fileLlmApplies ? fileBaseUrl("llm", providerName) : undefined);
+  opts.llmBaseUrl = opts.llmBaseUrl || (providerName === "ollama" && process.env.OLLAMA_BASE_URL) || (fileLlmApplies ? fileBaseUrl("llm", providerName) : undefined);
 
   // A preset supplies the endpoint, default model, and key env var for
   // providers that are otherwise three pieces of trivia away from working.
