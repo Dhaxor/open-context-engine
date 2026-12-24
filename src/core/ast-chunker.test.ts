@@ -290,6 +290,31 @@ describe("AstChunker keeps the whole file searchable", () => {
     for (const n of [0, 199]) expect(chunks.filter(c => c.contents.includes(`"name-${n}"`)).length).toBeGreaterThanOrEqual(2);
   });
 
+  it("does not store a minified file once for each of its functions", async () => {
+    const line = Array.from({ length: 3000 }, (_, i) => `function f${i}(a){return a+${i}}`).join(";");
+    const start = performance.now();
+    const chunks = await chunker.chunkFile(file(`/* a bundle */\n${line}\n`, "bundle.js"));
+    expect(performance.now() - start).toBeLessThan(5000);
+    expect(chunks.reduce((n, c) => n + c.contents.length, 0)).toBeLessThan(line.length * 1.1);
+    expect(Math.max(...chunks.map(c => c.contents.length))).toBeLessThanOrEqual(20000);
+    expect(chunks.map(c => c.contents).join("").replace("/* a bundle */", "").replace(/\n/g, "")).toBe(line);
+  });
+
+  it("still names the members of a small class on one line", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `m${i}`);
+    const chunks = await chunker.chunkFile(file(`class A { ${names.map(n => `${n}() {}`).join(" ")} }`, "a.ts"));
+    expect(chunks.map(c => c.symbolName)).toEqual(names);
+    expect(new Set(chunks.map(c => c.id)).size).toBe(12);
+  });
+
+  it("cuts one long line, also where its parts are the same", async () => {
+    const data = `const ICON = "${"A".repeat(90_000)}";`;
+    const chunks = await chunker.chunkFile(file(`function a() { return ICON; }\n${data}\n`, "a.ts"));
+    expect(Math.max(...chunks.map(c => c.contents.length))).toBeLessThanOrEqual(20000);
+    expect(new Set(chunks.map(c => c.id)).size).toBe(chunks.length);
+    expect(chunks.filter(c => c.startLine === 2 && c.endLine === 2).length).toBeGreaterThan(1);
+  });
+
   it("reads files with Windows line ends the same way", async () => {
     const src = "/** Doubles. */\nexport const double = (v) => {\n  return v * 2;\n};\n\nconst LIMIT = 3;\n\nfunction last() {\n  return 1;\n}\n";
     const where = async (s: string) => (await chunker.chunkFile(file(s, "a.ts"))).map(c => [c.startLine, c.endLine, c.symbolName]);

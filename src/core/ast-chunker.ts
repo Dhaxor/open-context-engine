@@ -1,7 +1,7 @@
 import type { Node as TsNode } from "web-tree-sitter";
 import { Chunk, File, SymbolKind } from "./types";
 import { computeBlobName } from "./utils";
-import { CodeChunker } from "./chunker";
+import { CodeChunker, splitByChars } from "./chunker";
 import { ParserPool, ParsedFile, languageForPath } from "./ast-graph-shared";
 
 export interface AstChunkerOptions {
@@ -131,18 +131,17 @@ export class AstChunker {
       this.collect(parsed.tree.rootNode, spec, null, parts);
       if (!parts.pieces.length) return this.opts.fallback.chunkFile(file);
       const lines = file.contents.split("\n");
+      if (this.isMinified(parts.pieces, lines, file.contents.length)) return this.opts.fallback.chunkFile(file);
       const out: Chunk[] = [];
       // Members of one-line classes, getters on a shared line, and similar
       // dense layouts can yield multiple chunks with the same
       // `${path}:${start}-${end}` + node text — same id. Suffix repeats so
       // the store's UNIQUE(chunks.id) never rejects a file.
-      const idSeen = new Set<string>();
+      const idSeen = new Map<string, number>();
       const add = (chunk: Chunk): void => {
-        for (let n = 1; idSeen.has(chunk.id); n++) {
-          chunk = { ...chunk, id: computeBlobName(`${file.path}:${chunk.startLine}-${chunk.endLine}#${n}`, chunk.contents) };
-        }
-        idSeen.add(chunk.id);
-        out.push(chunk);
+        const n = idSeen.get(chunk.id) ?? 0;
+        idSeen.set(chunk.id, n + 1);
+        out.push(n ? { ...chunk, id: computeBlobName(`${file.path}:${chunk.startLine}-${chunk.endLine}#${n}`, chunk.contents) } : chunk);
       };
       const taken = this.layOut(parts, lines);
       for (const c of parts.pieces) {
@@ -208,6 +207,15 @@ export class AstChunker {
       // A class on one line shares it with its members, which are enough then.
       if (end > start || parts.pieces.length === at) parts.pieces.splice(at, 0, { kind: "class", name, parent, start, end, classEnd: end });
     }
+  }
+
+  /** Chunks are whole lines, so with hundreds of functions on one line each
+   *  would be a copy of it: 81 MB of chunks for a bundle of 147 KB. */
+  private isMinified(pieces: Piece[], lines: string[], size: number): boolean {
+    const before = [0];
+    for (const line of lines) before.push(before[before.length - 1] + line.length + 1);
+    const total = pieces.reduce((sum, p) => p.classEnd === undefined ? sum + before[p.end] - before[p.start - 1] : sum, 0);
+    return total > 100_000 && total > size * 3;
   }
 
   private startsLine(node: TsNode): boolean {
@@ -280,17 +288,7 @@ export class AstChunker {
 
   private splitOversize(body: string, start: number, end: number): { body: string; start: number; end: number }[] {
     if (body.length <= this.opts.maxChunkChars) return [{ body, start, end }];
-    const lines = body.split("\n");
-    const out: { body: string; start: number; end: number }[] = [];
-    let i = 0;
-    while (i < lines.length) {
-      let j = i, len = 0;
-      while (j < lines.length && len + lines[j].length + 1 <= this.opts.maxChunkChars) { len += lines[j].length + 1; j++; }
-      if (j === i) j = i + 1;
-      out.push({ body: lines.slice(i, j).join("\n"), start: start + i, end: start + j - 1 });
-      i = j;
-    }
-    return out;
+    return splitByChars(body.split("\n"), start, this.opts.maxChunkChars).map(p => ({ body: p.lines.join("\n"), start: p.start, end: p.end }));
   }
 
   private mk(file: File, contents: string, startLine: number, endLine: number, name: string | undefined, kind: SymbolKind | undefined, parent: string | null, lang: string): Chunk {

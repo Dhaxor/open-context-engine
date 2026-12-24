@@ -65,6 +65,9 @@
   `index.ts` or `__init__.py` that passes them on. Path aliases such as
   `@/lib/x`, and imports in other languages, are not followed yet. Existing
   indexes are repaired on the next index run, without embedding anything again.
+- A minified file without `.min.` in its name took minutes and up to 500 times
+  its size in the index, because every function in it was stored with the whole
+  line. It now takes under a second, and its own size.
 - When a query cannot be embedded (no network, Ollama stopped), search answers
   from keywords and says so.
 - An index run that is stopped, or whose provider goes down, no longer leaves

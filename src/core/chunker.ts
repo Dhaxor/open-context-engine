@@ -16,6 +16,24 @@ const BOUNDARY_PATTERNS = [
   /^module\s+/,
 ];
 
+/** Cuts `lines` into parts of at most `max` characters: between lines, and
+ *  within a line that is longer than that by itself. */
+export function splitByChars(lines: string[], startLine: number, max: number): { lines: string[]; start: number; end: number }[] {
+  const out: { lines: string[]; start: number; end: number }[] = [];
+  for (let first = 0; first < lines.length;) {
+    let next = first, length = 0;
+    while (next < lines.length && length + lines[next].length + 1 <= max) length += lines[next++].length + 1;
+    if (next === first) {
+      for (let at = 0; at < lines[first].length; at += max) out.push({ lines: [lines[first].slice(at, at + max)], start: startLine + first, end: startLine + first });
+      next++;
+    } else {
+      out.push({ lines: lines.slice(first, next), start: startLine + first, end: startLine + next - 1 });
+    }
+    first = next;
+  }
+  return out;
+}
+
 export class CodeChunker {
   private chunkSize: number;
   private chunkOverlap: number;
@@ -39,11 +57,15 @@ export class CodeChunker {
       ? [[1, lines.length] as [number, number]]
       : this.boundarySpans(lines);
     const chunks: Chunk[] = [];
+    const ids = new Set<string>();
     for (const [start, end] of spans) {
       const body = lines.slice(start - 1, end);
       if (!body.length) continue;
-      for (const sub of this.splitByChars(body, start)) {
-        chunks.push(this.mk(file, sub.lines, sub.start, sub.end));
+      for (const sub of splitByChars(body, start, this.maxChunkChars)) {
+        const chunk = this.mk(file, sub.lines, sub.start, sub.end);
+        // Two parts of one long line can be the same text, which is stored once.
+        if (!ids.has(chunk.id)) chunks.push(chunk);
+        ids.add(chunk.id);
       }
     }
     return chunks;
@@ -89,29 +111,6 @@ export class CodeChunker {
       }
     }
     return merged;
-  }
-
-  private splitByChars(lines: string[], startLine: number): { lines: string[]; start: number; end: number }[] {
-    const text = lines.join("\n");
-    if (text.length <= this.maxChunkChars) return [{ lines, start: startLine, end: startLine + lines.length - 1 }];
-    const out: { lines: string[]; start: number; end: number }[] = [];
-    let offset = 0;
-    while (offset < lines.length) {
-      let end = offset;
-      let len = 0;
-      while (end < lines.length && len + lines[end].length + 1 <= this.maxChunkChars) {
-        len += lines[end].length + 1;
-        end++;
-      }
-      if (end === offset) end = offset + 1;
-      out.push({
-        lines: lines.slice(offset, end),
-        start: startLine + offset,
-        end: startLine + end - 1,
-      });
-      offset = end;
-    }
-    return out;
   }
 
   private mk(f: File, lines: string[], start: number, end: number): Chunk {
