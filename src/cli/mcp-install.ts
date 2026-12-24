@@ -12,6 +12,7 @@
  */
 
 import * as fs from "fs";
+import { findProgram } from "../core/program";
 import * as os from "os";
 import * as path from "path";
 
@@ -45,20 +46,7 @@ export function serverCommand(onPath: boolean): ServerCommand {
 
 /** Whether an executable is on PATH (no shell, no spawning). */
 export function onPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
-  const dirs = (env.PATH ?? env.Path ?? "").split(platform === "win32" ? ";" : ":").filter(Boolean);
-  const exts = platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").filter(Boolean) : [""];
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      try {
-        const candidate = path.join(dir, name + ext.toLowerCase());
-        if (fs.statSync(candidate).isFile()) return true;
-      } catch {}
-      if (ext) {
-        try { if (fs.statSync(path.join(dir, name + ext)).isFile()) return true; } catch {}
-      }
-    }
-  }
-  return false;
+  return findProgram(name, env, platform) !== null;
 }
 
 export interface InstallInput {

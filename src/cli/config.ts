@@ -1,6 +1,8 @@
 import { OpenContextConfig, EMBEDDING_MODELS, DEFAULT_MODEL_FOR_PROVIDER } from "../core/types";
 import { SqliteStore } from "../core/sqlite-store";
 import { getLicense, isEntitled } from "../core/license";
+import { launch } from "../core/program";
+import { execFileSync } from "child_process";
 import { loadFileConfig } from "./config-file";
 import { CliIo } from "./io";
 
@@ -118,8 +120,8 @@ export function requireTeamIndex(io: CliIo, command: string): void {
 export function resolveActivationEmail(): string | null {
   if (process.env.OCE_ACTIVATION_EMAIL) return process.env.OCE_ACTIVATION_EMAIL;
   try {
-    const { execSync } = require("child_process");
-    const email = execSync("git config user.email", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const git = launch("git", ["config", "user.email"]);
+    const email = execFileSync(git.file, git.args, { ...git.options, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     return email || null;
   } catch { return null; }
 }

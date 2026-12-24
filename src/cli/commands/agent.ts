@@ -224,7 +224,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
 async function openBrowser(url: string, diag: Diagnostics): Promise<void> {
   const { spawn } = await import("child_process");
   const command = process.platform === "darwin" ? "open"
-    : process.platform === "win32" ? "cmd"
+    : process.platform === "win32" ? process.env.ComSpec ?? "C:\\Windows\\System32\\cmd.exe"
     : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
   try {

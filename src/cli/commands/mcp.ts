@@ -5,6 +5,7 @@ import { resolveConfig, withStoreOptions } from "../config";
 import { CliIo } from "../io";
 import { AuditLogger, defaultAuditDir } from "../../core/audit";
 import { loadPolicy, policyRequiresAudit } from "../../core/policy";
+import { launch } from "../../core/program";
 import { MCP_CLIENTS, applyInstall, clientSpec, onPath, planInstall, serverCommand, snippet, type McpClient, type McpScope } from "../mcp-install";
 
 export function registerMcpCommand(program: import("commander").Command, io: CliIo): void {
@@ -81,7 +82,8 @@ export function registerMcpCommand(program: import("commander").Command, io: Cli
           return;
         }
         try {
-          execFileSync(bin === "code" && process.platform === "win32" ? "code.cmd" : bin, splitShell(plan.shell).slice(1), { stdio: "inherit" });
+          const client = launch(bin, splitShell(plan.shell).slice(1));
+          execFileSync(client.file, client.args, { ...client.options, stdio: "inherit" });
           io.info(`Added "${plan.name}" to ${plan.label} (${plan.scope}).`);
         } catch (err: any) {
           io.fail(`\`${plan.shell}\` failed: ${err?.message ?? err}`);

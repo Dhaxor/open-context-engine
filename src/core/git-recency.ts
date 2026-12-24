@@ -1,4 +1,5 @@
 import { execFileSync } from "child_process";
+import { launch } from "./program";
 
 export interface RecencyScores {
   scores: Map<string, number>;
@@ -13,10 +14,12 @@ export function getFileRecencyScores(workspaceRoot: string, windowDays = 30): Re
     const since = `${windowDays} days ago`;
     // An argument array, not a command string: no shell gets to interpret the
     // window or git's own %at.
+    const git = launch("git", ["log", "--name-only", "--format=%at", `--since=${since}`]);
     const raw = execFileSync(
-      "git",
-      ["log", "--name-only", "--format=%at", `--since=${since}`],
+      git.file,
+      git.args,
       {
+        ...git.options,
         cwd: workspaceRoot, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, timeout: 15000,
         // stderr is swallowed: a workspace that is not a git repository is an
         // expected case (handled below), and inheriting stderr printed git's

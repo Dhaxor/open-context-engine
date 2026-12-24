@@ -14,6 +14,7 @@
  * edits and the shell; it is not consent to whatever a third-party tool does.
  */
 
+import { findProgram } from "../core/program";
 import * as crypto from "crypto";
 import * as os from "os";
 import type { ToolDefinition } from "./types";
@@ -164,10 +165,14 @@ export class McpToolHub {
       const timeout = this.opts.connectTimeoutMs ?? 20_000;
       if (cfg.command) {
         const { StdioClientTransport, getDefaultEnvironment } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+        const env = { ...getDefaultEnvironment(), ...(cfg.env ?? {}) };
+        // The SDK starts .cmd files itself, but on Windows it looks for them in cwd first.
+        const command = process.platform === "win32" && !/[\\/]/.test(cfg.command) ? findProgram(cfg.command, env) : cfg.command;
+        if (!command) throw new Error(`${cfg.command} is not on PATH`);
         const t = new StdioClientTransport({
-          command: cfg.command,
+          command,
           args: cfg.args ?? [],
-          env: { ...getDefaultEnvironment(), ...(cfg.env ?? {}) },
+          env,
           cwd: cfg.cwd ?? ws,
           stderr: "pipe",
         });

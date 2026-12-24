@@ -5,8 +5,7 @@
  * Nothing is auto-installed and nothing is required — the AST-graph lookup
  * remains the baseline whenever no server is present.
  */
-import * as fs from "fs";
-import * as path from "path";
+import { findProgram } from "../program";
 
 export interface LspServerSpec { command: string; args: string[] }
 
@@ -34,34 +33,13 @@ export function parseCommand(raw: string): LspServerSpec {
   return { command: parts[0], args: parts.slice(1) };
 }
 
-/** True when `command` resolves on PATH (or is an existing absolute/relative
- *  path). Windows: PATHEXT-resolved (.cmd/.exe/.bat) count. X_OK is a POSIX
- *  concept — on Windows existence is the check. */
-export function commandOnPath(command: string): boolean {
-  if (command.includes("/") || command.includes("\\")) {
-    try { fs.accessSync(command); return true; } catch { return false; }
-  }
-  const pathVar = process.env.PATH ?? "";
-  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";") : [""];
-  const modes = process.platform === "win32" ? [fs.constants.F_OK] : [fs.constants.X_OK];
-  for (const dir of pathVar.split(path.delimiter)) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      for (const mode of modes) {
-        try { fs.accessSync(path.join(dir, command + ext), mode); return true; } catch { /* next */ }
-      }
-    }
-  }
-  return false;
-}
-
 /** First available server for a file extension, or null. Env override wins
  *  even if PATH check fails (the user may point at a non-PATH binary). */
 export function resolveServerCommand(ext: string): LspServerSpec | null {
   const override = ENV_OVERRIDE[ext] ? process.env[ENV_OVERRIDE[ext]] : undefined;
   if (override) return parseCommand(override);
   for (const spec of LSP_SERVERS[ext] ?? []) {
-    if (commandOnPath(spec.command)) return spec;
+    if (findProgram(spec.command)) return spec;
   }
   return null;
 }
