@@ -76,6 +76,9 @@ export class ContextService implements vscode.Disposable {
      *  reopened store should be (re)indexed (see needsRebuild). */
     private _onEmbeddingKeyChanged = new vscode.EventEmitter<{ hasKey: boolean; rebuild: boolean }>();
     readonly onEmbeddingKeyChanged = this._onEmbeddingKeyChanged.event;
+    /** Fires after a search had to build the keyword index first (searchable). */
+    private _onKeywordIndexBuilt = new vscode.EventEmitter<void>();
+    readonly onKeywordIndexBuilt = this._onKeywordIndexBuilt.event;
     /** Bumped whenever the open contexts are closed. Anything that captured an
      *  OpenContext (the chat agent's tools) compares it to know it is stale. */
     private _generation = 0;
@@ -317,23 +320,53 @@ export class ContextService implements vscode.Disposable {
         return explainEmbeddingError(message, provider, resolveEmbeddingModel(cfg, provider));
     }
 
-    public async search(query: string): Promise<string> {
+    /**
+     * The open index, ready to search. A keyword index standing in for a
+     * semantic one is filled first when it never was: with indexOnStartup off
+     * nothing else fills it, every search would find nothing, and nobody would
+     * say why. It is free and stays on this machine. One that a full run went
+     * over is left alone, however few files it has.
+     */
+    private async searchable(): Promise<OpenContext> {
         const ctx = await this.getContext();
+        if (!this._keywordReason && !this._keptIndex) return ctx;
+        if (this.indexRunSinceReopen() && !this._indexIncomplete) return ctx;
+        // Only a full run records the branch, so a few files the watcher added don't count.
+        if (ctx.getStatus().indexedFiles > 0 && ctx.getStore().getMetaValue("git_branch") !== null) return ctx;
+        this._filling ??= (async () => {
+            try {
+                await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "Building the keyword index..." }, () => this.indexWorkspace());
+                this._onKeywordIndexBuilt.fire();
+            } catch (err) {
+                if (!(err instanceof IndexRunInterruptedError)) throw err;
+            } finally {
+                this._filling = null;
+            }
+        })();
+        await this._filling;
+        return this.searchable();
+    }
+
+    private _filling: Promise<void> | null = null;
+
+    public async search(query: string): Promise<string> {
+        const ctx = await this.searchable();
         return ctx.search(query, undefined, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
     public async searchRaw(query: string, topK?: number): Promise<SearchResult[]> {
-        const ctx = await this.getContext();
+        const ctx = await this.searchable();
         return ctx.searchRaw(query, topK, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
     public async searchDebug(query: string, topK?: number): Promise<RetrievalDebugReport> {
-        const ctx = await this.getContext();
+        const ctx = await this.searchable();
         return ctx.searchDebug(query, topK, this.getIdeRetrieveOptions(ctx.getWorkspaceRoot()));
     }
 
+    /** What the agent's searches start with, so they wait for a first index too. */
     public async getIdeRetrieveOptionsForCurrentContext(): Promise<RetrieveOptions> {
-        const ctx = await this.getContext();
+        const ctx = await this.searchable();
         return this.getIdeRetrieveOptions(ctx.getWorkspaceRoot());
     }
 
@@ -351,7 +384,7 @@ export class ContextService implements vscode.Disposable {
             seen.add(root);
             let ctx: OpenContext;
             if (root === mainRoot) {
-                ctx = await this.getContext();
+                ctx = await this.searchable();
             } else {
                 ctx = this._multiContexts.get(root) ?? (await openIndex(await this.getConfigForPath(root))).ctx;
                 if (!this._multiContexts.has(root)) { this._multiContexts.set(root, ctx); await ctx.incrementalIndex(); }

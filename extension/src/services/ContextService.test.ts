@@ -7,7 +7,9 @@ import * as vscode from "vscode";
 const created: any[] = [];
 /** The core refuses a keyword fallback over an index built with vectors. */
 let semanticIndexOnDisk = false;
-vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); const ctx = { config, incrementalIndex: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles: 1, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
+/** A folder with files, but no index yet. */
+let indexIsEmpty = false;
+vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1; const ctx = { config, incrementalIndex: vi.fn(async () => { indexedFiles = 1; return { indexedFiles: 1, totalChunks: 2 }; }), indexWorkspace: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 2 })), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main" }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
 vi.mock("../../../src/core/file-watcher", () => ({ FileWatcher: class { constructor(public ctx: any, public config: any) {} start = vi.fn(async () => {}); stop = vi.fn(async () => {}); } }));
 vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructor(public max: number) {} collectStats = vi.fn(async () => ({ includedFiles: 1 })); } }));
 // The real check imports @huggingface/transformers, which this repository has as
@@ -20,7 +22,7 @@ import { checkLocalEmbeddings, checkOllama } from "./open-index";
 
 function extCtx() { const state = new Map<string, any>(); const secrets = new Map<string, string>(); return { globalState: { get: (k: string) => state.get(k), update: async (k: string, v: any) => v === undefined ? state.delete(k) : state.set(k, v) }, secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => secrets.set(k, v), delete: async (k: string) => secrets.delete(k) } } as any; }
 
-beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
+beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexIsEmpty = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
 
 describe("ContextService", () => {
   it("builds workspace config from VS Code settings and secret storage", async () => {
@@ -95,6 +97,25 @@ describe("when the embedding provider can't be used", () => {
     await semanticIndex(root, "ollama:nomic-embed-text", 768);
     expect((await svc.getStatus()).searchMode).toBe("hybrid");
     expect(checkOllama).not.toHaveBeenCalled();
+  });
+
+  it("builds an empty keyword index on the first search, once, and tells the window", async () => {
+    indexIsEmpty = true;
+    const { svc } = open([]);
+    const built = vi.fn(); svc.onKeywordIndexBuilt(built);
+    await svc.getStatus(); // opening alone, as the watcher does, indexes nothing
+    expect(created[0].incrementalIndex).not.toHaveBeenCalled();
+    await Promise.all([svc.searchRaw("a"), svc.search("b"), svc.getIdeRetrieveOptionsForCurrentContext()]);
+    await svc.searchRaw("c");
+    expect(created[0].incrementalIndex).toHaveBeenCalledTimes(1);
+    expect(built).toHaveBeenCalledTimes(1);
+  });
+
+  it("never starts an index run that costs money because of a search", async () => {
+    indexIsEmpty = true;
+    const { svc } = open([], { "openContext.embedding.apiKey": "pa-test" });
+    await svc.searchRaw("a");
+    expect(created[0].incrementalIndex).not.toHaveBeenCalled();
   });
 
   it("falls back to keywords for `local` without the package, and checks once per open store", async () => {

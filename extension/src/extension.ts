@@ -256,6 +256,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         }
         void refreshStatus();
     }));
+    context.subscriptions.push(svc.onKeywordIndexBuilt(async () => {
+        await refreshStatus();
+        await announceKeywordSearch(await svc.getStatus());
+    }));
     // One debounced re-index for every change that reopens the store in a new
     // embedding space. Settling first matters: a second change moments later
     // would close the store under a run the first one started.
