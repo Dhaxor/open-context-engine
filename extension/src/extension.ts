@@ -277,14 +277,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     // embedding space. Settling first matters: a second change moments later
     // would close the store under a run the first one started.
     let reindexTimer: ReturnType<typeof setTimeout> | undefined;
+    let deactivated = false;
     const scheduleReindex = () => {
         if (reindexTimer) clearTimeout(reindexTimer);
+        if (deactivated) return; // a run that this has stopped gets here afterwards
         reindexTimer = setTimeout(() => {
             reindexTimer = undefined;
             void vscode.commands.executeCommand("openContext.indexWorkspace", SCHEDULED);
         }, 1500);
     };
-    context.subscriptions.push({ dispose: () => { if (reindexTimer) clearTimeout(reindexTimer); } });
+    context.subscriptions.push({ dispose: () => { deactivated = true; if (reindexTimer) clearTimeout(reindexTimer); } });
 
     context.subscriptions.push(svc.onEmbeddingKeyChanged(({ rebuild }) => {
         // Every key-save path lands here — the command, the settings panel,

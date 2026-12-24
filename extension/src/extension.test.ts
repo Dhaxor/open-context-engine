@@ -446,6 +446,21 @@ describe("an index that another process rebuilds while it is open here", { timeo
         await vi.waitFor(async () => expect(await filesIn()).toEqual(["a.ts", "b.ts", "c.ts"]));
     });
 
+    it("stays on the keyword index beside an unfinished one when a run comes that nobody asked for", async () => {
+        add("b.ts", "beta");
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        expect(await found("beta")).toEqual(["b.ts"]);
+        const finish = await startElsewhere({});
+        await run("openContext.indexWorkspace", "scheduled");
+        expect(await found("beta")).toEqual(["b.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", indexedFiles: 2 });
+        await finish();
+        await found("beta");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 2 });
+    });
+
     it.each([
         ["the model first", "a key", ["embedding.model", "embedding.provider"]], ["the provider first", "a key", ["embedding.provider", "embedding.model"]],
         ["the provider first", "no key", ["embedding.provider", "embedding.model"]],

@@ -954,13 +954,17 @@ export class ContextService implements vscode.Disposable {
             this._providerCheck = undefined;
             this._indexIntent = true;
             const open = this._context;
-            const { keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
-            if (!keywordReason) {
+            const workspaceRoot = this.requireWorkspaceRoot();
+            const { keywordReason } = await this.resolveConfig(workspaceRoot);
+            // Another process builds the right one now. Until that is finished this one
+            // has more answers, and closeIfReplaced moves over then.
+            const unfinished = !asked && kind === "rebuilt" && !!readStoreIdentity(storeDirOf({ workspaceRoot }))?.run;
+            if (!keywordReason && !unfinished) {
                 await this.dispose();
                 return true;
             }
             // It can be another one by now: Ollama answers, but does not have the model.
-            if (this._context === open) this._keywordReason = keywordReason;
+            if (keywordReason && this._context === open) this._keywordReason = keywordReason;
         }
         this._mayReplace = false;
         return false;
