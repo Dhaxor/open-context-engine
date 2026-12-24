@@ -126,7 +126,8 @@ describe("a run noted in the index", () => {
     expect((await store()).otherRun()).not.toBeNull();
   });
 
-  it("stops when its index is deleted or replaced, instead of finishing for nobody", async () => {
+  // Windows does not let anybody do that while the index is open.
+  it.skipIf(process.platform === "win32")("stops when its index is deleted or replaced, instead of finishing for nobody", async () => {
     const s = await store();
     s.startRun();
     s.assertInPlace();

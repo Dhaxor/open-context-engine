@@ -511,7 +511,8 @@ describe("an index that does not cover the workspace", () => {
       ({ workspaceRoot: ws, embedding: { provider: "ollama", model, dimension: DIM, batchSize: 32 }, policy: false, embedCache: false, ...more, embedder: { ...(more.embedder ?? embedder), getModel: () => model } });
     const status = async (call: (name: string) => Promise<string>) => JSON.parse(await call("index-status"));
 
-    it("keeps its index until another process has finished the new one, and takes nothing away", async () => {
+    // On Windows the new one is built in the same file, and the server says that it is still being built.
+    it.skipIf(process.platform === "win32")("keeps its index until another process has finished the new one, and takes nothing away", async () => {
       write("src/auth.ts", "export function validateToken() {}\n");
       const first = await OpenContext.create(semantic("mock"));
       await first.incrementalIndex();

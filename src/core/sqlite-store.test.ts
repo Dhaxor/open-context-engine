@@ -956,7 +956,8 @@ describe("an index that another process rebuilds while it is open", () => {
     mine.close(); other.close();
   });
 
-  it("keeps its answers when the new index has another model, until that one is finished", async () => {
+  // On Windows the new one is built in the same file: see the test above.
+  it.skipIf(process.platform === "win32")("keeps its answers when the new index has another model, until that one is finished", async () => {
     const mine = await open({ embeddingModel: "ollama:one" });
     mine.addBatch([makeChunk("a")]);
     vi.spyOn(console, "warn").mockImplementation(() => {});

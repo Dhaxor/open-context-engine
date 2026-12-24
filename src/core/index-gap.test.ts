@@ -5,7 +5,8 @@ import { OpenContext } from "./context";
 import { SqliteStore, readStoreIdentity } from "./sqlite-store";
 
 const cleanup: (() => void)[] = [];
-afterEach(() => { for (const c of cleanup.splice(0)) c(); });
+// Last in, first out: Windows does not delete an index that is still open.
+afterEach(() => { for (const c of cleanup.splice(0).reverse()) c(); });
 
 function workspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oce-gap-"));

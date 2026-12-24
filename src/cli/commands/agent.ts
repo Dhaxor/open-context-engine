@@ -74,7 +74,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
           progress(`\n[${s.steps} step${s.steps === 1 ? "" : "s"}, ${s.toolCalls} tool call${s.toolCalls === 1 ? "" : "s"}${s.toolErrors ? ` (${s.toolErrors} errored)` : ""}${tokens}, ${(s.durationMs / 1000).toFixed(1)}s]\n`);
         }
       };
-      const answer = await agent.run(opts.print, { onStream: stream });
+      const answer = await agent.run(opts.print, { onStream: stream }).catch(async (err) => { await close(); throw err; });
       if (opts.json) {
         io.json({ answer, stats: agent.getLastRunStats(), toolCalls: toolCallLog });
       } else {
