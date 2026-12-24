@@ -85,8 +85,8 @@ export function shapeSignals(query: string): { strong: number; weak: number; fou
     if (stripped.length < 3) continue;
     // snake_case / SCREAMING_CASE with a separator, camelCase/PascalCase with
     // 2+ humps, or embedded digits: real identifier spellings.
-    if (/^[A-Za-z]+(_[A-Za-z0-9]+)+$/.test(stripped)) { note(`snake_case: ${stripped}`, "strong"); continue; }
     if (/^[A-Z]+(_[A-Z0-9]+)+$/.test(stripped)) { note("SCREAMING_CASE", "strong"); continue; }
+    if (/^[A-Za-z]+(_[A-Za-z0-9]+)+$/.test(stripped)) { note(`snake_case: ${stripped}`, "strong"); continue; }
     const humps = stripped.slice(1).match(/[A-Z]/g)?.length ?? 0;
     // 2+ humps is unmistakably camelCase ("getUserData"). One internal hump is
     // only identifier-like when the token is long enough to be a compound

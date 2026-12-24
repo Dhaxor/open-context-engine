@@ -96,6 +96,11 @@ describe("extractEdgesFromSource", () => {
       expect(exports).toContain("bar");
     });
 
+    it("trims an export list of one name", () => {
+      const { exports } = extractEdgesFromSource("src/index.ts", "export { foo };\nexport { a as b };", "typescript");
+      expect(exports).toEqual(["foo", "a"]);
+    });
+
     it("reads default, type and aliased names from one import", () => {
       const code = `import type Base, { type A as B, C   as\tD } from "./types";`;
       const { edges } = extractEdgesFromSource("src/main.ts", code, "typescript");
@@ -128,6 +133,12 @@ describe("extractEdgesFromSource", () => {
       expect(ext.length).toBe(2);
       expect(ext[0].targetSymbol).toBe("Animal");
       expect(ext[1].targetSymbol).toBe("Serializable");
+    });
+
+    it("records classes with and without bases", () => {
+      const code = "class Plain:\n  pass\nclass Empty():\n  pass\nclass Child(Base):\n  pass\n";
+      const { exports } = extractEdgesFromSource("src/models.py", code, "python");
+      expect(exports.sort()).toEqual(["Child", "Empty", "Plain"]);
     });
 
     it("extracts module-level function exports", () => {
@@ -235,6 +246,7 @@ describe("extractEdgesFromSource", () => {
       ["export lists that never close", "typescript", n => fill("export {", n)],
       ["spaces inside an export name", "typescript", n => `export { a${" ".repeat(n / 4)}b, c }`],
       ["spaces inside a from-import name", "python", n => `from . import a${" ".repeat(n / 4)}b`],
+      ["spaces after a class name", "python", n => `class a${" ".repeat(n)}`],
       ["class headers that never close", "python", n => fill("class a(", n)],
       ["import blocks that never close", "go", n => fill("import(", n)],
       ["a long word in an import block", "go", n => `import(${"a".repeat(n / 4)})`],

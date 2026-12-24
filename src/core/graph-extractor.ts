@@ -165,15 +165,10 @@ function extractTypeScriptEdges(filePath: string, contents: string): ExtractionR
   const declared = contents.matchAll(/export\s+(?:default\s+)?(?:function|class|const|let|var|interface|type|enum)\s+(\w+)/g);
   const listed = matchBlocks(contents, /export\s+\{/g, "}");
   for (const exported of [...Array.from(declared, m => m[1]), ...Array.from(listed, b => b.body)]) {
-    if (!exported.includes(",")) {
-      exports.push(exported);
-      edges.push({ sourcePath: filePath, sourceSymbol: exported, targetPath: filePath, targetSymbol: exported, kind: "exports", confidence: 1.0 });
-    } else {
-      for (const name of exported.split(",").map(s => splitAlias(s)[0])) {
-        if (name) {
-          exports.push(name);
-          edges.push({ sourcePath: filePath, sourceSymbol: name, targetPath: filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
-        }
+    for (const name of exported.split(",").map(s => splitAlias(s)[0])) {
+      if (name) {
+        exports.push(name);
+        edges.push({ sourcePath: filePath, sourceSymbol: name, targetPath: filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
       }
     }
   }
@@ -256,6 +251,11 @@ function extractPythonEdges(filePath: string, contents: string): ExtractionResul
         edges.push({ sourcePath: filePath, sourceSymbol: className, targetPath: filePath, targetSymbol: base, kind: "extends", confidence: 0.8 });
       }
     }
+  }
+
+  // class X: and class X():
+  for (const match of contents.matchAll(/^[ \t]*class[ \t]+(\w+)[ \t]*(?:\([ \t]*\)[ \t]*)?:/gm)) {
+    exports.push(match[1]);
   }
 
   // def at module level = export
