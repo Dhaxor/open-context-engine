@@ -700,14 +700,17 @@ export class OpenContext {
    *  form; autocomplete needs an answer per keystroke without awaiting. */
   getIndexedPaths(): string[] { return this.store.getIndexedPaths(); }
 
-  /** Definition lookup: the chunks with exactly this name, or else the
-   *  declarations of it among constants and the fields of classes. */
+  /** Definition lookup: the chunks with exactly this name, and the declarations
+   *  of it among constants and the fields of classes. `Cart::add` is the `add`
+   *  of `Cart`. */
   findSymbolDefinitions(symbol: string, limit = 5): Chunk[] {
-    let found = joinParts(this.store.getChunksBySymbol(symbol, 100));
-    if (!found.length) {
-      const declared = this.store.getChunksReferencingIdentifier(symbol, undefined, 2000, true)
-        .map(c => declarationIn(c, symbol)).filter(c => c !== undefined);
-      found = [...new Map(declared.map(c => [`${c.path}:${c.startLine}`, c])).values()]; // chunks can overlap
+    const [, scope, name = symbol] = /(\w+)::([^:]+)$/.exec(symbol) ?? [];
+    const inScope = (c: Chunk) => !scope || c.parentSymbol === scope || !!c.parentSymbol?.endsWith(`::${scope}`);
+    const named = this.store.getChunksBySymbol(name, scope ? 2000 : 100).filter(inScope);
+    const found = joinParts(scope ? [...this.store.getChunksBySymbol(symbol, 100), ...named] : named);
+    for (const c of this.store.getChunksReferencingIdentifier(name, undefined, 2000, true)) {
+      const d = declarationIn(c, name);
+      if (d && inScope(d) && !found.some(f => f.path === d.path && f.startLine <= d.startLine && f.endLine >= d.startLine)) found.push(d);
     }
     return found.sort((a, b) => Number(isTestPath(a.path)) - Number(isTestPath(b.path))).slice(0, limit);
   }

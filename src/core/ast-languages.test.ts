@@ -94,6 +94,28 @@ describe("C++", () => {
     expect(chunks.some(c => c.symbolName === "Alias" && c.symbolKind === "type")).toBe(true);
   });
 
+  it.each<[string, string, string | undefined, string]>([
+    ["void Cart::add(int x) {}", "add", "Cart", "function"],
+    ["int& shop::Cart::total() { return total_; }", "total", "Cart", "function"],
+    ["Cart::~Cart() {}", "~Cart", "Cart", "function"],
+    ["template <typename T> T* List<T>::first() { return 0; }", "first", "List", "function"],
+    ["Cart::operator bool() const { return true; }", "operator bool", "Cart", "function"],
+    ["Cart& Cart::operator=(const Cart& other) { return *this; }", "operator=", "Cart", "function"],
+    ["void CLASS_OF_T::\nclear() {}", "clear", "CLASS_OF_T", "function"],
+    ["const std::string& label() { return kLabel; }", "label", undefined, "function"],
+    ["static Cart& instance() { return cart; }", "instance", undefined, "function"],
+    ["class API_EXPORT Cart : public Base<Item> {\n  int size;\n};", "Cart", undefined, "class"],
+    ["struct Shop::Cart {\n  int size;\n};", "Cart", "Shop", "class"],
+  ])("names %j", async (code, name, parent, kind) => {
+    const { chunks } = await chunkAndEdges(file(code, "src/cart.cpp"));
+    expect(chunks.map(c => [c.symbolName, c.parentSymbol, c.symbolKind])).toEqual([[name, parent, kind]]);
+  });
+
+  it("gives a struct without a name none", async () => {
+    const { chunks } = await chunkAndEdges(file("static const struct {\n  int width;\n} kSizes[] = {{1}};\nint a() { return 1; }", "src/sizes.cpp"));
+    expect(chunks.map(c => c.symbolName).filter(Boolean)).toEqual(["a"]);
+  });
+
   it("extracts includes and class heritage", async () => {
     const { graph } = await chunkAndEdges(file(src, "src/engine.cpp"));
     expect(graph.edges.some(e => e.kind === "imports" && e.targetPath === "src/base.hpp")).toBe(true);

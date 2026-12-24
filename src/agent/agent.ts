@@ -182,14 +182,16 @@ export function defaultCodebaseTools(
 
 const SNIPPET_MAX_LINES = 40;
 
+const SNIPPET_MAX_LINE_CHARS = 1_000;
+
 // Exported for the MCP server, which surfaces the same symbol tools.
 export function renderDefinition(c: import("../core/types").Chunk): string {
   const kind = c.symbolKind ? `${c.symbolKind} ` : "";
   const parent = c.parentSymbol ? ` (in ${c.parentSymbol})` : "";
-  const lines = c.contents.split("\n");
+  const lines = c.contents.split("\n").map(l => l.length > SNIPPET_MAX_LINE_CHARS ? `${l.slice(0, SNIPPET_MAX_LINE_CHARS)}… (${l.length - SNIPPET_MAX_LINE_CHARS} more characters)` : l);
   const body = lines.length > SNIPPET_MAX_LINES
     ? lines.slice(0, SNIPPET_MAX_LINES).join("\n") + `\n… (${lines.length - SNIPPET_MAX_LINES} more lines — read-file for the rest)`
-    : c.contents;
+    : lines.join("\n");
   return `${kind}${c.symbolName ?? "?"}${parent} — ${c.path}:${c.startLine}-${c.endLine}\n\`\`\`${c.language ?? ""}\n${body}\n\`\`\``;
 }
 

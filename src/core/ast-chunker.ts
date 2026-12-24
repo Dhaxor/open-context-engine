@@ -38,23 +38,28 @@ interface Piece {
 /** What `collect` finds in a file. */
 interface Parts {
   pieces: Piece[];
-  comments: Set<number>;
+  lines: string[];
+  /** Lines with nothing but comments, and where each of these begins. */
+  comments: Map<number, number>;
   /** Lines of decorators and attributes, which belong to the piece below them. */
   decorators: Set<number>;
   /** Lines that say nothing on their own: imports, and `namespace x {`. */
   skipped: Set<number>;
   /** Constants on one line, by that line. */
   constants: Map<number, string>;
-  scopes: { name: string; start: number; end: number }[];
+  scopes: { name: string; start: number; end: number; isClass?: boolean }[];
 }
+
+/** Code between the pieces. `fields`: it stands among the fields of a class. */
+interface Rest { start: number; end: number; parent: string | null; fields: boolean }
 
 const COMMENT = /comment$/;
 const DECORATOR = /^(?:decorator|attribute_item)$/;
 const IMPORT = /^(?:import_statement|import_from_statement|future_import_statement|import_declaration|import_list|import_header|package_clause|package_declaration|package_header|use_declaration|extern_crate_declaration|using_directive|preproc_include|namespace_use_declaration|php_tag)$/;
 /** A line that only closes what is above it, or opens a group in Go. */
 const CLOSER = /^(?:[\s})\];,]*|end;?|(?:const|var|type) \()$/;
-/** A line that says nothing without the code around it. */
-const NOISE = /^(?:[})\];,][\s})\];,]*(?:(?:\/\/|\/\*).*)?|#\s*(?:endif|else|elif|if|ifdef|ifndef|pragma)\b.*|namespace [\w.\\:]+;|template\s*<[^;{(]*>|#!?\[[^\]]*\])$/;
+/** A line that says nothing without the code around it. `#ifdef HAVE_GIF` does. */
+const NOISE = /^(?:[})\];,][\s})\];,]*(?:(?:\/\/|\/\*).*)?|#\s*(?:endif|else|pragma)\b.*|#\s*(?:el)?if(?:def)?\s+(?:\d+|__cplusplus)|namespace [\w.\\:]+;|template\s*<[^;{(]*>|#!?\[[^\]]*\])$/;
 /** A long table is found by its rows. It is cut into parts of this many
  *  characters, which the packer can show whole (see maxFileChars there). */
 const TABLE_CHARS = 5_000;
@@ -64,6 +69,8 @@ const BOILERPLATE = /copyright|licen[sc]ed under|SPDX-|all rights reserved|eslin
  *  words finds it better than as part of the code (eval/oce.eval.json: MRR 0.67
  *  against 0.63). A shorter one says little without its code. */
 const LONG_COMMENT = 6;
+/** `shop::Cart::add` is `add`, and belongs to `Cart`. */
+const SCOPED = /^(?!operator\b|[\s\S]{300})[\s\S]*?\b(\w+)(?:<.*>)?::\s*(~?\w+|operator\b.*)$/;
 const wordsIn = (lines: string[]): number => (lines.join(" ").match(/[A-Za-z]{2,}/g) ?? []).length;
 
 const SPECS: Record<string, LanguageSpec> = {
@@ -132,10 +139,10 @@ export class AstChunker {
     const parsed = provided ?? (await this.parseFile(file));
     if (!parsed) return this.opts.fallback.chunkFile(file);
     try {
-      const parts: Parts = { pieces: [], comments: new Set(), decorators: new Set(), skipped: new Set(), constants: new Map(), scopes: [] };
+      const lines = file.contents.split("\n");
+      const parts: Parts = { pieces: [], lines, comments: new Map(), decorators: new Set(), skipped: new Set(), constants: new Map(), scopes: [] };
       this.collect(parsed.tree.rootNode, spec, null, parts);
       if (!parts.pieces.length) return this.opts.fallback.chunkFile(file);
-      const lines = file.contents.split("\n");
       if (this.isMinified(parts.pieces, lines, file.contents.length)) return this.opts.fallback.chunkFile(file);
       const out: Chunk[] = [];
       // Members of one-line classes, getters on a shared line, and similar
@@ -148,7 +155,7 @@ export class AstChunker {
         idSeen.set(chunk.id, n + 1);
         out.push(n ? { ...chunk, id: computeBlobName(`${file.path}:${chunk.startLine}-${chunk.endLine}#${n}`, chunk.contents) } : chunk);
       };
-      const taken = this.layOut(parts, lines);
+      const taken = this.layOut(parts);
       for (const c of parts.pieces) {
         const body = lines.slice(c.start - 1, c.end).join("\n");
         const max = c.kind === "function" || c.kind === "method" ? this.opts.maxChunkChars : Math.min(TABLE_CHARS, this.opts.maxChunkChars);
@@ -156,14 +163,14 @@ export class AstChunker {
           add(this.mk(file, piece.body, piece.start, piece.end, c.name, c.kind, c.parent, lang));
         }
       }
-      for (const rest of this.rest(parts, lines, taken)) {
+      for (const rest of this.rest(parts, taken)) {
         const contents = lines.slice(rest.start - 1, rest.end).join("\n");
         for (const c of this.opts.fallback.chunkFile({ path: file.path, contents })) {
           const start = rest.start + c.startLine - 1, end = rest.start + c.endLine - 1;
           const names: string[] = [];
           for (let line = start; line <= end; line++) if (parts.constants.has(line)) names.push(parts.constants.get(line)!);
           const only = names.length === 1 ? names[0] : undefined;
-          add(this.mk(file, c.contents, start, end, only, only ? "variable" : undefined, rest.parent, lang));
+          add(this.mk(file, c.contents, start, end, only, only ? "variable" : rest.fields ? "field" : undefined, rest.parent, lang));
         }
       }
       return out;
@@ -182,9 +189,14 @@ export class AstChunker {
       const start = child.startPosition.row + 1;
       // Some grammars count the line break as part of a line comment.
       const end = child.endPosition.row + (child.endPosition.column === 0 && child.endPosition.row > child.startPosition.row ? 0 : 1);
-      const alone = COMMENT.test(child.type) ? parts.comments : DECORATOR.test(child.type) ? parts.decorators : IMPORT.test(child.type) ? parts.skipped : null;
+      if (COMMENT.test(child.type)) {
+        const after = child.endPosition.row === end - 1 ? parts.lines[end - 1].slice(child.endPosition.column) : "";
+        if (this.startsLine(child, parts.lines) && /^\s*(?:\/\/|$)/.test(after.replace(/\/\*.*?\*\//g, ""))) for (let i = start; i <= end; i++) parts.comments.set(i, start);
+        continue;
+      }
+      const alone = DECORATOR.test(child.type) ? parts.decorators : IMPORT.test(child.type) ? parts.skipped : null;
       if (alone) {
-        if (this.startsLine(child) && (alone !== parts.skipped || this.endsLine(child))) for (let i = start; i <= end; i++) alone.add(i);
+        if (this.startsLine(child, parts.lines) && (alone !== parts.skipped || this.endsLine(child))) for (let i = start; i <= end; i++) alone.add(i);
         continue;
       }
       // The line `template <typename T>` belongs to what is below it.
@@ -194,8 +206,14 @@ export class AstChunker {
       }
       // `struct x *next;` and `class X;` name a type that is defined elsewhere.
       if (/^(?:class|struct|union|enum)_specifier$/.test(child.type) && !child.childForFieldName("body")) continue;
-      const kind = spec.atomic.get(child.type);
-      if (kind) { parts.pieces.push({ kind, name: this.nameOf(child, spec), parent, start, end }); continue; }
+      const exported = exportedClass(child);
+      const kind = exported ? undefined : spec.atomic.get(child.type);
+      if (kind) {
+        const full = this.nameOf(child, spec);
+        const [, scope = parent, name = full] = SCOPED.exec(full ?? "") ?? [];
+        parts.pieces.push({ kind, name, parent: scope, start, end });
+        continue;
+      }
       const value = spec.declares?.(child, node);
       if (value?.kind === "variable" && start === end) { parts.constants.set(start, value.name); continue; }
       if (value) {
@@ -206,10 +224,12 @@ export class AstChunker {
         parts.pieces.push({ ...value, parent, start, end, ...(inside.pieces.length ? { classEnd: end } : {}) }, ...inside.pieces);
         continue;
       }
-      const name = spec.containers.has(child.type) ? this.containerName(child, spec) : null;
-      if (!name) { this.collect(child, spec, parent, parts); continue; }
-      parts.scopes.push({ name, start, end });
-      if (!spec.classlike?.has(child.type)) {
+      const full = exported ?? (spec.containers.has(child.type) ? this.containerName(child, spec) : null);
+      if (!full) { this.collect(child, spec, parent, parts); continue; }
+      const isClass = !!exported || spec.classlike?.has(child.type);
+      const [, scope = parent, name = full] = (isClass && SCOPED.exec(full)) || [];
+      parts.scopes.push({ name, start, end, isClass });
+      if (!isClass) {
         const body = child.childForFieldName("body");
         // `impl Display for Shop {` does say something.
         // Ruby's body has no brace: it starts at the first line inside.
@@ -220,8 +240,7 @@ export class AstChunker {
       }
       const at = parts.pieces.length;
       this.collect(child, spec, name, parts);
-      // A class on one line shares it with its members, which are enough then.
-      if (end > start || parts.pieces.length === at) parts.pieces.splice(at, 0, { kind: "class", name, parent, start, end, classEnd: end });
+      parts.pieces.splice(at, 0, { kind: "class", name, parent: scope, start, end, ...(end > start ? { classEnd: end } : {}) });
     }
   }
 
@@ -234,9 +253,9 @@ export class AstChunker {
     return total > 100_000 && total > size * 3;
   }
 
-  private startsLine(node: TsNode): boolean {
-    const previous = node.previousSibling;
-    return !previous || previous.endPosition.row < node.startPosition.row || previous.endPosition.column === 0;
+  /** Not from the node before it: finding that one takes longer the more there are. */
+  private startsLine(node: TsNode, lines: string[]): boolean {
+    return !lines[node.startPosition.row].slice(0, node.startPosition.column).trim();
   }
 
   /** Whether only imports and comments share the last line of an import. In a
@@ -252,7 +271,8 @@ export class AstChunker {
 
   /** Gives every piece its decorators and the short comment above it, and every
    *  class its fields. Returns the lines that are then taken. */
-  private layOut(parts: Parts, lines: string[]): Set<number> {
+  private layOut(parts: Parts): Set<number> {
+    const { lines } = parts;
     const taken = new Set(parts.skipped);
     for (const p of parts.pieces) if (p.classEnd === undefined) for (let i = p.start; i <= p.end; i++) taken.add(i);
     for (const p of parts.pieces) {
@@ -274,9 +294,10 @@ export class AstChunker {
   }
 
   /** The code between the pieces: constants, tables, statements, fields below a method. */
-  private rest(parts: Parts, lines: string[], taken: Set<number>): { start: number; end: number; parent: string | null }[] {
+  private rest(parts: Parts, taken: Set<number>): Rest[] {
+    const { lines } = parts;
     const edges = new Set(parts.scopes.flatMap(s => [s.start, s.end + 1]));
-    const out: { start: number; end: number; parent: string | null }[] = [];
+    const out: Rest[] = [];
     const scopes = [...parts.scopes].sort((a, b) => a.start - b.start || b.end - a.end);
     const open: typeof scopes = []; // the innermost is last
     for (let i = 1, next = 0; i <= lines.length; i++) {
@@ -290,13 +311,33 @@ export class AstChunker {
       if (start > end) continue;
       const text = lines.slice(start - 1, end);
       if (text.every(t => !t.trim() || NOISE.test(t.trim()))) continue;
-      if (text.every((t, n) => !t.trim() || parts.comments.has(start + n)) && (wordsIn(text) < LONG_COMMENT || BOILERPLATE.test(text.join(" ")))) continue;
+      const prose = text.every((t, n) => !t.trim() || parts.comments.has(start + n));
+      if (prose) {
+        const comments = this.commentsIn(parts, start, end).filter(c => !BOILERPLATE.test(lines.slice(c.start - 1, c.end).join(" ")));
+        if (!comments.length) continue;
+        start = comments[0].start; end = comments[comments.length - 1].end;
+        if (wordsIn(lines.slice(start - 1, end)) < LONG_COMMENT) continue;
+      }
       while (next < scopes.length && scopes[next].start <= start) {
         while (open.length && open[open.length - 1].end < scopes[next].start) open.pop();
         open.push(scopes[next++]);
       }
       while (open.length && open[open.length - 1].end < end) open.pop();
-      out.push({ start, end, parent: open[open.length - 1]?.name ?? null });
+      const scope = open[open.length - 1];
+      out.push({ start, end, parent: scope?.name ?? null, fields: !prose && !!scope?.isClass });
+    }
+    return out;
+  }
+
+  /** The comments in these lines. Line comments that begin alike are one. */
+  private commentsIn({ lines, comments }: Parts, start: number, end: number): { start: number; end: number }[] {
+    const out: { start: number; end: number }[] = [];
+    const mark = (n: number) => /^(?:\/\/[/!]?|#)/.exec(lines[n - 1].trim())?.[0];
+    for (let n = start; n <= end; n++) {
+      if (!comments.has(n)) continue;
+      const last = out[out.length - 1];
+      if (last?.end === n - 1 && (comments.get(n) === comments.get(n - 1) || (mark(n) && mark(n) === mark(n - 1)))) last.end = n;
+      else out.push({ start: n, end: n });
     }
     return out;
   }
@@ -318,6 +359,7 @@ export class AstChunker {
       const n = node.childForFieldName(f);
       if (n?.text) return n.text;
     }
+    if (/_specifier$/.test(node.type)) return undefined; // `struct { int a; } sizes[] = {`
     const id = node.descendantsOfType(["identifier", "type_identifier", "property_identifier", "field_identifier"])[0];
     return id?.text || undefined;
   }
@@ -395,7 +437,9 @@ function scriptDeclares(node: TsNode, parent: TsNode): { name: string; kind: Sym
   const declared = node.namedChildren.filter(c => c?.type === "variable_declarator");
   const name = declared[0]?.childForFieldName("name");
   if (declared.length !== 1 || name?.type !== "identifier") return undefined;
-  if (isScriptFunction(declared[0]!.childForFieldName("value"))) return { name: name.text, kind: "function" };
+  const value = declared[0]!.childForFieldName("value");
+  if (/^require\s*\([^()]*\)(?!\s*\()/.test(value?.text ?? "")) return undefined; // an import
+  if (isScriptFunction(value)) return { name: name.text, kind: "function" };
   return { name: name.text, kind: "variable" };
 }
 
@@ -429,7 +473,7 @@ function goSpec(): LanguageSpec {
     containers: new Set(["source_file"]),
     nameFields: ["name"],
     declares: (node, parent) => {
-      const inGroup = /^(?:const|var)_spec$/.test(node.type);
+      const inGroup = /^(?:const|var)_spec$/.test(node.type) && (parent.namedChildren.length > 1 || parent.type.endsWith("_list"));
       const spec = inGroup ? node : parent.type === "source_file" && /^(?:const|var)_declaration$/.test(node.type) && node.namedChildren.length === 1 ? node.namedChildren[0] : null;
       const name = spec?.childForFieldName("name")?.text;
       return name ? { name, kind: "variable" } : undefined;
@@ -480,12 +524,19 @@ function declaratorChainName(node: TsNode): string | undefined {
   if (direct?.text) return direct.text;
   let d = node.childForFieldName("declarator");
   while (d) {
-    if (d.type === "identifier" || d.type === "type_identifier" || d.type === "field_identifier" || d.type === "qualified_identifier" || d.type === "operator_name" || d.type === "destructor_name") {
-      return d.text;
-    }
-    d = d.childForFieldName("declarator");
+    if (/^template_(?:function|method)$/.test(d.type)) return d.childForFieldName("name")?.text;
+    if (/identifier$|^operator_|^destructor_name$/.test(d.type)) return d.text.replace(/(\boperator\s+\w[^(]*)\([\s\S]*/, "$1").trimEnd(); // operator bool() const
+    // What a `&` or a bracket stands before has no field of its own.
+    d = d.childForFieldName("declarator") ?? (/^(?:reference|parenthesized)_declarator$/.test(d.type) ? d.namedChildren[d.namedChildren.length - 1] : null);
   }
   return undefined;
+}
+
+/** `class API Cart : public Base {` reads like a function that returns an `API`. */
+function exportedClass(node: TsNode): string | undefined {
+  if (node.type !== "function_definition" || !/^(?:class|struct)_specifier$/.test(node.childForFieldName("type")?.type ?? "")) return undefined;
+  const head = node.text.split("{")[0];
+  return head.includes("(") ? undefined : /(\w+)\s*(?:final\s*)?(?::(?!:)|$)/.exec(head)?.[1];
 }
 
 function cSpec(): LanguageSpec {
@@ -532,7 +583,7 @@ function rubySpec(): LanguageSpec {
       ["singleton_method", "method"],
     ]),
     containers: new Set(["program", "module", "class", "singleton_class", "body_statement"]),
-    classlike: new Set(["class"]),
+    classlike: new Set(["class", "module"]),
     nameFields: ["name"],
   };
 }

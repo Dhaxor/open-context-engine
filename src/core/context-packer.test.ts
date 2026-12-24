@@ -67,6 +67,30 @@ describe("packSearchResults", () => {
     expect([tight.includedChunks, tight.droppedChunks]).toEqual([1, 1]);
   });
 
+  it("shows the start of a result whose first line is too long", () => {
+    const { output, includedChunks, droppedChunks } = packSearchResults([result("src/a.json", 1, `{"key":"${"x".repeat(12_000)}"}\nlast`)]);
+    expect(output).toContain('    1 │ {"key":"xxx');
+    expect(output).toMatch(/\.\.\. \(cut here, continues to line 2\)$/);
+    expect(output.length).toBeLessThan(8_200);
+    expect([includedChunks, droppedChunks]).toEqual([1, 0]);
+  });
+
+  it("shows the parts of one long line that were found", () => {
+    const part = (id: string, contents: string): SearchResult => ({ chunk: { id, path: "a.json", startLine: 1, endLine: 1, contents }, score: 1 });
+    const { output } = packSearchResults([part("1", '"home": 1'), part("2", '"cart": 2')]);
+    expect(output).toContain('"home": 1');
+    expect(output).toContain('"cart": 2');
+  });
+
+  it.each([24_000, 10_000, 4_000, 1_000])("stays within %i characters and counts what it leaves out", max => {
+    const results = Array.from({ length: 20 }, (_, i) => result(`src/${i}.ts`, 1, long(`file${i}`, 60), 1 - i / 100));
+    const { output, includedChunks, droppedChunks, includedFiles } = packSearchResults(results, { maxTotalChars: max });
+    const shown = results.filter((_, i) => output.includes(`file${i} 0 `)).length;
+    expect(output.length).toBeLessThanOrEqual(max);
+    expect([includedFiles, includedChunks, droppedChunks]).toEqual([shown, shown, 20 - shown]);
+    expect(output).toContain(`${shown} chunk${shown === 1 ? "" : "s"}, ${20 - shown} dropped by budget.`);
+  });
+
   it("drops low-ranked chunks when per-file budget is exceeded", () => {
     const packed = packSearchResults([
       result("src/a.ts", 1, "one", 3),

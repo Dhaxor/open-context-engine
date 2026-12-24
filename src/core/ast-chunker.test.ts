@@ -195,7 +195,7 @@ describe("AstChunker keeps the whole file searchable", () => {
       "  static MAX = 10;",
       "}",
       "export class NotFound extends Error {}",
-    ])).toEqual(["1-2 class Shop", "4-4 method Shop.add", "6-7 - Shop.-", "8-8 class NotFound"]);
+    ])).toEqual(["1-2 class Shop", "4-4 method Shop.add", "6-7 field Shop.-", "8-8 class NotFound"]);
   });
 
   it("cuts an object full of functions like a class", async () => {
@@ -303,8 +303,8 @@ describe("AstChunker keeps the whole file searchable", () => {
   it("still names the members of a small class on one line", async () => {
     const names = Array.from({ length: 12 }, (_, i) => `m${i}`);
     const chunks = await chunker.chunkFile(file(`class A { ${names.map(n => `${n}() {}`).join(" ")} }`, "a.ts"));
-    expect(chunks.map(c => c.symbolName)).toEqual(names);
-    expect(new Set(chunks.map(c => c.id)).size).toBe(12);
+    expect(chunks.map(c => c.symbolName)).toEqual(["A", ...names]);
+    expect(new Set(chunks.map(c => c.id)).size).toBe(13);
   });
 
   it("cuts a long table into parts that a search result can show whole", async () => {
@@ -317,8 +317,33 @@ describe("AstChunker keeps the whole file searchable", () => {
     expect([table[0].startLine, table[table.length - 1].endLine]).toEqual([1, 402]);
   });
 
+  it.each<[string, string, string, string]>([
+    ["an object without a name", "a.js", "module.exports = {", "};"],
+    ["statements", "a.sh.ts", "start();", "stop();"],
+    ["a list in Kotlin", "a.kt", "val CITIES = listOf(", ")"],
+  ])("cuts long code between the functions as well (%s)", async (_what, name, first, last) => {
+    const rows = Array.from({ length: 400 }, (_, i) => name === "a.sh.ts" ? `add("country ${i}", "city ${i}", "${"x".repeat(60)}");` : `  "country ${i}${"x".repeat(90)}",`);
+    const lines = [first, ...(name === "a.js" ? rows.map((r, i) => r.replace(",", `: ${i},`)) : rows), last];
+    const chunks = await chunker.chunkFile(file([name === "a.kt" ? "fun find() = 1" : "function find() { return 1; }", ...lines].join("\n"), name));
+    expect(Math.max(...chunks.map(c => c.contents.length))).toBeLessThanOrEqual(7_000);
+    for (let i = 0; i < lines.length; i++) expect(chunks.some(c => c.startLine <= i + 2 && c.endLine >= i + 2)).toBe(true);
+  });
+
+  it("keeps code beside a comment, and what comes after a license", async () => {
+    const lines = ["// Copyright 2026 Someone. Licensed under the MIT license.", "/** What a cart costs, with the tax of the country it is sent to. */", "", "const MAX = 3; /* three", "  of them */", "/* package */ const MIN = 1;", "function a() { return 1; }"];
+    expect(await outline("a.ts", lines)).toEqual(["1-6 - -", "7-7 function a"]);
+    const swift = ["// Copyright 2026 Someone.", "", "/// Reads the prices of all carts and keeps them until the next day.", "", "import Foundation", "func a() {}"];
+    expect((await chunker.chunkFile(file(swift.join("\n"), "a.swift"))).map(c => [c.startLine, c.endLine])).toEqual([[6, 6], [3, 3]]);
+  });
+
+  it("keeps the lines that ask for a feature by name", async () => {
+    const text = (await chunker.chunkFile(file(["#ifdef HAVE_GIF", "int a(void) { return 1; }", "#endif", "#ifdef __cplusplus", "#endif"].join("\n"), "a.c"))).map(c => c.contents).join("\n");
+    expect(text).toContain("#ifdef HAVE_GIF");
+    expect(text).not.toContain("__cplusplus");
+  });
+
   it("makes no chunk of lines that say nothing, and leaves `template <…>` with its function", async () => {
-    const lines = ["#ifndef CART_H", "#pragma once", "namespace shop {", "template <typename T>", "T twice(T value) {", "  return value + value;", "}", "", "}  // namespace shop", "#endif  // CART_H"];
+    const lines = ["#if 1", "#pragma once", "namespace shop {", "template <typename T>", "T twice(T value) {", "  return value + value;", "}", "", "}  // namespace shop", "#endif"];
     expect((await chunker.chunkFile(file(lines.join("\n"), "cart.hpp"))).map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["twice", 4, 7]]);
     const rust = ["pub fn run() {}", "", "#[cfg(test)]", "mod tests {", "    #[test]", "    fn works() {}", "}"];
     expect((await chunker.chunkFile(file(rust.join("\n"), "a.rs"))).map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["run", 1, 1], ["works", 5, 6]]);
@@ -328,6 +353,12 @@ describe("AstChunker keeps the whole file searchable", () => {
     const lines = ["export namespace shop {", "  export class Cart {", "    add() {}", "", "    total = 1;", "  }", "  export const LIMIT = 2;", "}"];
     const chunks = await chunker.chunkFile(file(lines.join("\n"), "a.ts"));
     expect(chunks.filter(c => /total|LIMIT/.test(c.contents)).map(c => [c.contents.trim().split("\n")[0], c.parentSymbol])).toEqual([["total = 1;", "Cart"], ["export const LIMIT = 2;", "shop"]]);
+  });
+
+  it("makes one chunk of a Go variable over several lines", async () => {
+    const lines = ["package main", "var Limits = map[string]int{", '\t"a": 1,', "}", "var (", "\tNames = []string{", '\t\t"b",', "\t}", ")"];
+    const chunks = await chunker.chunkFile(file(lines.join("\n"), "main.go"));
+    expect(chunks.map(c => [c.symbolName, c.startLine, c.endLine])).toEqual([["Limits", 2, 4], ["Names", 5, 9]]);
   });
 
   it("does not name a group of Go constants after a single one beside it", async () => {
@@ -343,6 +374,15 @@ describe("AstChunker keeps the whole file searchable", () => {
     expect((await chunker.chunkFile(file(code, "big.ts"), { parsed })).length).toBeGreaterThan(16_000);
     parsed!.dispose();
     expect(Date.now() - start).toBeLessThan(15_000); // it took a minute
+  }, 120_000);
+
+  it("reads many comments without looking back at all of them each time", async () => {
+    const code = `${Array.from({ length: 24_000 }, (_, i) => `// line ${i}`).join("\n")}\nfunction a() {}`;
+    const parsed = await chunker.parseFile(file(code, "notes.ts"));
+    const start = Date.now();
+    await chunker.chunkFile(file(code, "notes.ts"), { parsed });
+    parsed!.dispose();
+    expect(Date.now() - start).toBeLessThan(8_000); // it took eighteen
   }, 120_000);
 
   it("cuts one long line, also where its parts are the same", async () => {

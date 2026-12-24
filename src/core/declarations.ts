@@ -2,16 +2,24 @@ import { languageForPath } from "./ast-graph-shared";
 import { commentsAndStrings } from "./source-text";
 import type { Chunk } from "./types";
 
-const KEYWORD = "const|let|var|val|static|final|readonly|define|typedef|type|class|struct|enum|interface|trait|module|def|fn|func|function";
-/** What may stand between the keyword and the name: `static final int MAX`. A
- *  word with a colon behind it is a name itself: `const cart: Cart`. */
-const TYPE = "(?:[\\w.:]*\\w(?:<[^=;()]*>)?[\\[\\]*&?]*\\s+)?";
-const BEFORE = "(?:(?:[\\w@]+|pub\\([\\w: ]+\\))\\s+)*";
+const KEYWORD = "const|let|var|val|static|type|typealias|class|struct|enum|interface|trait|module|def|fn|func|function|macro_rules!";
+/** Modifiers and attributes: `public`, `pub(crate)`, `@Input()`. */
+const BEFORE = "(?:(?:@[\\w.:]+|\\w+)(?:\\([^()]*\\))?\\s+)*";
 /** These are no local variables, however deep they stand. */
-const NEVER_LOCAL = /\b(?:const val|static final|final static|static readonly|#\s*define)\b|^\s*#\s*define\b/;
+const NEVER_LOCAL = /\b(?:const val|static final|final static|static readonly)\b|^\s*#\s*define\b/;
+const CLASS_LINE = /\b(?:class|struct|trait|object|extension|enum|record|module|interface|actor)\b/;
+const SCRIPT = /^(?:typescript|tsx|javascript)$/;
+/** `const cart = require("./cart")` says where it is used, not where it is made. */
+const IMPORTED = /=\s*(?:await\s+import|require)\s*\([^()]*\)(?!\s*\()/;
+
 /** `int count = 0;` needs no keyword. */
 const TYPE_FIRST = /^(?:c|cpp|java|c_sharp)$/;
-const NO_TYPE = "(?!\\s*(?:return|else|delete|throw|goto|using|import|package|yield|await|new|case|extends|implements)\\b)";
+const NO_TYPE = "(?!\\s*(?:return|else|delete|throws?|goto|using|import|package|yield|await|new|case|extends|implements)\\b)";
+/** `<…>`, at most three deep. No text fits it in two ways, which would take forever. */
+const GENERIC = "<(?:[^<>=;]|<(?:[^<>=;]|<[^<>=;]*>)*>)*>";
+/** `private static final Map<String, Integer> `, or the start of `int a, b;` */
+const TYPE = `(?:(?:@[\\w.]+(?:\\([^()]*\\))?|(?:::|[*&]+)?\\w[\\w:.]*(?:${GENERIC}[\\w:.]*)?[\\[\\],*&?]*|[*&]+)\\s+)+[*&]*`
+  + "(?<!\\b(?:class|struct|union|enum|namespace|typename|friend|return|public|private|protected)\\s+)";
 
 /**
  * The declaration of `symbol` in a chunk that is not a function: among a row of
@@ -23,17 +31,21 @@ export function declarationIn(chunk: Chunk, symbol: string): Chunk | undefined {
   const language = languageForPath(chunk.path);
   if (!language || (chunk.symbolName && !isClass)) return undefined; // prose declares nothing
   const source = chunk.contents.split("\n");
-  const patterns = patternsFor(symbol, language, isClass);
-  const matches = (line: string) => line.length < 1000 && line.includes(symbol) && patterns.some(p => p.test(line));
-  if (!source.some(matches)) return undefined; // nearly always, and much faster than what follows
+  const patterns = patternsFor(symbol, language, isClass || chunk.symbolKind === "field");
+  const matches = (line: string) => line.length < 1000 && line.includes(symbol) && patterns.some(p => p.test(line))
+    && !(SCRIPT.test(language) && IMPORTED.test(line));
+  if (!source.some(line => matches(line.replace(/^\s*\/\*.*?\*\//, "")))) return undefined; // nearly always, and much faster than what follows
   const code = chunk.contents.replace(commentsAndStrings(chunk.path), found => found.replace(/[^\n]/g, " ")).split("\n");
+  // Decorators stand above the class line. The second part of a long class has none.
+  const head = isClass ? code.findIndex(line => CLASS_LINE.test(line) && line.includes(chunk.symbolName!)) : -1;
   // Variables of a function or a loop stand deeper than the declarations.
-  const depths = code.filter(line => !/^[\s})\];,]*$|^\s*\w+\s*:$/.test(line)).map(indent);
-  const level = isClass ? Math.min(...depths.filter(d => d > depths[0])) : chunk.parentSymbol ? Math.min(...depths) : 0;
-  const [inGroup, ...others] = patterns;
-  const first = code.findIndex((line, i) => matches(line) && (
-    (others.some(p => p.test(line)) && (indent(line) === level || NEVER_LOCAL.test(line)))
-    || (language === "go" && !chunk.parentSymbol && inGroup.test(line) && groupAt(code, i))));
+  const depths = code.slice(head + 1).filter(line => !/^[\s})\];,]*$|^\s*\w+\s*:\s*$|^#/.test(line)).map(indent);
+  const level = head >= 0 ? Math.min(...depths.filter(d => d > indent(code[head]))) : isClass || chunk.parentSymbol ? Math.min(...depths) : 0;
+  // `class Cart(` and `val items: List<Item>,` below it.
+  const opened = language === "kotlin" && head >= 0 && /\(\s*$/.test(code[head]);
+  const headEnd = opened ? code.findIndex((line, i) => i > head && indent(line) <= indent(code[head])) : head;
+  const first = code.findIndex((line, i) => i > head && matches(line)
+    && (indent(source[i]) === level || i < headEnd || NEVER_LOCAL.test(line) || (/^(?:go|kotlin)$/.test(language) && inGroup(code, i))));
   if (first < 0) return undefined;
 
   let last = first;
@@ -47,22 +59,41 @@ export function declarationIn(chunk: Chunk, symbol: string): Chunk | undefined {
   };
 }
 
-/** How a declaration of `symbol` can look. The first is a line in a group of Go. */
-function patternsFor(symbol: string, language: string, isClass: boolean): RegExp[] {
-  const name = symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return [
-    `^\\t(?:\\w+, )*${name}(?:, \\w+)*(?:\\s+[^=:({]*)?\\s*(?:=(?!=)|$)`,
-    `^\\s*${BEFORE}#?\\s*(?:${KEYWORD})\\s+${TYPE}${name}(?![\\w$])`,
-    `^\\s*${isClass ? BEFORE : ""}#?${name}\\s*[?!]?\\s*(?::[^=]+)?:?=(?![=>])`,
-    ...(isClass ? [`^\\s*${BEFORE}#?${name}\\s*[?!]?\\s*:[^=]+;\\s*$`] : []),
-    ...(TYPE_FIRST.test(language) ? [`^${NO_TYPE}\\s*(?:[\\w:.]+(?:<[^=;()]*>)?[\\[\\]*&?]*\\s+)+[*&]*${name}\\s*(?:\\[[^\\]]*\\]\\s*)*(?:=(?!=)|;)`] : []),
-  ].map(p => new RegExp(p));
+/** How a line can look that declares `symbol`. In all of them something has to
+ *  follow the name that shows that it is not a type, a value or an argument. */
+function patternsFor(symbol: string, language: string, inClass: boolean): RegExp[] {
+  const name = escape(symbol);
+  const patterns: string[] = [];
+  if (TYPE_FIRST.test(language)) {
+    patterns.push(`^\\s*#\\s*define\\s+${name}(?![\\w$])`);
+    patterns.push(`^\\s*${BEFORE}(?:class|struct|union|enum|interface)\\s+${name}\\b(?:[^;()=]*\\{|\\s*$)`);
+    patterns.push(`^${NO_TYPE}\\s*(?:\\[[^\\];]*\\]\\s*)?(?:\\}\\s*|${TYPE})${name}\\s*(?:\\[[^\\]]*\\]\\s*)*(?:=(?!=)|;|:\\s*\\d+\\s*;|,[^()]*;\\s*$${language === "cpp" ? "|\\{" : ""})`);
+  } else if (language === "php") {
+    const variable = `\\$${escape(symbol.replace(/^\$/, ""))}\\s*`;
+    patterns.push(`^\\s*${BEFORE}const\\s+(?:[?\\w\\\\|]+\\s+)?${name}\\s*=`);
+    patterns.push(inClass ? `^\\s*(?:(?:public|private|protected|static|readonly|var)(?:\\(\\w+\\))?\\s+)+(?:[?\\w\\\\|&()]+\\s+)?${variable}(?:[=;]|$)` : `^${variable}=(?![=>])`);
+  } else {
+    patterns.push(`^\\s*${BEFORE}(?:${KEYWORD}${language === "swift" ? "|case" : ""})\\s+(?:(?:mut|ref)\\s+)?${name}(?![\\w$])`);
+    if (language === "go") patterns.push(`^\\t(?:\\w+, )*${name}(?:, \\w+)*(?:\\s+[^=:({]*)?\\s*(?:=(?!=)|$)`);
+    if (language === "python" || language === "ruby" || SCRIPT.test(language)) patterns.push(`^\\s*${name}\\s*(?::[^=]+)?=(?![=>~])`);
+    // Outside a class, `Note: read this` can stand in a text that is cut in two.
+    if (language === "python") patterns.push(inClass ? `^\\s*${name}:` : `^${name}:\\s*[\\w."']+(?:\\[.*\\])?(?:\\s*\\|.*)?$`);
+    if (SCRIPT.test(language)) {
+      patterns.push(`^(?:export\\s+)?(?:const|let|var)\\s+\\{(?:[^{}]*[,:])?\\s*${name}\\s*(?:[,=][^{}]*)?\\}`);
+      // What ends in a comma is a row of an object.
+      if (inClass) patterns.push(`^\\s*${BEFORE}#?${name}\\s*[?!]?\\s*(?::(?!.*,\\s*$)|=(?![=>])|;)`);
+    }
+  }
+  return patterns.map(p => new RegExp(p));
 }
+
+function escape(text: string): string { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
 function indent(line: string): number { return line.length - line.trimStart().length; }
 
-/** Whether a line of Go stands in `const (` or `var (`. The chunk can begin after that line. */
-function groupAt(code: string[], line: number): boolean {
-  while (--line >= 0) if (/^\S/.test(code[line])) return /^(?:const|var) \($/.test(code[line].trimEnd());
-  return true;
+/** Whether a line stands in `const (`, `var (` or `companion object {`. The chunk can begin after that line. */
+function inGroup(code: string[], line: number): boolean {
+  const deep = indent(code[line]);
+  while (--line >= 0) if (code[line].trim() && indent(code[line]) < deep) return /^(?:const|var) \($|\bcompanion object\b[^}]*\{$/.test(code[line].trim());
+  return deep > 0;
 }

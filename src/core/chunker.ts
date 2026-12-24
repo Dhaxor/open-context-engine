@@ -16,6 +16,9 @@ const BOUNDARY_PATTERNS = [
   /^module\s+/,
 ];
 
+/** The most that the packer can show whole of 80 lines, which it numbers (see maxFileChars there). */
+const MAX_PART_CHARS = 7_000;
+
 /** Cuts `lines` into parts of at most `max` characters: between lines, and
  *  within a line that is longer than that by itself. */
 export function splitByChars(lines: string[], startLine: number, max: number): { lines: string[]; start: number; end: number }[] {
@@ -61,7 +64,7 @@ export class CodeChunker {
     for (const [start, end] of spans) {
       const body = lines.slice(start - 1, end);
       if (!body.length) continue;
-      for (const sub of splitByChars(body, start, this.maxChunkChars)) {
+      for (const sub of splitByChars(body, start, Math.min(MAX_PART_CHARS, this.maxChunkChars))) {
         const chunk = this.mk(file, sub.lines, sub.start, sub.end);
         // Two parts of one long line can be the same text, which is stored once.
         if (!ids.has(chunk.id)) chunks.push(chunk);
