@@ -58,8 +58,10 @@ export interface LoadedFileConfig {
    * then make no request at all: the provider's default address would send a
    * team's code around the proxy it chose. `keyGiven`: a key was typed for
    * this command, so also a server that normally gets none would receive one.
+   * Without `provider` it returns nothing, and only throws when an embedding
+   * address says neither by name nor by model whose it is.
    */
-  baseUrl(section: Section, provider: string, keyGiven?: boolean): string | undefined;
+  baseUrl(section: Section, provider?: string, keyGiven?: boolean): string | undefined;
   /** The model the files give for this provider, or for the one they name. */
   model(section: Section, provider?: string): string | undefined;
   /** Whether the provider in effect was named by the project, not the user. */
@@ -178,7 +180,7 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
     return { own: suits(ownFor) ? own : undefined, theirs: suits(theirNames.length ? theirNames : ownFor) ? theirs : undefined };
   };
 
-  const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
+  const baseUrl = (section: Section, provider?: string, keyGiven = false): string | undefined => {
     if (section === "embedding" && (provider === "local" || provider === "none")) return undefined;
     const { own, theirs } = partsFor(section, provider);
     // An address without a provider next to it: neither use it for this one
@@ -187,11 +189,14 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
       for (const [file, part] of [[userFile, user?.embedding], [projectFile, project?.embedding]] as const) {
         if (!part?.baseUrl || part.provider) continue;
         const names = [part, user?.embedding].map(p => providersOf(section, p)).find(n => n.length);
-        if (!names?.includes(plain(provider))) {
-          throw new Error(`${file}: embedding.baseUrl does not say which provider it is for, and your key and code would go there. Nothing was sent.\nIf it is for ${provider}, add "provider": ${JSON.stringify(provider)} next to it. Otherwise add the provider it is for.`);
+        if (provider ? !names?.includes(plain(provider)) : !names) {
+          throw new Error(`${file}: embedding.baseUrl does not say which provider it is for, and your key and code would go there. Nothing was sent.\n${provider
+            ? `If it is for ${provider}, add "provider": ${JSON.stringify(provider)} next to it. Otherwise add the provider it is for.`
+            : 'Add the provider next to it: "provider": "openai", "ollama" or "voyage". Use "openai" for other servers with OpenAI\'s API.'}`);
         }
       }
     }
+    if (!provider) return undefined;
     if (!theirs?.baseUrl) return own?.baseUrl || undefined;
     const url = canonicalUrl(theirs.baseUrl);
     if (!url) throw new Error(`${projectFile}: ${section}.baseUrl is not an http(s) address: ${printable(theirs.baseUrl)}. Nothing was sent.`);

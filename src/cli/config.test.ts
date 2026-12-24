@@ -274,6 +274,57 @@ describe("choosing the embedding provider", () => {
     expect(index({ provider: "voyage", apiKey: "k" }).embedding).toMatchObject({ model: "voyage-code-3", dimension: 1024 });
   });
 
+  describe("with an address in the config file that does not say whose it is", () => {
+    const save = (embedding: object) => {
+      fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });
+      fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({ embedding }));
+    };
+    const baseUrl = "http://127.0.0.1:18431";
+    const question = /config\.json: embedding\.baseUrl does not say which provider[^]*"openai", "ollama" or "voyage"/;
+
+    it.each([true, false])("asks for the provider instead of a guess (local embeddings installed: %s)", (installed) => {
+      __setTransformersInstalledForTests(installed);
+      for (const lone of [{ baseUrl }, { model: "bge-m3", baseUrl }]) {
+        save(lone);
+        for (const resolve of [read, index]) expect(() => resolve(), JSON.stringify(lone)).toThrow(question);
+      }
+      save({ baseUrl });
+      expect(() => index({ model: "bge-m3" })).toThrow(question);
+    });
+
+    it("goes on when somebody chose a provider that has no address", () => {
+      save({ baseUrl });
+      for (const provider of ["none", "local"]) {
+        expect(index({ provider }).embedding.provider).toBe(provider);
+        process.env.OCE_EMBEDDING_PROVIDER = provider;
+        expect(index().embedding.provider).toBe(provider);
+        delete process.env.OCE_EMBEDDING_PROVIDER;
+      }
+      expect(index({ model: "all-MiniLM-L6-v2" }).embedding.provider).toBe("local");
+      save({ provider: "none", baseUrl });
+      expect(index().embedding.provider).toBe("none");
+    });
+
+    it.each<[string, SqliteStoreOptions, number?]>([
+      ["keyword search", { keywordOnly: "fallback" }],
+      ["local embeddings", { embeddingModel: "local:Xenova/all-MiniLM-L6-v2" }, 384],
+    ])("reads an index made with %s, and asks before it is built again", async (_, made, dimension) => {
+      await indexed(made, dimension);
+      save({ baseUrl });
+      const said: string[] = [];
+      expect(resolveConfig({ workspace: dir }, ioWith(said)).embedding.provider).toBe(made.keywordOnly ? "none" : "local");
+      expect(said.join("")).toMatch(question);
+      expect(() => index()).toThrow(question);
+      expect(resolveConfig({ workspace: dir }, ioWith([]), { requireCreds: false, mayRebuild: true }).embedding.provider).toBe("local");
+    });
+
+    it("keeps to the keyword search that the user chose for the index", async () => {
+      await indexed({ keywordOnly: "explicit" });
+      save({ baseUrl });
+      expect(index()).toMatchObject({ keywordOnly: "explicit", embedding: { provider: "none" } });
+    });
+  });
+
   it("takes the provider from a model named on its own", () => {
     expect(index({ model: "voyage-code-3", apiKey: "k" }).embedding.provider).toBe("voyage");
     expect(index({ model: "Xenova/all-MiniLM-L6-v2" }).embedding).toMatchObject({ provider: "local", dimension: 384 });

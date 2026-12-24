@@ -70,6 +70,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   let modelKey: string | undefined = opts.model || fileModel("embedding", named);
   const chosen: string | undefined = named
     || (modelKey && (recorded?.model === modelKey ? recorded.provider : findEmbeddingModel(modelKey)?.provider ?? "local"));
+  const guessed = !named && !(modelKey && findEmbeddingModel(modelKey));
 
   const kept = chosen || !recorded ? null : recordedChoice(recorded, opts, o);
   if (!chosen && !kept && o.requireCreds !== false && recorded?.populated && recorded.hasVectors && recorded.dimension !== findEmbeddingModel(DEFAULT_MODEL_FOR_PROVIDER.local)?.dimension) {
@@ -113,6 +114,16 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || urlFromFile() || "http://localhost:11434"; }
+  else if (guessed) {
+    // Neither of these two uses an address, so one that does not say whose it
+    // is would be dropped without a word. Only an index that is used as it was
+    // built goes on: to read it, or because the user chose keyword search.
+    const asBuilt = (kept ?? recorded)?.provider === provider && (!o.mayRebuild || (kept?.keywordOnly === "explicit" && !kept.keywordOnlyAssumed));
+    try { fileBaseUrl("embedding"); } catch (err: any) {
+      if (o.requireCreds !== false && !asBuilt) throw err;
+      io.diagnosticsFor(opts).warn(`⚠ config: ${err.message}`);
+    }
+  }
   const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
   const config: OpenContextConfig = {
     workspaceRoot: workspace,

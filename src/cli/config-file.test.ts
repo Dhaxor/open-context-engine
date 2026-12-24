@@ -216,6 +216,17 @@ describe("where a file may send the key and the code", () => {
     expect(["local", "none"].map(p => baseUrl("embedding", p))).toEqual([undefined, undefined]);
   });
 
+  it("says which providers have an address when nobody named one", () => {
+    const check = (embedding: object) => {
+      user({ embedding });
+      return loadFileConfig(ws, { userDir, env: {} }).baseUrl("embedding");
+    };
+    for (const lone of [{ baseUrl: proxy }, { model: "bge-m3", baseUrl: proxy }]) {
+      expect(() => check(lone)).toThrow(/does not say which provider.*Nothing was sent.*"openai", "ollama" or "voyage"/s);
+    }
+    for (const clear of [{}, { model: "bge-m3" }, { model: "nomic-embed-text", baseUrl: proxy }, { provider: "none", baseUrl: proxy }]) expect(check(clear)).toBeUndefined();
+  });
+
   it("does not let an empty provider in the project hide the user's, or another spelling look like a choice", () => {
     user({ llm: { provider: "ollama" } });
     for (const provider of ["", " ", null, "Ollama"]) {

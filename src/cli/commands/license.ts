@@ -111,7 +111,8 @@ export function registerMiscCommands(program: import("commander").Command, io: C
     .option("--global", "Save the choice for every project (~/.open-context/config.json) instead of this folder")
     .option("--json", "Emit the detected state as JSON")
     .action(async (opts: any, command: import("commander").Command) => {
-      const { PROVIDER_PRESETS, findPreset, freePresets, keyFor, probeOllama } = await import("../../agent/presets");
+      const { PROVIDER_PRESETS, findPreset, freePresets, keyFor } = await import("../../agent/presets");
+      const { probeOllama } = await import("../../core/ollama");
       if (opts.global && command.getOptionValueSource("workspace") === "cli") {
         io.fatal("--global saves for every project and -w for one. Use one of them.");
       }
@@ -134,7 +135,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
         if (!opts.provider) return;
       }
 
-      const ollama = await probeOllama(process.env.OLLAMA_BASE_URL || undefined);
+      const ollama = await probeOllama();
       const detected = PROVIDER_PRESETS
         .map(p => ({ preset: p, key: keyFor(p) }))
         .filter(d => d.key || (d.preset.id === "ollama" && ollama.up));
