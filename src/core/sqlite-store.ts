@@ -145,6 +145,9 @@ interface ChunkRow {
 // gained column weights. Bumping forces the index rebuild both need.
 const SCHEMA_VERSION = "3";
 
+/** Why an index is stale that has fewer vectors than chunks. */
+export const LOST_VECTORS = "index has lost its vectors";
+
 /** BM25 column weights for (path, symbol, content).
  *
  * Content is the noisiest channel: "chunks" appears hundreds of times in
@@ -155,6 +158,8 @@ const BM25_WEIGHTS = "5.0, 6.0, 1.0";
 
 export class SqliteStore {
   private db!: BetterSqlite3Database;
+  /** kind() when this process opened the index. */
+  private openedKind?: string;
   private storeDir: string;
   private dbPath: string;
   private expectedDim: number;
@@ -430,7 +435,9 @@ export class SqliteStore {
     const storedModel = this.getMeta("embedding_model");
     const model = this.opts.embeddingModel;
     const modelChanged = this._vectorAvailable && storedModel != null && model != null && storedModel !== model;
-    const vectorsLost = this.hasLostVectors();
+    // In one transaction: a run in another process stores chunks and vectors
+    // between two counts, and a healthy index would look damaged.
+    const vectorsLost = this.db.transaction(() => this.hasLostVectors())();
     const needsReindex = dimChanged || schemaChanged || modelChanged || vectorsLost;
     if (needsReindex && !this.opts.readOnly) {
       // The vector/FTS layout or embedding space changed — drop the derived
@@ -473,7 +480,7 @@ export class SqliteStore {
           ? `embedding model changed from ${storedModel} to ${model}`
           : schemaChanged
             ? `store schema upgraded from v${storedSchema} to v${SCHEMA_VERSION}`
-            : "index has lost its vectors";
+            : LOST_VECTORS;
       if (this.opts.readOnly) {
         // Report the mismatch and leave the data alone. Stamping the new meta
         // here would be worse than the wipe: it would claim the store matches
@@ -493,6 +500,7 @@ export class SqliteStore {
     this.setMeta("vector_state", this._vectorAvailable ? "vec" : "fts-only");
     if (this._vectorAvailable) this.setMeta("embedding_dimension", String(this.expectedDim));
     if (this._vectorAvailable && model != null) this.setMeta("embedding_model", model);
+    this.openedKind = this.kind();
   }
 
   private prepareStatements(): void {
@@ -593,30 +601,48 @@ export class SqliteStore {
     this.insertFtsStmt.run(rowid, chunk.path, symbolText, chunk.contents);
   }
 
+  /** What kind of index is in the file. */
+  private kind(): string {
+    const state = this.getMeta("vector_state");
+    return state === "fts-only" ? state : JSON.stringify([state, this.getMeta("embedding_model"), this.getMeta("embedding_dimension")]);
+  }
+
+  /**
+   * Store what a run found, unless the index is of another kind by now:
+   * pull-index writes into the open file, and so does "oce index" on Windows. A
+   * chunk without a vector, for example, would make the next open discard the
+   * whole index as damaged. Immediate, because a transaction that begins by
+   * reading fails at once when another process writes, instead of waiting.
+   */
+  private write<T>(change: () => T): T {
+    return this.db.transaction(() => {
+      if (this.kind() !== this.openedKind) {
+        throw new Error("The index was replaced by another process, such as oce pull-index. Nothing was written. Restart this one to use the new index.");
+      }
+      return change();
+    }).immediate();
+  }
+
   addBatch(chunks: Chunk[]): void {
-    const tx = this.db.transaction((items: Chunk[]) => {
-      for (const c of items) this.add(c);
-    });
-    tx(chunks);
+    this.write(() => { for (const c of chunks) this.add(c); });
   }
 
   removeByPath(filePath: string): number {
-    const rows = this.deleteByPathStmt.all(filePath) as { rowid: number }[];
-    if (!rows.length) return 0;
-    const tx = this.db.transaction((items: { rowid: number }[]) => {
-      for (const r of items) {
+    if (!this.deleteByPathStmt.get(filePath)) return 0;
+    return this.write(() => {
+      const rows = this.deleteByPathStmt.all(filePath) as { rowid: number }[];
+      for (const r of rows) {
         if (this._vectorAvailable) this.deleteVecStmt!.run(BigInt(r.rowid));
         this.deleteFtsStmt.run(BigInt(r.rowid));
       }
       this.db.prepare("DELETE FROM chunks WHERE path = ?").run(filePath);
       this.deleteFileStmt.run(filePath);
+      return rows.length;
     });
-    tx(rows);
-    return rows.length;
   }
 
   upsertFile(filePath: string, hash: string): void {
-    this.upsertFileStmt.run(filePath, hash, Date.now());
+    this.write(() => { this.upsertFileStmt.run(filePath, hash, Date.now()); });
   }
 
   getFileHashes(): Map<string, string> {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -365,6 +365,27 @@ describe("SqliteStore read-only opens never destroy the index", () => {
     await reader.initialize();
     expect(reader.getStaleReason()).toContain("lost its vectors");
     reader.close();
+  });
+
+  it("does not take an index for damaged that another process adds to while it is counted", async () => {
+    const dir = await seeded(4);
+    const indexing = new SqliteStore(dir, 4);
+    await indexing.initialize();
+    const count = SqliteStore.prototype.getChunkCount;
+    let added = 0;
+    const spy = vi.spyOn(SqliteStore.prototype, "getChunkCount").mockImplementation(function (this: SqliteStore) {
+      // The vectors have been counted and the chunks have not.
+      if (!added++) indexing.addBatch([makeChunk("beta", { vector: makeVec(2, 4) })]);
+      return count.call(this);
+    });
+    const opened = new SqliteStore(dir, 4);
+    await opened.initialize();
+    spy.mockRestore();
+    expect(added).toBeGreaterThan(0);
+    expect(opened.getChunkCount()).toBe(2);
+    expect(opened.vectorSearch(makeVec(2, 4), 5)).toHaveLength(2);
+    opened.close();
+    indexing.close();
   });
 
   it("still rebuilds on a normal (writable) open", async () => {
