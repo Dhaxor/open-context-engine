@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChildProcess, spawn } from "child_process";
 import { once } from "events";
+import { createRequire } from "module";
 import * as fs from "fs";
 import * as http from "http";
 import * as os from "os";
@@ -48,6 +49,18 @@ describe("a run noted in the index", () => {
     expect(() => one.startRun()).toThrow(IndexBusyError);
     two.close();
     one.startRun();
+  });
+
+  it("says at the second try what the index lacks when it was locked at the first", async () => {
+    const s = await store();
+    s.startRun();
+    (s as any).db.pragma("busy_timeout = 1");
+    const other = new (createRequire(__filename)("better-sqlite3"))(s.getDbPath());
+    other.exec("BEGIN IMMEDIATE");
+    expect(() => s.setLacking(true)).toThrow();
+    other.close();
+    s.setLacking(true);
+    expect(JSON.parse(s.getMetaValue("index_run")!)).toMatchObject({ lacks: true });
   });
 
   it("is over when its process is gone, or has not been heard of for a while", async () => {

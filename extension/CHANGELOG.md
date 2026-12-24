@@ -48,12 +48,13 @@
   window. An index for other embedding settings is left as it is, also after a
   reload. Search then uses keywords until you run **Open Context: Index
   Workspace** or choose another embedding provider or model, or until
-  `oce index` builds an index for yours again. While `oce index` is still at work, its index is not
-  replaced: a message asks you to run **Open Context: Index Workspace** when it
-  has finished. To search the new index, choose the provider and the model it
-  was built with, in any order. This works in a folder that you have opened with
-  this version before. The first time, an index that `oce index` made for other
-  settings is still replaced if your embedding provider works.
+  `oce index` builds an index for yours again. While `oce index` is still at
+  work, its index is not replaced: a message asks you to run **Open Context:
+  Index Workspace** when it has finished. To search the new index, choose the
+  provider and the model it was built with, in any order. This works in a folder
+  that you have opened with this version before. The first time, an index that
+  `oce index` made for other settings is still replaced if your embedding
+  provider works.
 - **Code between functions can be found**, such as constants and class fields. An
   index that 0.9.0 made with embeddings gets it when you run **Open Context:
   Index Workspace**, which embeds every file again.

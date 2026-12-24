@@ -583,9 +583,11 @@ export class SqliteStore {
   /** Whether the index lacks something that our run has not stored yet. A run
    *  that ends early while it does not leaves the index as good as it was. */
   setLacking(lacks: boolean): void {
-    if (!this.run || this.run.lacks === lacks) return;
-    this.run.lacks = lacks;
-    this.write(() => this.note(false));
+    const run = this.run;
+    if (!run || run.lacks === lacks) return;
+    run.lacks = lacks;
+    try { this.write(() => this.note(false)); }
+    catch (err) { run.lacks = !lacks; throw err; } // the caller tries again
   }
 
   /** Begin a run over the whole workspace. Throws IndexBusyError while another
