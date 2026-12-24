@@ -198,16 +198,20 @@ function extractTypeScriptEdges(filePath: string, contents: string): ExtractionR
     }
   }
 
-  // Function/method calls (high-confidence: known imports being called)
-  const importedSymbols = new Set(edges.filter(e => e.kind === "imports" && e.sourceSymbol).map(e => e.sourceSymbol!));
+  // Function/method calls (high-confidence: known imports being called). The
+  // first import of a name wins. Indexed by name because a search through the
+  // edges for every call is quadratic in a file with many imports.
+  const importBySymbol = new Map<string, GraphEdge>();
+  for (const edge of edges) {
+    if (edge.kind === "imports" && edge.sourceSymbol && !importBySymbol.has(edge.sourceSymbol)) {
+      importBySymbol.set(edge.sourceSymbol, edge);
+    }
+  }
   const callPattern = /\b([A-Za-z_]\w*)\s*\(/g;
   for (const match of contents.matchAll(callPattern)) {
-    const callee = match[1];
-    if (importedSymbols.has(callee)) {
-      const importEdge = edges.find(e => e.kind === "imports" && e.sourceSymbol === callee);
-      if (importEdge) {
-        edges.push({ sourcePath: filePath, sourceSymbol: undefined, targetPath: importEdge.targetPath, targetSymbol: importEdge.targetSymbol, kind: "calls", confidence: 0.7 });
-      }
+    const importEdge = importBySymbol.get(match[1]);
+    if (importEdge) {
+      edges.push({ sourcePath: filePath, sourceSymbol: undefined, targetPath: importEdge.targetPath, targetSymbol: importEdge.targetSymbol, kind: "calls", confidence: 0.7 });
     }
   }
 

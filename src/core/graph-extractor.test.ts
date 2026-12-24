@@ -77,6 +77,12 @@ describe("extractEdgesFromSource", () => {
       expect(calls[0].targetSymbol).toBe("createUser");
     });
 
+    it("links a call to the first import of that name", () => {
+      const code = `import { run } from "./a";\nimport { run } from "./b";\nrun();\nrun();`;
+      const { edges } = extractEdgesFromSource("src/main.ts", code, "typescript");
+      expect(edges.filter(e => e.kind === "calls").map(e => e.targetPath)).toEqual(["src/a", "src/a"]);
+    });
+
     it("ignores non-relative imports", () => {
       const code = `import express from "express";\nimport { readFile } from "fs";`;
       const { edges } = extractEdgesFromSource("src/app.ts", code, "typescript");
@@ -240,6 +246,13 @@ describe("extractEdgesFromSource", () => {
     ];
     it.each(rows)("%s (%s)", (_name, language, build) => {
       expectLinearTime(language, build);
+    });
+
+    it("many imported names, each called (typescript)", () => {
+      expectLinearTime("typescript", size => {
+        const names = Array.from({ length: size / 8 }, (_, i) => `f${i}`);
+        return `import {${names}} from "./x";\n${names.map(n => `${n}();`).join("")}`;
+      });
     });
   });
 
