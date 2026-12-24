@@ -78,7 +78,9 @@ jobs:
             --baseline eval/minilm.baseline.json 2>&1 | tee "$RUNNER_TEMP/repo-hybrid.txt"
       - name: Flask gold set — keyword-only
         run: |
-          curl -sL https://github.com/pallets/flask/archive/refs/tags/3.1.2.tar.gz | tar xz
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/flask.tar.gz" \
+            https://github.com/pallets/flask/archive/refs/tags/3.1.2.tar.gz
+          tar xzf "$RUNNER_TEMP/flask.tar.gz"
           # Absolute -w keeps the eval independent of the runner's cwd.
           node dist/cli/index.js eval -w "$PWD/flask-3.1.2" -p none --store-path "$RUNNER_TEMP/flask-kw" \
             --cases eval/external/flask.eval.json \
@@ -90,7 +92,9 @@ jobs:
             --baseline eval/external/flask.minilm.baseline.json 2>&1 | tee "$RUNNER_TEMP/flask-hybrid.txt"
       - name: Gin gold set — keyword-only
         run: |
-          curl -sL https://github.com/gin-gonic/gin/archive/refs/tags/v1.10.0.tar.gz | tar xz
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/gin.tar.gz" \
+            https://github.com/gin-gonic/gin/archive/refs/tags/v1.10.0.tar.gz
+          tar xzf "$RUNNER_TEMP/gin.tar.gz"
           node dist/cli/index.js eval -w "$PWD/gin-1.10.0" -p none --store-path "$RUNNER_TEMP/gin-kw" \
             --cases eval/external/gin.eval.json \
             --baseline eval/external/gin.baseline.json 2>&1 | tee "$RUNNER_TEMP/gin-kw.txt"
@@ -105,7 +109,7 @@ jobs:
           {
             echo "## Nightly retrieval eval"
             for f in "$RUNNER_TEMP"/repo-kw.txt "$RUNNER_TEMP"/repo-hybrid.txt "$RUNNER_TEMP"/flask-kw.txt "$RUNNER_TEMP"/flask-hybrid.txt "$RUNNER_TEMP"/gin-kw.txt "$RUNNER_TEMP"/gin-hybrid.txt; do
-              [ -f "$f" ] && { echo '```'; cat "$f"; echo '```'; }
+              if [ -f "$f" ]; then echo '```'; cat "$f"; echo '```'; fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
