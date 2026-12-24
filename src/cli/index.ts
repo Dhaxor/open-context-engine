@@ -4,6 +4,7 @@ import { Command } from "commander";
 import { packageVersion } from "../version";
 import { createCliIo, CliFatalError, CliIo, stopOnClosedPipe } from "./io";
 import { checkWorkspaces } from "./workspace";
+import { failInitialize } from "../mcp/startup-error";
 import { registerIndexingCommands } from "./commands/indexing";
 import { registerSearchCommands } from "./commands/search";
 import { registerAgentCommands } from "./commands/agent";
@@ -41,7 +42,7 @@ export function buildProgram(io: CliIo = createCliIo()): import("commander").Com
 // call buildProgram().parseAsync() with their own io and never get killed.
 if (require.main === module) {
   stopOnClosedPipe();
-  buildProgram().parseAsync().catch((err: any) => {
+  buildProgram().parseAsync().catch(async (err: any) => {
     // Every action is async. `parse()` left their rejections unhandled, so a
     // misconfiguration surfaced as a raw Node stack trace — the first thing a
     // new user saw. Print the message; keep the stack for OCE_DEBUG.
@@ -50,6 +51,8 @@ if (require.main === module) {
       human.error(String(err?.message ?? err));
       if (process.env.OCE_DEBUG && err?.stack) process.stderr.write(`${err.stack}\n`);
     }
+    const [command, ...rest] = process.argv.slice(2);
+    if (command === "mcp" && rest[0] !== "install" && !rest.includes("--http")) await failInitialize(String(err?.message ?? err));
     process.exit(1);
   });
 }

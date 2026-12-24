@@ -29,8 +29,9 @@ function finish(problem) {
   process.exit(problem ? 1 : 0);
 }
 let lastAnswer = "(none)";
+let leaving = false;
 server.on("error", (e) => finish(`could not start '${command}': ${e.message}`));
-server.on("exit", (code) => finish(`the server stopped with exit code ${code}`));
+server.on("exit", (code) => finish(leaving && code === 0 ? "" : `the server stopped with exit code ${code}`));
 setTimeout(() => finish(`no usable answer within ${TIME_LIMIT_MS / 1000} s. Last answer:\n${lastAnswer}`), TIME_LIMIT_MS);
 
 const waiting = new Map();
@@ -62,4 +63,8 @@ for (;;) {
 const status = JSON.parse(await callTool("index-status"));
 if (status.failedFiles !== 0) finish(`index-status reports failed files: ${JSON.stringify(status)}`);
 console.log(`${tools.length} tools; codebase-retrieval finds ${expected}; ${status.searchMode}, no failed files`);
-finish();
+
+// A client stops a stdio server by closing its input.
+leaving = true;
+server.stdin.end();
+setTimeout(() => finish("the server kept running after its client had gone"), 15_000);

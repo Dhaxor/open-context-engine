@@ -424,6 +424,32 @@ function semanticUpgrade(config: OpenContextConfig): EmbeddingProvider | null {
   return config.embedder ?? createEmbeddingProvider(config.embedding);
 }
 
+/**
+ * Calls `done` when the client has closed our stdin, which is how it stops a
+ * stdio server, and has its answers. Without this every closed editor window
+ * leaves a server behind that watches the workspace.
+ */
+function whenClientLeaves(transport: StdioServerTransport, done: () => void): void {
+  const unanswered = new Set<string | number>();
+  let left = false;
+  const receive = transport.onmessage;
+  transport.onmessage = (message) => {
+    if ("method" in message && "id" in message) unanswered.add(message.id);
+    receive?.(message);
+  };
+  const send = transport.send.bind(transport);
+  transport.send = async (message) => {
+    await send(message);
+    if (!("method" in message) && message.id !== undefined) unanswered.delete(message.id);
+    if (left && !unanswered.size) done();
+  };
+  process.stdin.once("end", () => {
+    left = true;
+    if (!unanswered.size) done();
+    else setTimeout(done, 10_000).unref(); // a cancelled request gets no answer
+  });
+}
+
 export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServerOptions = {}): Promise<void> {
   const diagnostics = createMcpStderrDiagnostics();
   const upgrade = semanticUpgrade(config);
@@ -448,14 +474,27 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
 
   const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote };
 
+  let httpServer: http.Server | null = null;
+  let watcher: FileWatcher | null = null;
+  let closed = false;
+  const shutdown = async () => {
+    if (closed) return;
+    closed = true;
+    try { await watcher?.stop(); } catch {}
+    try { httpServer?.close(); } catch {}
+    ctx.close();
+    process.exit(0);
+  };
+
   // Connect before indexing so the MCP initialize handshake isn't blocked by a
   // potentially slow first index. stdout is the protocol channel — all logs go to stderr.
-  let httpServer: http.Server | null = null;
   if (opts.http) {
     httpServer = await startHttpServer(() => createMCPServer(current, serverOpts), opts.http, diagnostics);
   } else {
     const server = await createMCPServer(current, serverOpts);
-    await server.connect(new StdioServerTransport());
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    whenClientLeaves(transport, () => void shutdown());
   }
 
   // Mode is known as soon as the store opened — warn now, not only after a
@@ -469,16 +508,6 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
     }
   }
 
-  let watcher: FileWatcher | null = null;
-  let closed = false;
-  const shutdown = async () => {
-    if (closed) return;
-    closed = true;
-    try { await watcher?.stop(); } catch {}
-    try { httpServer?.close(); } catch {}
-    ctx.close();
-    process.exit(0);
-  };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
