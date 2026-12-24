@@ -209,7 +209,8 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private baseUrl: string; private model: string; private dimension: number; private batchSize: number;
 
   constructor(config: EmbeddingConfig) {
-    this.baseUrl = (config.baseUrl || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
+    // Chat needs the address with /v1, so many people have it set that way.
+    this.baseUrl = (config.baseUrl || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/+$/, "").replace(/\/v1$/, "");
     this.model = config.model || "nomic-embed-text";
     this.dimension = config.dimension ?? 768;
     this.batchSize = config.batchSize || 64;
@@ -279,9 +280,9 @@ export function transformersInstall(packageRoot = path.resolve(__dirname, "..", 
   // Not installed from npm: a checkout, or the VS Code extension's bundle.
   if (at < 0) return { command: `npm install ${TRANSFORMERS_PKG}`, oce: "oce" };
   const root = path.resolve(packageRoot.slice(0, at));
-  // npx keeps the packages of each command line in a folder of their own, so
-  // nothing installed later reaches this one. A global install does last.
-  if (root.split(path.sep).includes("_npx")) return { command: `npm install -g @dhaxor/open-context ${TRANSFORMERS_PKG}`, oce: "oce" };
+  // npx, bunx and pnpm dlx keep the packages of each command line in a folder of
+  // their own, so nothing installed later reaches this one. A global install lasts.
+  if (/[\\/](?:_npx|bunx-[^\\/]+|dlx)[\\/]/.test(root + path.sep)) return { command: `npm install -g @dhaxor/open-context ${TRANSFORMERS_PKG}`, oce: "oce" };
   // pnpm 11 does the same with each global package, in its store. A comma puts
   // two together. PowerShell needs the quotes.
   if (/[\\/]links[\\/]@dhaxor[\\/]open-context[\\/]/.test(root)) return { command: `pnpm add -g "@dhaxor/open-context,${TRANSFORMERS_PKG}"`, oce: "oce" };
@@ -296,7 +297,11 @@ export function transformersInstall(packageRoot = path.resolve(__dirname, "..", 
   if (/[\\/]yarn[\\/](data[\\/])?global$/i.test(root)) return { command: `yarn global add ${TRANSFORMERS_PKG}`, oce: "oce" };
   // A project has a package.json beside node_modules; npm's global folder has none.
   if (!fs.existsSync(path.join(root, "package.json"))) return { command: `npm install -g ${TRANSFORMERS_PKG}`, oce: "oce" };
-  return { command: root === process.cwd() ? `npm install ${TRANSFORMERS_PKG}` : `npm install --prefix "${root}" ${TRANSFORMERS_PKG}`, oce: "npx oce" };
+  const here = root === process.cwd();
+  const has = (lock: string) => fs.existsSync(path.join(root, lock));
+  if (has("bun.lock") || has("bun.lockb")) return { command: `bun add ${here ? "" : `--cwd "${root}" `}${TRANSFORMERS_PKG}`, oce: "npx oce" };
+  if (has("yarn.lock")) return { command: `yarn ${here ? "" : `--cwd "${root}" `}add ${TRANSFORMERS_PKG}`, oce: "npx oce" };
+  return { command: `npm install ${here ? "" : `--prefix "${root}" `}${TRANSFORMERS_PKG}`, oce: "npx oce" };
 }
 
 /** Room the package takes with its dependencies. onnxruntime-node adds CUDA

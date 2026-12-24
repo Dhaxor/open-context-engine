@@ -141,6 +141,53 @@ describe("where a file may send the key and the code", () => {
     expect(loadFileConfig(ws, { userDir }).warnings.join()).toMatch(/llm\.provider must be a name/);
   });
 
+  it("uses an address saved without a provider for a server like OpenAI's too", () => {
+    user({ llm: { model: "m", baseUrl: proxy } });
+    for (const theirs of [{}, { llm: { provider: "custom" } }]) {
+      project(theirs);
+      const { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+      expect([baseUrl("llm", "custom"), model("llm", "custom")]).toEqual([proxy, "m"]);
+    }
+  });
+
+  it("finds what `oce setup -p groq` saved when -p groq is typed", () => {
+    user({ llm: { provider: "custom", model: "llama-3.3-70b-versatile", baseUrl: "https://api.groq.com/openai/v1" } });
+    const { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+    for (const name of ["groq", "Groq", "custom"]) expect([baseUrl("llm", name), model("llm", name)]).toEqual(["https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"]);
+    expect(model("llm", "openrouter")).toBeUndefined();
+  });
+
+  it("takes the provider of an embedding model when the file names none", () => {
+    user({ embedding: { model: "text-embedding-3-small", baseUrl: proxy } });
+    for (const provider of [undefined, "openai", "voyage"]) {
+      project({ embedding: { provider } });
+      const { baseUrl, model } = loadFileConfig(ws, { userDir, env: {} });
+      expect([baseUrl("embedding", "openai"), model("embedding", "openai")]).toEqual([proxy, "text-embedding-3-small"]);
+      for (const other of ["voyage", "ollama"]) expect([baseUrl("embedding", other), model("embedding", other)]).toEqual([undefined, undefined]);
+    }
+  });
+
+  it("asks which provider a lone embedding address is for, and sends nothing", () => {
+    user({ embedding: { baseUrl: proxy } });
+    project({ embedding: { provider: "voyage" } });
+    const { baseUrl } = loadFileConfig(ws, { userDir, env: {} });
+    expect(() => baseUrl("embedding", "voyage")).toThrow(/does not say which provider.*Nothing was sent.*"provider": "voyage"/s);
+    expect(["local", "none"].map(p => baseUrl("embedding", p))).toEqual([undefined, undefined]);
+  });
+
+  it("does not let an empty provider in the project hide the user's, or another spelling look like a choice", () => {
+    user({ llm: { provider: "ollama" } });
+    for (const provider of ["", " ", null, "Ollama"]) {
+      project({ llm: { provider } });
+      const file = loadFileConfig(ws, { userDir, env: {} });
+      expect(file.config.llm?.provider?.toLowerCase()).toBe("ollama");
+      expect(file.projectChose("llm")).toBe(false);
+      expect(file.warnings).toEqual([]);
+    }
+    project({ llm: { provider: "custom" } });
+    expect(loadFileConfig(ws, { userDir, env: {} }).projectChose("llm")).toBe(true);
+  });
+
   it("accepts the address the user already has for that provider", () => {
     user({ llm: { provider: "openai", baseUrl: proxy } });
     project({ llm: { provider: "openai", baseUrl: `${proxy}/` } });

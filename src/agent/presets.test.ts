@@ -92,6 +92,8 @@ describe("resolveProvider", () => {
     expect(resolved.model).toBe("claude-x");
     expect(resolved.preset?.id).toBe("anthropic");
 
+    expect(resolveProvider({ provider: "Custom", baseUrl: "http://127.0.0.1:9999/v1", env: {} as any })).toMatchObject({ provider: "custom", apiKey: "none" });
+    expect(resolveProvider({ provider: "Custom", baseUrl: findPreset("groq")!.baseUrl, env: { GROQ_API_KEY: "gsk" } as any })).toMatchObject({ provider: "custom", apiKey: "gsk" });
     const raw = resolveProvider({ provider: "some-future-thing", env: {} as any });
     expect(raw.provider).toBe("some-future-thing");
     expect(raw.preset).toBeUndefined();

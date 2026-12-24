@@ -114,8 +114,22 @@ describe("transformersInstall", () => {
     expect(transformersInstall(at)).toEqual({ command: `npm install --prefix "${path.join(root, "app")}" @huggingface/transformers`, oce: "npx oce" });
   });
 
-  it("replaces an npx run with a global install, which npx cannot throw away", () => {
-    expect(transformersInstall(installedIn([".npm", "_npx", "1a2b"], true)).command).toBe("npm install -g @dhaxor/open-context @huggingface/transformers");
+  it.each([
+    [[".npm", "_npx", "1a2b"]],
+    [["bunx-1000-@dhaxor", "open-context@latest"]],
+    [["pnpm", "dlx", "8f3a", "19b-2f", "node_modules", ".pnpm", "@dhaxor+open-context@0.9.1"]],
+  ])("replaces a one-off run with a global install, which stays (%s)", parts => {
+    expect(transformersInstall(installedIn(parts, true))).toEqual({ command: "npm install -g @dhaxor/open-context @huggingface/transformers", oce: "oce" });
+  });
+
+  it.each([
+    ["bun.lock", (at: string) => `bun add --cwd "${at}" @huggingface/transformers`],
+    ["bun.lockb", (at: string) => `bun add --cwd "${at}" @huggingface/transformers`],
+    ["yarn.lock", (at: string) => `yarn --cwd "${at}" add @huggingface/transformers`],
+  ])("uses the tool of the project (%s)", (lock, command) => {
+    const at = installedIn(["app"], true);
+    fs.writeFileSync(path.join(root, "app", lock), "");
+    expect(transformersInstall(at)).toEqual({ command: command(path.join(root, "app")), oce: "npx oce" });
   });
 
   it.each([

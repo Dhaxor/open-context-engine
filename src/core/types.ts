@@ -154,6 +154,10 @@ export const EMBEDDING_MODELS: Record<string, { provider: string; model: string;
   // Opt-in for that reason — the default must work on a fresh machine.
   "jina-embeddings-v2-base-code": { provider: "local", model: "Xenova/jina-embeddings-v2-base-code", dimension: 768, maxTokens: 8192, batchSize: 8 },
 };
+/** A model of the list, by its short name or by the full id a store records. */
+export function findEmbeddingModel(name: string): (typeof EMBEDDING_MODELS)[string] | undefined {
+  return Object.hasOwn(EMBEDDING_MODELS, name) ? EMBEDDING_MODELS[name] : Object.values(EMBEDDING_MODELS).find(m => m.model === name);
+}
 /** Default model per provider when the CLI/extension is given only a provider name. */
 export const DEFAULT_MODEL_FOR_PROVIDER: Record<EmbeddingConfig["provider"], string> = {
   voyage: "voyage-code-3",

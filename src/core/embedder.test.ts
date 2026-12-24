@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { chunkTextsByBatchBudget } from "./embedder";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OllamaEmbeddingProvider, chunkTextsByBatchBudget } from "./embedder";
+
+describe("OllamaEmbeddingProvider", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["http://box:11434", "http://box:11434/", "http://box:11434/v1", "http://box:11434/v1/"])("finds the embeddings of the server at %s", async baseUrl => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => { asked.push(url); return new Response(JSON.stringify({ embeddings: [[1, 2]] }), { headers: { "content-type": "application/json" } }); });
+    expect(await new OllamaEmbeddingProvider({ provider: "ollama", model: "m", dimension: 2, baseUrl }).embed(["x"])).toEqual([[1, 2]]);
+    expect(asked).toEqual(["http://box:11434/api/embed"]);
+  });
+});
 
 describe("chunkTextsByBatchBudget", () => {
   it("respects max item count", () => {

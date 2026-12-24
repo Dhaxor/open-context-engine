@@ -1,7 +1,9 @@
 import * as fs from "fs";
 import * as path from "path";
 import { licenseConfigDir } from "../core/license";
+import { findEmbeddingModel } from "../core/types";
 import type { McpServerConfig } from "../agent/mcp-client";
+import { presetForEndpoint } from "../agent/presets";
 import { canonicalUrl, printable, projectMayUse } from "./base-url";
 
 /**
@@ -81,10 +83,9 @@ function readOne(file: string, warnings: string[]): OceFileConfig | null {
     }
     for (const section of ["embedding", "llm"]) {
       const provider = parsed[section]?.provider;
-      if (provider != null && typeof provider !== "string") {
-        warnings.push(`${file}: ${section}.provider must be a name in quotes. It is ignored.`);
-        delete parsed[section].provider;
-      }
+      if (provider != null && typeof provider !== "string") warnings.push(`${file}: ${section}.provider must be a name in quotes. It is ignored.`);
+      // Empty is the same as absent, or it would hide the other file's.
+      if (parsed[section] && (typeof provider !== "string" || !provider.trim())) delete parsed[section].provider;
     }
     return parsed as OceFileConfig;
   } catch (e: any) {
@@ -155,17 +156,34 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
   // A file's model and address belong to the provider it was saved with. With
   // the user's Ollama server in one file and `oce setup -p openai` in the other,
   // the OpenAI key must not go to that server. A project's file that names no
-  // provider goes with the user's; without any, the agent uses OpenAI.
+  // provider goes with the user's.
+  const plain = (name: string) => name.trim().toLowerCase();
+  const providersOf = (section: Section, part: OceFileConfig[Section]): string[] => {
+    if (part?.provider) {
+      // `oce setup -p groq` saves "custom" with Groq's address: both names fit.
+      const preset = plain(part.provider) === "custom" ? presetForEndpoint(part.baseUrl) : undefined;
+      return [plain(part.provider), ...(preset ? [preset.id] : [])];
+    }
+    const known = section === "embedding" && part?.model ? findEmbeddingModel(part.model) : undefined;
+    return known ? [known.provider] : [];
+  };
   const partsFor = (section: Section, provider?: string) => {
     const own = user?.[section];
     const theirs = project?.[section];
-    const ownProvider = own?.provider || (section === "llm" ? "openai" : undefined);
-    const suits = (name?: string) => !name || !provider || name.toLowerCase() === provider.toLowerCase();
-    return { own: suits(ownProvider) ? own : undefined, theirs: suits(theirs?.provider || ownProvider) ? theirs : undefined };
+    const ownNames = providersOf(section, own);
+    // The agent's part without a provider is OpenAI's, or a server like it.
+    const ownFor = ownNames.length || section === "embedding" ? ownNames : ["openai", "custom"];
+    const theirNames = providersOf(section, theirs);
+    const suits = (names: string[]) => !names.length || !provider || names.includes(plain(provider));
+    return { own: suits(ownFor) ? own : undefined, theirs: suits(theirNames.length ? theirNames : ownFor) ? theirs : undefined };
   };
 
   const baseUrl = (section: Section, provider: string, keyGiven = false): string | undefined => {
+    if (section === "embedding" && (provider === "local" || provider === "none")) return undefined;
     const { own, theirs } = partsFor(section, provider);
+    if (section === "embedding" && own?.baseUrl && !providersOf(section, own).length) {
+      throw new Error(`${userFile}: embedding.baseUrl does not say which provider it is for, and your key and code would go there. Nothing was sent.\nIf it is for ${provider}, add "provider": ${JSON.stringify(provider)} next to it.`);
+    }
     if (!theirs?.baseUrl) return own?.baseUrl || undefined;
     const url = canonicalUrl(theirs.baseUrl);
     if (!url) throw new Error(`${projectFile}: ${section}.baseUrl is not an http(s) address: ${printable(theirs.baseUrl)}. Nothing was sent.`);
@@ -193,7 +211,10 @@ export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; 
       const { own, theirs } = partsFor(section, provider || project?.[section]?.provider || user?.[section]?.provider);
       return theirs?.model || own?.model || undefined;
     },
-    projectChose: section => !!project?.[section]?.provider && project[section].provider !== user?.[section]?.provider,
+    projectChose: section => {
+      const [theirs, own] = [project, user].map(f => f?.[section]?.provider);
+      return !!theirs && (!own || plain(theirs) !== plain(own));
+    },
     sources: [...(user ? [userFile] : []), ...(project ? [projectFile] : [])],
     warnings,
   };

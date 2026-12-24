@@ -216,15 +216,14 @@ export function resolveProvider(input: {
   env?: NodeJS.ProcessEnv;
 }): ResolvedProvider {
   const env = input.env ?? process.env;
-  const preset = input.provider === "custom"
-    ? presetForEndpoint(input.baseUrl)
-    : input.provider ? findPreset(input.provider) : undefined;
+  const name = input.provider?.trim().toLowerCase() || undefined;
+  const preset = name === "custom" ? presetForEndpoint(input.baseUrl) : name ? findPreset(name) : undefined;
   if (!preset) {
     // LM Studio, llama.cpp and the like need no key. The client wants some text.
-    const keyless = input.provider?.toLowerCase() === "custom" && isLoopback(input.baseUrl) ? "none" : undefined;
+    const keyless = name === "custom" && isLoopback(input.baseUrl) ? "none" : undefined;
     const apiKey = input.apiKey ?? keyless;
     return {
-      provider: (input.provider ?? "openai") as LLMProvider,
+      provider: (name ?? "openai") as LLMProvider,
       model: input.model ?? input.savedModel ?? findPreset("openai")!.model,
       ...(apiKey ? { apiKey } : {}),
       ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
