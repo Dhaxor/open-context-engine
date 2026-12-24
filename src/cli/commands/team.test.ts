@@ -5,6 +5,8 @@ import * as path from "path";
 import { buildProgram } from "../index";
 import { createCliIo } from "../io";
 import { SqliteStore } from "../../core/sqlite-store";
+import { OllamaEmbeddingProvider } from "../../core/embedder";
+import { pathToFileURL } from "url";
 
 /**
  * push-index and pull-index, in-process against real stores. Everything here
@@ -16,6 +18,7 @@ vi.mock("../../core/license", async (original) => ({ ...(await original<typeof i
 
 let root: string;
 let output: string;
+const exitCode = process.exitCode;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-cli-team-"));
@@ -23,6 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  process.exitCode = exitCode;
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -73,5 +77,52 @@ describe("oce push-index / pull-index", () => {
 
     await run("push-index", artifact, "-w", dir, "--no-index", "-p", "none");
     expect(output).toMatch(/Published index artifact.*1 files/);
+  }, 30_000);
+
+  it("refuses cloud storage addresses instead of making a folder called s3:", async () => {
+    const dir = workspace("lead");
+    vi.spyOn(process, "cwd").mockReturnValue(root);
+    for (const address of ["s3://team/main.db.gz", "gs://team/main.db.gz", "S3://team/main.db.gz"]) {
+      await expect(run("push-index", address, "-w", dir, "-p", "none")).rejects.toThrow(/:\/\/ is not supported\. Create a presigned https URL/);
+      await expect(run("pull-index", address, "-w", dir, "-p", "none")).rejects.toThrow(/presigned https URL/);
+    }
+    expect(fs.existsSync(path.join(dir, ".open-context"))).toBe(false); // refused before indexing
+    expect(fs.existsSync("s3:")).toBe(false);
+  });
+
+  it("takes file:// addresses, and does not mistake a Windows drive for a scheme", async () => {
+    const artifact = path.join(root, "index.db.gz");
+    await run("push-index", pathToFileURL(artifact).href, "-w", workspace("lead"), "-p", "none");
+    expect(fs.existsSync(artifact)).toBe(true);
+    await run("pull-index", pathToFileURL(artifact).href, "-w", workspace("mate"), "-p", "none");
+    expect(output).toMatch(/1 reused/);
+
+    // No such file here, but looked for as a file.
+    for (const drive of ["C:\\team\\main.db.gz", "C:/team/main.db.gz", "C://team/main.db.gz"]) {
+      await expect(run("pull-index", drive, "-w", path.join(root, "mate"), "-p", "none")).rejects.toThrow(/ENOENT/);
+    }
+  }, 30_000);
+
+  it("refuses a folder as the destination before doing the work", async () => {
+    const dir = workspace("lead");
+    await expect(run("push-index", root, "-w", dir, "-p", "none")).rejects.toThrow(/is a folder\. Add a file name/);
+    expect(fs.existsSync(path.join(dir, ".open-context"))).toBe(false);
+  });
+
+  it("says when files failed to embed, and exits non-zero like oce index", async () => {
+    const dir = workspace("lead");
+    // Files are embedded 48 at a time, and one failure fails its whole group:
+    // enough files that the other group succeeds.
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, `a${i}.ts`), `export const a${i} = ${i};\n`);
+    vi.spyOn(OllamaEmbeddingProvider.prototype, "embed").mockImplementation(async (texts) => {
+      if (texts.some(t => t.includes("kappaCounter"))) throw new Error("model crashed");
+      return texts.map(() => new Array(768).fill(0.1));
+    });
+    const artifact = path.join(root, "index.db.gz");
+    await run("push-index", artifact, "-w", dir, "-p", "ollama", "--no-embed-cache");
+    expect(output).toMatch(/⚠ \d+ file\(s\) failed to embed, so the artifact is incomplete/);
+    expect(output).toMatch(/Reason: .*model crashed/);
+    expect(output.indexOf("failed to embed")).toBeLessThan(output.indexOf("Published index artifact"));
+    expect(process.exitCode).toBe(1);
   }, 30_000);
 });

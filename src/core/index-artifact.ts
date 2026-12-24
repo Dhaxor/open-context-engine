@@ -92,10 +92,25 @@ export async function readArtifactManifest(dbFile: string): Promise<IndexArtifac
  * Package a store snapshot (produced by SqliteStore.backupTo) into a gzipped
  * artifact file. The manifest must already be stamped into the snapshot's
  * meta table — OpenContext.exportIndex does both.
+ *
+ * Written beside destFile and renamed over it, so that a full disk or a killed
+ * push leaves the artifact teammates are pulling as it was.
  */
 export async function packArtifact(snapshotDb: string, destFile: string): Promise<void> {
-  await fs.promises.mkdir(path.dirname(path.resolve(destFile)), { recursive: true });
-  await gzipFile(snapshotDb, destFile);
+  // A rename replaces a symlink itself; writing goes to the file it points at.
+  const dest = await fs.promises.realpath(destFile).catch(() => path.resolve(destFile));
+  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  const partial = `${dest}.${process.pid}.tmp`;
+  try {
+    await gzipFile(snapshotDb, partial);
+    // Keep who may read it, which overwriting the file in place did.
+    const old = await fs.promises.stat(dest).catch(() => null);
+    if (old) await fs.promises.chmod(partial, old.mode & 0o777);
+    await fs.promises.rename(partial, dest);
+  } catch (err) {
+    await fs.promises.rm(partial, { force: true });
+    throw err;
+  }
 }
 
 /**

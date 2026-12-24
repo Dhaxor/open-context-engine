@@ -1,9 +1,31 @@
 import * as os from "os";
 import * as path from "path";
 import * as fs from "fs";
+import { fileURLToPath } from "url";
 import { OpenContext, defaultStorePath } from "../../core/context";
 import { resolveConfig, staticEmbedder, requireTeamIndex } from "../config";
+import { ensureStoreDir } from "../../core/store-dir";
 import { CliIo } from "../io";
+
+/**
+ * Where an artifact goes to or comes from: an http(s) URL, or a file on disk.
+ * Anything else with a scheme is refused, because as a file path
+ * `s3://team/main.db.gz` is a new local folder called `s3:`.
+ */
+function artifactLocation(given: string, io: CliIo): { url: string } | { file: string } {
+  // Two letters at least: the C of C:/ and C:\\ is a Windows drive.
+  const scheme = /^([a-z][a-z0-9+.-]+):\/\//i.exec(given)?.[1].toLowerCase();
+  if (!scheme) return { file: given };
+  if (scheme === "http" || scheme === "https") return { url: given };
+  if (scheme === "file") {
+    try {
+      return { file: fileURLToPath(given) };
+    } catch (err: any) {
+      io.fatal(`Cannot use ${given}: ${err?.message ?? err}.`);
+    }
+  }
+  return io.fatal(`${scheme}:// is not supported. Create a presigned https URL for the object and use that, or give a file path.`);
+}
 
 export function registerTeamCommands(program: import("commander").Command, io: CliIo): void {
   const { text, info, progress } = io;
@@ -19,6 +41,10 @@ export function registerTeamCommands(program: import("commander").Command, io: C
     .option("--no-embed-cache", "Disable the shared embedding cache")
     .action(async (dest: string, opts: any) => {
       requireTeamIndex(io, "push-index");
+      const target = artifactLocation(dest, io);
+      if ("file" in target && (target.file.endsWith("/") || fs.statSync(target.file, { throwIfNoEntry: false })?.isDirectory())) {
+        io.fatal(`${target.file} is a folder. Add a file name, for example ${path.join(target.file, "index.db.gz")}.`);
+      }
       const refresh = opts.index !== false;
       const config = resolveConfig(opts, io, { requireCreds: refresh });
       if (!refresh) {
@@ -41,22 +67,35 @@ export function registerTeamCommands(program: import("commander").Command, io: C
         }
         if (refresh) {
           info("Refreshing index...");
-          await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
+          const r = await ctx.incrementalIndex((s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `));
           progress("\n");
+          if (r.failed?.length) {
+            io.fail(
+              `⚠ ${r.failed.length} file(s) failed to embed, so the artifact is incomplete: teammates will embed them when they pull. ` +
+              "Run push-index again to retry them." +
+              (r.failedReason ? `\n  Reason: ${r.failedReason}` : ""),
+            );
+          }
         }
         if (!ctx.getChunkCount()) { io.fatal("Index is empty — run 'oce index' first."); }
-        const isLocal = !/^https?:\/\//i.test(dest);
-        const artifactFile = isLocal ? dest : path.join(os.tmpdir(), `oce-index-${Date.now()}.db.gz`);
-        const manifest = await ctx.exportIndex(artifactFile);
-        if (!isLocal) {
-          progress(`Uploading to ${dest} ...\n`);
-          await pushArtifact(artifactFile, dest, { token: opts.token || process.env.OCE_INDEX_TOKEN });
-          await fs.promises.rm(artifactFile, { force: true });
+        let manifest: Awaited<ReturnType<typeof ctx.exportIndex>>;
+        let size = "";
+        if ("file" in target) {
+          manifest = await ctx.exportIndex(target.file);
+          size = ` (${(fs.statSync(target.file).size / 1e6).toFixed(1)} MB)`;
+        } else {
+          const upload = path.join(os.tmpdir(), `oce-index-${Date.now()}.db.gz`);
+          try {
+            manifest = await ctx.exportIndex(upload);
+            progress(`Uploading to ${dest} ...\n`);
+            await pushArtifact(upload, target.url, { token: opts.token || process.env.OCE_INDEX_TOKEN });
+          } finally {
+            await fs.promises.rm(upload, { force: true });
+          }
         }
-        const size = isLocal ? ` (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)` : "";
         const built = manifest.embeddingProvider === "none" ? "keyword-only (no embeddings)" : `${manifest.embeddingModel} ${manifest.dimension}d`;
         text(`Published index artifact${size}: ${manifest.chunkCount} chunks, ${manifest.fileCount} files, ${built}${manifest.git?.commit ? `, commit ${manifest.git.commit.slice(0, 8)}` : ""}.`);
-        text(`Teammates install it with: oce pull-index ${isLocal ? dest : "<url>"}`);
+        text(`Teammates install it with: oce pull-index ${"file" in target ? dest : "<url>"}`);
       } finally {
         ctx.close();
       }
@@ -73,24 +112,25 @@ export function registerTeamCommands(program: import("commander").Command, io: C
     .option("--no-embed-cache", "Disable the shared embedding cache")
     .action(async (src: string, opts: any) => {
       requireTeamIndex(io, "pull-index");
+      const source = artifactLocation(src, io);
       const reconcile = opts.reconcile !== false;
       const config = resolveConfig(opts, io, { requireCreds: reconcile });
       const { pullArtifact, installArtifact } = await import("../../core/index-artifact");
       const storeDir = config.storePath || defaultStorePath(config.workspaceRoot);
-      const isLocal = !/^https?:\/\//i.test(src);
-      let artifactFile = src;
-      if (!isLocal) {
-        artifactFile = path.join(os.tmpdir(), `oce-index-pull-${Date.now()}.db.gz`);
-        progress(`Downloading ${src} ...\n`);
-        await pullArtifact(src, artifactFile, { token: opts.token || process.env.OCE_INDEX_TOKEN });
-      }
+      const isLocal = "file" in source;
+      const artifactFile = isLocal ? source.file : path.join(os.tmpdir(), `oce-index-pull-${Date.now()}.db.gz`);
       try {
+        if (!isLocal) {
+          progress(`Downloading ${src} ...\n`);
+          await pullArtifact(source.url, artifactFile, { token: opts.token || process.env.OCE_INDEX_TOKEN });
+        }
         const manifest = await installArtifact(artifactFile, storeDir, {
           provider: config.embedding.provider,
           model: config.embedding.model,
           dimension: config.embedding.dimension,
           keywordOnly: config.keywordOnly,
         });
+        ensureStoreDir(storeDir);
         text(`Installed team index: ${manifest.chunkCount} chunks, ${manifest.fileCount} files, built ${manifest.createdAt.slice(0, 19)}${manifest.git?.commit ? ` at commit ${manifest.git.commit.slice(0, 8)}` : ""}.`);
         if (reconcile) {
           const ctx = await OpenContext.create(config);

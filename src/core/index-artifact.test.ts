@@ -8,7 +8,7 @@ import { getLoadablePath } from "sqlite-vec";
 import { OpenContext } from "./context";
 import { EmbeddingProvider } from "./embedder";
 import { OpenContextConfig } from "./types";
-import { installArtifact, readArtifactManifest, pullArtifact, pushArtifact } from "./index-artifact";
+import { installArtifact, readArtifactManifest, packArtifact, pullArtifact, pushArtifact } from "./index-artifact";
 
 /** Team index sync: export on one "machine", install on another, reconcile. */
 
@@ -446,6 +446,42 @@ describe("replacing an existing index", () => {
     await installArtifact(artifact, store, TARGETS.semantic);
     expect((await readArtifactManifest(path.join(store, "context.db"))).fileCount).toBe(2);
     expect(await fs.promises.readFile(path.join(store, "context.db.pre-pull"), "utf8")).toMatch(/^garbage/);
+  });
+});
+
+describe("packArtifact", () => {
+  it("leaves the last good artifact alone when it cannot finish a new one", async () => {
+    const dir = await tmpDir("oce-pack-");
+    const dest = path.join(dir, "main.db.gz");
+    await fs.promises.writeFile(dest, "last good");
+    await expect(packArtifact(path.join(dir, "no-snapshot.db"), dest)).rejects.toThrow(/ENOENT/);
+    expect(await fs.promises.readFile(dest, "utf8")).toBe("last good");
+    expect(await fs.promises.readdir(dir)).toEqual(["main.db.gz"]);
+  });
+
+  it("replaces the artifact and leaves nothing else behind", async () => {
+    const dir = await tmpDir("oce-pack-");
+    const snapshot = path.join(await tmpDir("oce-pack-src-"), "context.db");
+    await fs.promises.writeFile(snapshot, "new index");
+    const dest = path.join(dir, "nested", "main.db.gz");
+    await packArtifact(snapshot, dest);
+    await packArtifact(snapshot, dest);
+    expect(zlib.gunzipSync(await fs.promises.readFile(dest)).toString()).toBe("new index");
+    expect(await fs.promises.readdir(path.dirname(dest))).toEqual(["main.db.gz"]);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the permissions of the file it replaces, and a symlink to it", async () => {
+    const dir = await tmpDir("oce-pack-");
+    const snapshot = path.join(dir, "context.db");
+    await fs.promises.writeFile(snapshot, "new index");
+    const real = path.join(dir, "v1.db.gz"), link = path.join(dir, "latest.db.gz");
+    await fs.promises.writeFile(real, "old");
+    await fs.promises.chmod(real, 0o600);
+    await fs.promises.symlink(real, link);
+    await packArtifact(snapshot, link);
+    expect((await fs.promises.lstat(link)).isSymbolicLink()).toBe(true);
+    expect((await fs.promises.stat(real)).mode & 0o777).toBe(0o600);
+    expect(zlib.gunzipSync(await fs.promises.readFile(real)).toString()).toBe("new index");
   });
 });
 
