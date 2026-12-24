@@ -221,9 +221,9 @@ try {
   }
 
   // 5) README links: the Marketplace and Open VSX render the packaged README, so
-  //    each relative link must have become a URL that exists. Checked against
-  //    this checkout, not the network: an offline build, a fork, or a file that
-  //    is not on main yet must not fail here.
+  //    each relative link must have become a URL that exists, in this folder of
+  //    the repository. Checked against this checkout, not the network: an
+  //    offline build, a fork, or a file that is not on main yet must not fail here.
   for (const problem of readmeLinkProblems(extensionRoot)) {
     console.error(`FAIL  README link: ${problem}`);
     failed = true;
@@ -237,37 +237,53 @@ try {
 
 /** What is wrong with the packaged README's links; also logs what was checked. */
 function readmeLinkProblems(extensionRoot) {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const repoRoot = path.dirname(sourceRoot);
   const readme = fs.readdirSync(extensionRoot).find(f => /^readme\.md$/i.test(f)); // vsce lowercases it
   if (!readme) return ["the VSIX has no README."];
   const text = fs.readFileSync(path.join(extensionRoot, readme), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(extensionRoot, "package.json"), "utf8"));
   const repository = manifest.repository.url.replace(/\.git$/, "") + "/";
 
-  // Every link target -> whether it is shown as an image.
-  const links = new Map();
-  for (const [, url] of text.matchAll(/\]\(\s*<?([^)\s>]+)/g)) links.set(url, false);
-  for (const [, url] of text.matchAll(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm)) links.set(url, false);
-  for (const [, url] of text.matchAll(/<a\b[^>]*?\bhref=["']([^"']+)["']/gi)) links.set(url, false);
-  for (const [, url] of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) links.set(url, true);
-  for (const [, url] of text.matchAll(/<(?:img|video|source)\b[^>]*?\bsrc=["']([^"']+)["']/gi)) links.set(url, true);
-
+  const links = linksIn(text);
   const problems = [];
   let inRepository = 0;
+  // The repository root can hold files of the same name (it has the same
+  // screenshots), so a link to the wrong folder exists too, until it does not.
+  const packaged = [...links.keys()].map(url => path.posix.normalize(url.startsWith(repository) ? url.slice(repository.length) : url));
+  for (const url of linksIn(fs.readFileSync(path.join(sourceRoot, "README.md"), "utf8")).keys()) {
+    if (!isRelative(url)) continue;
+    const wanted = path.posix.join("HEAD", path.basename(sourceRoot), url);
+    if (!packaged.some(p => p === `raw/${wanted}` || p === `blob/${wanted}`)) problems.push(`"${url}" does not lead to ${wanted} in the repository. See the base URLs in package-vsix.mjs.`);
+  }
   for (const [url, image] of links) {
-    if (url.startsWith("#") || /^(mailto|data):/i.test(url)) continue;
-    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    if (isRelative(url)) {
       problems.push(`"${url}" is still relative, so it is broken on the listing page.`);
       continue;
     }
     const file = url.startsWith(repository) && /^(raw|blob|tree)\/HEAD\/([^?#]+)/.exec(url.slice(repository.length));
-    if (!file) continue; // another site: nothing to check without the network
+    if (!file) continue; // an anchor, or another site: nothing to check without the network
     inRepository++;
     if (image && file[1] !== "raw") problems.push(`${url} is a GitHub page, not an image; images need /raw/.`);
     if (!existsInCheckout(repoRoot, decodeURIComponent(file[2]))) problems.push(`${url} is a 404: the repository has no ${decodeURIComponent(file[2])}.`);
   }
   if (!problems.length) console.log(`OK    README links: ${inRepository} of ${links.size} point into the repository, and those files exist.`);
   return problems;
+}
+
+/** Every link target in a Markdown text -> whether it is shown as an image. */
+function linksIn(text) {
+  const links = new Map();
+  for (const [, url] of text.matchAll(/\]\(\s*<?([^)\s>]+)/g)) links.set(url, false);
+  for (const [, url] of text.matchAll(/^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm)) links.set(url, false);
+  for (const [, url] of text.matchAll(/<a\b[^>]*?\bhref=["']([^"']+)["']/gi)) links.set(url, false);
+  for (const [, url] of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) links.set(url, true);
+  for (const [, url] of text.matchAll(/<(?:img|video|source)\b[^>]*?\bsrc=["']([^"']+)["']/gi)) links.set(url, true);
+  return links;
+}
+
+function isRelative(url) {
+  return !url.startsWith("#") && !/^(mailto|data):/i.test(url) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url);
 }
 
 /** Compared name by name: GitHub is case-sensitive, macOS and Windows are not. */
