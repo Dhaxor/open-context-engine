@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as http from "http";
 import * as os from "os";
@@ -142,5 +142,70 @@ describe("oce agent when the provider has no such model", () => {
     await expect(ask({ provider: "ollama", model: "gone:7b", baseUrl: origin }))
       .rejects.toThrow(/ollama pull gone:7b[\s\S]*oce setup -p ollama \(/);
     expect(paths).toEqual(["/v1/chat/completions"]);
+  });
+});
+
+describe("oce setup", () => {
+  let user: string;
+  beforeEach(() => {
+    user = path.join(dir, "user-config");
+    vi.stubEnv("OCE_CONFIG_DIR", user);
+    vi.stubEnv("VOYAGE_API_KEY", "");
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  const read = (...parts: string[]) => JSON.parse(fs.readFileSync(path.join(...parts), "utf8"));
+
+  it("lists local embeddings with the package they need, and says what runs by default", async () => {
+    await run("setup", "-w", dir);
+    expect(out).toMatch(/ local +free.*npm install -g @huggingface\/transformers \(large download\)/);
+    expect(out).toMatch(/With nothing set, oce uses local if that package is installed next to it, otherwise keyword search/);
+    expect(out).not.toMatch(/what runs when nothing is set/);
+  });
+
+  it("saves to the folder and says it applies there only", async () => {
+    await run("setup", "-w", dir, "--embeddings", "none");
+    const file = path.join(dir, ".open-context", "config.json");
+    expect(read(file).embedding.provider).toBe("none");
+    expect(out).toContain(`Wrote ${file}`);
+    expect(out).toContain(`Used in ${dir} only`);
+    expect(out).toContain("--global");
+    expect(fs.existsSync(path.join(dir, ".open-context", ".gitignore"))).toBe(true);
+    expect(fs.existsSync(user)).toBe(false);
+  });
+
+  it("--global saves for every project, keeps the rest of the file, and the other commands use it", async () => {
+    fs.mkdirSync(user);
+    fs.writeFileSync(path.join(user, "config.json"), JSON.stringify({ mcpServers: { github: { command: "x" } } }));
+    await run("setup", "--global", "--embeddings", "none");
+    expect(read(user, "config.json")).toMatchObject({ mcpServers: { github: { command: "x" } }, embedding: { provider: "none" } });
+    expect(out).toContain("Used in every project");
+
+    out = "";
+    await run("status", "-w", dir, "--json");
+    expect(JSON.parse(out).embedding.provider).toBe("none");
+  });
+
+  it("--global says when this folder's own config wins", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    try {
+      await run("setup", "--embeddings", "voyage");
+      expect(err).toBe("");
+      expect(out).toMatch(/Still needed: export VOYAGE_API_KEY/);
+      await run("setup", "--global", "--embeddings", "none");
+      expect(err).toContain(`${path.join(dir, ".open-context", "config.json")} sets this too`);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("refuses --global with -w, and never overwrites a config it cannot read", async () => {
+    await expect(run("setup", "--global", "-w", dir, "--embeddings", "none")).rejects.toThrow(/Use one of them/);
+
+    fs.mkdirSync(user);
+    const broken = '{ "mcpServers": { "github": {} }, }';
+    fs.writeFileSync(path.join(user, "config.json"), broken);
+    await expect(run("setup", "--global", "--embeddings", "none")).rejects.toThrow(/not valid JSON, so nothing was saved/);
+    expect(fs.readFileSync(path.join(user, "config.json"), "utf8")).toBe(broken);
   });
 });
