@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -482,6 +483,65 @@ describe("packArtifact", () => {
     expect((await fs.promises.lstat(link)).isSymbolicLink()).toBe(true);
     expect((await fs.promises.stat(real)).mode & 0o777).toBe(0o600);
     expect(zlib.gunzipSync(await fs.promises.readFile(real)).toString()).toBe("new index");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("packArtifact, when the destination cannot simply be swapped", () => {
+  let dir: string, snapshot: string;
+  beforeEach(async () => {
+    dir = await tmpDir("oce-pack-");
+    snapshot = path.join(await tmpDir("oce-pack-src-"), "context.db");
+    await fs.promises.writeFile(snapshot, "new index");
+  });
+  const contents = async (file: string) => zlib.gunzipSync(await fs.promises.readFile(file)).toString();
+
+  it("gives the new file its owner and readers before there is code in it", async () => {
+    const dest = path.join(dir, "main.db.gz");
+    await fs.promises.writeFile(dest, "old", { mode: 0o640 });
+    const chown = vi.spyOn(fs.promises, "chown").mockImplementation(async (file) => {
+      const { size, mode } = await fs.promises.stat(file);
+      expect({ size, mode: mode & 0o777 }).toEqual({ size: 0, mode: 0o600 });
+    });
+    try { await packArtifact(snapshot, dest); } finally { chown.mockRestore(); }
+    expect(await contents(dest)).toBe("new index");
+    expect((await fs.promises.stat(dest)).mode & 0o777).toBe(0o640);
+  });
+
+  it("writes the file itself when its group is not ours to give", async () => {
+    const dest = path.join(dir, "main.db.gz");
+    await fs.promises.writeFile(dest, "old");
+    const { ino } = await fs.promises.stat(dest);
+    const chown = vi.spyOn(fs.promises, "chown").mockRejectedValue(Object.assign(new Error("EPERM"), { code: "EPERM" }));
+    try { await packArtifact(snapshot, dest); } finally { chown.mockRestore(); }
+    expect(await contents(dest)).toBe("new index");
+    expect((await fs.promises.stat(dest)).ino).toBe(ino);
+    expect(await fs.promises.readdir(dir)).toEqual(["main.db.gz"]);
+  });
+
+  it("copies over a file that cannot be renamed over, such as a mounted one", async () => {
+    const dest = path.join(dir, "main.db.gz");
+    await fs.promises.writeFile(dest, "old");
+    const rename = vi.spyOn(fs.promises, "rename").mockRejectedValue(Object.assign(new Error("EBUSY"), { code: "EBUSY" }));
+    try { await packArtifact(snapshot, dest); } finally { rename.mockRestore(); }
+    expect(await contents(dest)).toBe("new index");
+    expect(await fs.promises.readdir(dir)).toEqual(["main.db.gz"]);
+  });
+
+  it("follows a link whose file is not there yet", async () => {
+    const link = path.join(dir, "latest.db.gz"), real = path.join(dir, "v2.db.gz");
+    await fs.promises.symlink(real, link);
+    await packArtifact(snapshot, link);
+    expect((await fs.promises.lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await contents(real)).toBe("new index");
+  });
+
+  it("writes into a named pipe", async () => {
+    const pipe = path.join(dir, "pipe");
+    execFileSync("mkfifo", [pipe]);
+    const read = fs.promises.readFile(pipe);
+    await packArtifact(snapshot, pipe);
+    expect(zlib.gunzipSync(await read).toString()).toBe("new index");
+    expect((await fs.promises.lstat(pipe)).isFIFO()).toBe(true);
   });
 });
 

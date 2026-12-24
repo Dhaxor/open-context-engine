@@ -94,22 +94,39 @@ export async function readArtifactManifest(dbFile: string): Promise<IndexArtifac
  * meta table — OpenContext.exportIndex does both.
  *
  * Written beside destFile and renamed over it, so that a full disk or a killed
- * push leaves the artifact teammates are pulling as it was.
+ * push leaves the artifact teammates are pulling as it was. Where that would
+ * change what destFile is, or who may read it, the file itself is written.
  */
 export async function packArtifact(snapshotDb: string, destFile: string): Promise<void> {
   // A rename replaces a symlink itself; writing goes to the file it points at.
   const dest = await fs.promises.realpath(destFile).catch(() => path.resolve(destFile));
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  const old = await fs.promises.lstat(dest).catch(() => null);
+  // A pipe, a device, a link to a file that is not there yet.
+  if (old && !old.isFile()) return gzipFile(snapshotDb, dest);
+
   const partial = `${dest}.${process.pid}.tmp`;
   try {
-    await gzipFile(snapshotDb, partial);
-    // Keep who may read it, which overwriting the file in place did.
-    const old = await fs.promises.stat(dest).catch(() => null);
-    if (old) await fs.promises.chmod(partial, old.mode & 0o777);
-    await fs.promises.rename(partial, dest);
+    // The same owner and readers as the old file, before there is code in it.
+    await fs.promises.writeFile(partial, "", { flag: "wx", mode: old ? 0o600 : 0o666 });
+    if (old) {
+      await fs.promises.chown(partial, old.uid, old.gid);
+      await fs.promises.chmod(partial, old.mode & 0o777);
+    }
   } catch (err) {
     await fs.promises.rm(partial, { force: true });
-    throw err;
+    if (!old) throw err;
+    return gzipFile(snapshotDb, dest); // Not our folder, or not our group.
+  }
+  try {
+    await gzipFile(snapshotDb, partial);
+    await fs.promises.rename(partial, dest).catch((err) => {
+      if (!old) throw err;
+      // A file that is mounted on its own, or that somebody has open on Windows.
+      return fs.promises.copyFile(partial, dest);
+    });
+  } finally {
+    await fs.promises.rm(partial, { force: true });
   }
 }
 
