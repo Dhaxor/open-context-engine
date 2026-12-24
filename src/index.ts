@@ -1,4 +1,5 @@
 export { OpenContext } from "./core/context";
+export type { IndexHealth } from "./core/context";
 export { FileWatcher } from "./core/file-watcher";
 export { runEval, parseEvalCases, compareReports } from "./eval/runner";
 export type { EvalCase, EvalCaseResult, EvalReport, EvalComparison, SearchFn } from "./eval/runner";
@@ -8,7 +9,7 @@ export { liveIndex, createLiveContext } from "./core/live-index";
 export type { LiveIndexOptions, LiveIndexHandle } from "./core/live-index";
 export { CodeChunker } from "./core/chunker";
 export { FileFilter } from "./core/file-filter";
-export { SqliteStore, NativeBindingError } from "./core/sqlite-store";
+export { SqliteStore, NativeBindingError, KeywordFallbackRefusedError, IndexMismatchError } from "./core/sqlite-store";
 export { classifyNativeBindingError, diagnosisOneLiner } from "./core/native-binding-error";
 export type { NativeBindingDiagnosis, NativeBindingErrorKind } from "./core/native-binding-error";
 export { HybridRetriever, reciprocalRankFusion } from "./core/retriever";

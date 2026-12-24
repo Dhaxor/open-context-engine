@@ -1,5 +1,7 @@
 import { OpenContextConfig, EMBEDDING_MODELS, DEFAULT_MODEL_FOR_PROVIDER } from "../core/types";
-import { SqliteStore } from "../core/sqlite-store";
+import { SqliteStore, StoreIdentity, readStoreIdentity } from "../core/sqlite-store";
+import { defaultStorePath } from "../core/context";
+import { localEmbeddingsInstalled, semanticSearchHint, transformersInstall, transformersInstallSize } from "../core/embedder";
 import { getLicense, isEntitled } from "../core/license";
 import { launch } from "../core/program";
 import { execFileSync } from "child_process";
@@ -14,45 +16,100 @@ export function validateConfig(config: OpenContextConfig): void {
   // but fails to load, the engine throws its own clearer error later.
   const embedsAreUsable = SqliteStore.sqliteVecResolvable();
   if (provider === "openai" && !apiKey && embedsAreUsable) {
-    throw new Error("OPENAI_API_KEY is required for OpenAI embeddings. Set it via --api-key, OPENAI_API_KEY env var, or OCE_EMBEDDING_API_KEY env var.");
+    throw new Error("OPENAI_API_KEY is required for OpenAI embeddings. Set it as an environment variable or pass --api-key.");
   }
   if (provider === "voyage" && !apiKey && embedsAreUsable) {
-    throw new Error("VOYAGE_API_KEY is required for Voyage embeddings. Set it via --api-key, VOYAGE_API_KEY env var, or OCE_EMBEDDING_API_KEY env var.");
+    throw new Error("VOYAGE_API_KEY is required for Voyage embeddings. Set it as an environment variable or pass --api-key.");
   }
   if (provider === "ollama" && !baseUrl) {
-    throw new Error("OLLAMA_BASE_URL is required for Ollama. Set it via --base-url, OLLAMA_BASE_URL env var, or OCE_EMBEDDING_BASE_URL env var.");
+    throw new Error("OLLAMA_BASE_URL is required for Ollama. Set it as an environment variable or as embedding.baseUrl in the config file.");
   }
-  // provider "local" needs nothing: no key, no server.
+  // "local" needs no key and no server, but it does need a package that npm
+  // leaves out. Say so here: past this point the index may already be cleared,
+  // and every file fails to embed one batch at a time.
+  if (provider === "local" && embedsAreUsable && !localEmbeddingsInstalled()) {
+    throw new Error(
+      `Local embeddings need the package @huggingface/transformers (about ${transformersInstallSize()}), which is not installed. Install it with: ${transformersInstall().command}\n` +
+      "Or use keyword search, which needs nothing: --provider none",
+    );
+  }
 }
 
-export function resolveConfig(opts: any, io: CliIo, o: { requireCreds?: boolean } = {}): OpenContextConfig {
+/** Registry entry for a model, by its short name or by the full id a store records. */
+function findModel(name: string) {
+  return EMBEDDING_MODELS[name] ?? Object.values(EMBEDDING_MODELS).find(m => m.model === name);
+}
+
+export interface ResolveOptions {
+  /** False when the command will not embed (exporting an existing index), so
+   *  no API key is demanded and nothing is said about the search mode. */
+  requireCreds?: boolean;
+  /**
+   * True for the commands whose job is to build the index. They may replace
+   * one that no longer matches the settings, and they move a store that is
+   * keyword-only for want of anything better up to semantic search.
+   *
+   * Everything else reads: it uses the index as it was built, or fails and
+   * leaves it alone. That is the default, so a new command cannot wipe an
+   * index by forgetting to say so.
+   */
+  mayRebuild?: boolean;
+}
+
+/**
+ * Which embeddings to use, in this order: what the user chose (flag,
+ * environment, config file); what the existing index was built with; local
+ * embeddings, when their package is installed; keyword search.
+ */
+export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): OpenContextConfig {
   const workspace = opts.workspace || process.cwd();
   // File config: user (~/.open-context/config.json) then workspace
   // (.open-context/config.json). Flags and env vars always win over files.
   const { config: file, warnings } = loadFileConfig(workspace);
   for (const w of warnings) io.diagnosticsFor(opts).warn(`⚠ config: ${w}`);
-  // Whether anyone actually CHOSE an embedding provider, as opposed to getting
-  // the default. Local (in-process MiniLM) is the default: semantic search
-  // works on the first index with no key, no server, nothing sent anywhere.
-  // Voyage stays the recommended upgrade — the strongest code embedder — and
-  // the default-path notice points there once.
-  const chosenProvider = opts.provider || process.env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider;
-  const provider = (chosenProvider || "local") as OpenContextConfig["embedding"]["provider"];
-  const modelKey = opts.model || file.embedding?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "all-MiniLM-L6-v2";
-  const modelInfo = EMBEDDING_MODELS[modelKey];
+  const storePath = opts.storePath ?? file.storePath;
+  const recorded = readStoreIdentity(storePath || defaultStorePath(workspace));
+
+  const flagOrEnv = opts.provider || process.env.OCE_EMBEDDING_PROVIDER;
+  // The file's model and endpoint belong to the file's provider: with another
+  // one named on the command line they would send it a model it does not have.
+  const fromFile = !flagOrEnv || !file.embedding?.provider || flagOrEnv === file.embedding.provider ? file.embedding : undefined;
+  let modelKey: string | undefined = opts.model || fromFile?.model;
+  const chosen: string | undefined = flagOrEnv || fromFile?.provider
+    || (modelKey && (recorded?.model === modelKey ? recorded.provider : findModel(modelKey)?.provider ?? "local"));
+
+  const kept = chosen || !recorded ? null : recordedChoice(recorded, !!o.mayRebuild);
+  if (!chosen && !kept && o.requireCreds !== false && recorded?.populated && recorded.hasVectors && recorded.dimension !== findModel(DEFAULT_MODEL_FOR_PROVIDER.local)?.dimension) {
+    // Written before stores recorded their provider. Guessing would either
+    // compare vectors of two models or throw paid embeddings away.
+    throw new Error(
+      `This workspace's index was built by an older version that did not record its embedding provider (its vectors have ${recorded.dimension ?? "an unknown number of"} dimensions). The index was not changed.\n` +
+      "Name the provider it was built with: --provider voyage, openai, ollama or local. To replace it with a keyword search index: oce index --provider none",
+    );
+  }
+  const vectorsUsable = SqliteStore.sqliteVecResolvable();
+  const provider = (chosen || kept?.provider || (vectorsUsable && !localEmbeddingsInstalled() ? "none" : "local")) as OpenContextConfig["embedding"]["provider"];
+  // Reading with only the provider named: any model of it was meant, and the
+  // index already has one.
+  if (!modelKey && recorded?.provider === provider && (kept || !o.mayRebuild)) modelKey = recorded.model;
+  modelKey = modelKey || DEFAULT_MODEL_FOR_PROVIDER[provider] || "all-MiniLM-L6-v2";
+  const modelInfo = findModel(modelKey);
   // The registry may map a short key to a fully-qualified model id (e.g.
   // "all-MiniLM-L6-v2" → "Xenova/all-MiniLM-L6-v2"); unknown keys pass through.
   const model = modelInfo?.model ?? modelKey;
-  let apiKey: string | undefined, baseUrl: string | undefined, dimension = modelInfo?.dimension ?? 1024;
+  const recordedDimension = recorded?.provider === provider && recorded.model === model ? recorded.dimension : undefined;
+  const dimension = modelInfo?.dimension ?? recordedDimension ?? 1024;
+  let apiKey: string | undefined, baseUrl: string | undefined;
   const batchSize = modelInfo?.batchSize ?? 32;
-  if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || file.embedding?.baseUrl; }
+  if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || fromFile?.baseUrl; }
   else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; }
-  else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || file.embedding?.baseUrl || "http://localhost:11434"; }
+  else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || fromFile?.baseUrl || "http://localhost:11434"; }
   const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
   const config: OpenContextConfig = {
     workspaceRoot: workspace,
     embedding: { provider, model, apiKey, baseUrl, dimension, batchSize },
-    storePath: opts.storePath ?? file.storePath,
+    storePath,
+    onMismatch: o.mayRebuild ? "verify" : "refuse",
     maxFileSize: num(opts.maxFileSize) ?? file.maxFileSize,
     chunkSize: num(opts.chunkSize) ?? file.chunkSize,
     chunkOverlap: num(opts.chunkOverlap) ?? file.chunkOverlap,
@@ -62,28 +119,72 @@ export function resolveConfig(opts: any, io: CliIo, o: { requireCreds?: boolean 
     // Cache is on for the CLI (commander's --no-embed-cache sets false).
     embedCache: opts.embedCache !== false && (file.embedCache ?? true),
   };
+  const notice = (message: string): void => {
+    if (o.requireCreds !== false) io.diagnosticsFor(opts).warn(`ⓘ ${message}`);
+  };
   if (provider === "none") {
-    config.keywordOnly = "explicit";
-  } else if (!SqliteStore.sqliteVecResolvable()) {
+    // Chosen now, or by whoever built the index; otherwise a fallback, which
+    // the store never lets cost anyone an index that has vectors.
+    config.keywordOnly = chosen ? "explicit" : kept?.keywordOnly ?? "fallback";
+    if (chosen || keywordNoticeShown) return config;
+    if (config.keywordOnly === "fallback") {
+      keywordNoticeShown = true;
+      notice(`Using keyword search. ${semanticSearchHint()}`);
+    } else if (o.mayRebuild) {
+      keywordNoticeShown = true;
+      notice("Using keyword search, as this index was built. To add semantic search: oce index --provider local");
+    }
+    return config;
+  }
+  if (!vectorsUsable) {
     // Local embeddings need sqlite-vec for vector storage; without it the
     // engine degrades to keyword-only rather than crashing. The store refuses
     // this fallback if it would cost an existing vector index (keywordOnly).
     config.keywordOnly = "fallback";
+    if (kept && o.requireCreds !== false) throw cannotServe(kept, "sqlite-vec has no build for this machine");
     if (!keywordNoticeShown) {
       keywordNoticeShown = true;
-      io.diagnosticsFor(opts).warn("ⓘ sqlite-vec unavailable — running keyword-only search. Local and remote embeddings both need it; see 'oce status' for the diagnosis.");
+      notice("sqlite-vec unavailable — running keyword-only search. Local and remote embeddings both need it; see 'oce status' for the diagnosis.");
     }
-  } else if (!chosenProvider && !keywordHintShown) {
+    return config;
+  }
+  if (!chosen && !kept && !keywordHintShown) {
     // First run on the built-in default: say what's running and name the one
     // upgrade worth making. Local does the job fine — this is an offer, not a
     // nag (shown once per process, like the keyword notice above).
     keywordHintShown = true;
-    io.diagnosticsFor(opts).warn("ⓘ Semantic search: local MiniLM (free, on-device). For the best code retrieval, set a Voyage key — 'oce setup --embeddings voyage'. Local works fine without it.");
+    notice("Semantic search: local MiniLM (free, on-device). For the best code retrieval, set a Voyage key — 'oce setup --embeddings voyage'. Local works fine without it.");
   }
-  // requireCreds false = the command won't embed (e.g. exporting an existing
-  // index) — don't demand API keys it will never use.
-  if (o.requireCreds !== false && !config.keywordOnly) validateConfig(config);
+  if (o.requireCreds !== false) {
+    try {
+      validateConfig(config);
+    } catch (err) {
+      // Nobody asked for this provider here; say where it comes from.
+      throw kept ? cannotServe(kept, err instanceof Error ? err.message.split("\n")[0] : String(err)) : err;
+    }
+  }
   return config;
+}
+
+/** What the index on disk says to use when the user has not said anything, or
+ *  null when it has no say. */
+function recordedChoice(recorded: StoreIdentity, mayRebuild: boolean): StoreIdentity | null {
+  if (recorded.keywordOnly) {
+    // Keyword search chosen by the user stays. As a fallback it is only kept
+    // by commands that read: an index run looks again for something better.
+    return recorded.keywordOnly === "explicit" || (recorded.populated && !mayRebuild) ? { ...recorded, provider: "none", model: "none" } : null;
+  }
+  // The mode is stamped when a store is opened, so a first index that failed
+  // leaves a semantic store with nothing in it.
+  return recorded.populated && recorded.provider ? recorded : null;
+}
+
+/** The index needs a provider that does not work here. */
+function cannotServe(recorded: StoreIdentity, why: string): Error {
+  return new Error(
+    `This workspace's index was built with ${recorded.provider}:${recorded.model} embeddings, which cannot be used right now. ${why}\n` +
+    "The index was not changed. To replace it with a keyword search index: oce index --provider none",
+  );
 }
 
 /** The notices are printed once per process, not once per resolve. */

@@ -46,7 +46,7 @@ export function registerTeamCommands(program: import("commander").Command, io: C
         io.fatal(`${target.file} is a folder. Add a file name, for example ${path.join(target.file, "index.db.gz")}.`);
       }
       const refresh = opts.index !== false;
-      const config = resolveConfig(opts, io, { requireCreds: refresh });
+      const config = resolveConfig(opts, io, { requireCreds: refresh, mayRebuild: refresh });
       if (!refresh) {
         config.embedder = staticEmbedder(config.embedding);
         // Exporting as-is must not rebuild: without this, naming a provider
@@ -114,7 +114,7 @@ export function registerTeamCommands(program: import("commander").Command, io: C
       requireTeamIndex(io, "pull-index");
       const source = artifactLocation(src, io);
       const reconcile = opts.reconcile !== false;
-      const config = resolveConfig(opts, io, { requireCreds: reconcile });
+      const config = resolveConfig(opts, io, { requireCreds: reconcile, mayRebuild: true });
       const { pullArtifact, installArtifact } = await import("../../core/index-artifact");
       const storeDir = config.storePath || defaultStorePath(config.workspaceRoot);
       const isLocal = "file" in source;

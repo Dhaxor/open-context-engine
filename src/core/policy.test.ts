@@ -168,6 +168,8 @@ describe("enforcement helpers", () => {
     expect(checkEmbeddingPolicy(restrictive, "voyage")).toMatch(/local-only/);
     expect(checkEmbeddingPolicy(restrictive, "ollama")).toBeNull();
     expect(checkEmbeddingPolicy(restrictive, "local")).toBeNull();
+    // Keyword search sends nothing anywhere.
+    expect(checkEmbeddingPolicy(restrictive, "none")).toBeNull();
     expect(checkEmbeddingPolicy(undefined, "voyage")).toBeNull();
   });
 

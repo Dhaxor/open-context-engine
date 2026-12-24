@@ -151,7 +151,9 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
     const chosen = keywordOnly === "explicit";
     throw new Error(
       `Artifact was built with ${theirs} embeddings, but this ` +
-      (chosen ? `workspace is set to keyword-only search (provider "none"). Configure the team's provider to use it, or run` : "machine can only search by keyword (sqlite-vec is unavailable). Run") +
+      (chosen ? `workspace is set to keyword-only search (provider "none"). Configure the team's provider to use it, or run`
+        : expected.provider === "none" ? "workspace has no embedding provider to search them with. Name the team's with --provider, or run"
+          : "machine can only search by keyword (sqlite-vec is unavailable). Run") +
       ` 'oce index' to build a keyword-only index here, which needs no embeddings.`,
     );
   }

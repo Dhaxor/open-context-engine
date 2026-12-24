@@ -1,8 +1,12 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { LocalEmbeddingProvider, __setTransformersLoaderForTests, localModelCacheDir, createEmbeddingProvider } from "./embedder";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { LocalEmbeddingProvider, __setTransformersInstalledForTests, __setTransformersLoaderForTests, localModelCacheDir, createEmbeddingProvider, transformersInstall } from "./embedder";
 
 afterEach(() => {
   __setTransformersLoaderForTests(null);
+  __setTransformersInstalledForTests(null);
   delete process.env.OCE_MODEL_DIR;
 });
 
@@ -58,8 +62,16 @@ describe("LocalEmbeddingProvider", () => {
 
   it("gives an actionable install message when the optional dep is missing", async () => {
     __setTransformersLoaderForTests(async () => { throw new Error("Cannot find module"); });
+    __setTransformersInstalledForTests(false);
     const p = new LocalEmbeddingProvider({ provider: "local", model: "Xenova/test", dimension: 4, batchSize: 8 });
-    await expect(p.embed(["x"])).rejects.toThrow(/@huggingface\/transformers/);
+    await expect(p.embed(["x"])).rejects.toThrow(/Install it with: npm install .*@huggingface\/transformers.*MB/);
+  });
+
+  it("says what broke when the package is there but does not load", async () => {
+    __setTransformersLoaderForTests(async () => { throw new Error("libonnxruntime.so.1: cannot open shared object file"); });
+    __setTransformersInstalledForTests(true);
+    const p = new LocalEmbeddingProvider({ provider: "local", model: "Xenova/test", dimension: 4, batchSize: 8 });
+    await expect(p.embed(["x"])).rejects.toThrow(/could not load.*libonnxruntime/);
   });
 
   it("retries the load after a failed attempt (user installs mid-session)", async () => {
@@ -78,5 +90,36 @@ describe("LocalEmbeddingProvider", () => {
     const p = createEmbeddingProvider({ provider: "local", model: "Xenova/test", dimension: 4, batchSize: 8 });
     expect(p).toBeInstanceOf(LocalEmbeddingProvider);
     expect(p.getDimension()).toBe(4);
+  });
+});
+
+describe("transformersInstall", () => {
+  let root: string;
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  /** Where oce sits when npm installed it into `...parts` of a temp folder. */
+  function installedIn(parts: string[], isProject: boolean): string {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-install-"));
+    const dir = path.join(root, ...parts);
+    fs.mkdirSync(dir, { recursive: true });
+    if (isProject) fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    return path.join(dir, "node_modules", "@dhaxor", "open-context");
+  }
+
+  it("installs beside a global oce", () => {
+    expect(transformersInstall(installedIn(["lib"], false))).toEqual({ command: "npm install -g @huggingface/transformers", oce: "oce" });
+  });
+
+  it("installs into the project that holds a local oce, from wherever it is run", () => {
+    const at = installedIn(["app"], true);
+    expect(transformersInstall(at)).toEqual({ command: `npm install --prefix "${path.join(root, "app")}" @huggingface/transformers`, oce: "npx oce" });
+  });
+
+  it("replaces an npx run with a global install, which npx cannot throw away", () => {
+    expect(transformersInstall(installedIn([".npm", "_npx", "1a2b"], true)).command).toBe("npm install -g @dhaxor/open-context @huggingface/transformers");
+  });
+
+  it("gives the plain command outside an npm install", () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-install-"));
+    expect(transformersInstall(root).command).toBe("npm install @huggingface/transformers");
   });
 });

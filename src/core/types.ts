@@ -102,6 +102,20 @@ export interface OpenContextConfig {
   /** Keyword-only search, chosen (`explicit`) or because nothing better is
    *  configured (`fallback`). See SqliteStoreOptions.keywordOnly. */
   keywordOnly?: "explicit" | "fallback";
+  /**
+   * What to do when the index on disk was built for another configuration
+   * (provider, model, keyword-only or not) or can no longer be read.
+   *
+   *   "rebuild"  (default) clear it on open. The next index run fills it again.
+   *   "verify"   the same, after the embedding provider has answered once: a
+   *              wrong key or a failed model download would otherwise trade a
+   *              working index for an empty one. For the CLI's index runs.
+   *   "refuse"   throw IndexMismatchError and change nothing. For commands
+   *              that read an index someone else built.
+   *
+   * An index with nothing in it is always replaced: there is nothing to lose.
+   */
+  onMismatch?: "rebuild" | "verify" | "refuse";
   /** Policy controls. Default (undefined): load from the standard policy files
    *  (user + workspace + org lock — see core/policy.ts). Pass an
    *  EffectivePolicy to inject one, or `false` to skip policy loading entirely.

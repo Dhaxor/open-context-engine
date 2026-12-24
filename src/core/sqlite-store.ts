@@ -91,8 +91,14 @@ export interface SqliteStoreOptions {
    *               there: re-embedding costs real money, and "I opened a shell
    *               without my API key" is not a request to throw it away. The
    *               open refuses with KeywordFallbackRefusedError instead.
+   *
+   * A keyword-only store records which of the two it was, so a later run can
+   * tell a store that should move up to semantic search from one that should
+   * not (see readStoreIdentity).
    */
   keywordOnly?: "explicit" | "fallback";
+  /** See OpenContextConfig.onMismatch. */
+  onMismatch?: "rebuild" | "verify" | "refuse";
   /**
    * Which embedding model builds the vectors, e.g. "ollama:nomic-embed-text".
    * Vectors from two models live in different spaces even at the same
@@ -104,13 +110,71 @@ export interface SqliteStoreOptions {
 
 /** A keyword-only fallback would have wiped a vector index; refused instead. */
 export class KeywordFallbackRefusedError extends Error {
-  constructor() {
+  /** `builtWith` is the recorded "provider:model", when the store has one.
+   *  `why` says what forced the fallback, when it was not a missing provider. */
+  constructor(builtWith?: string | null, why?: string) {
     super(
-      "This workspace's index was built with semantic embeddings, but no embedding provider is configured now.\n" +
-      "Set the key it was built with (e.g. VOYAGE_API_KEY or OPENAI_API_KEY), or run 'oce setup'.\n" +
-      "To deliberately switch to keyword-only search instead: oce index --embedding-provider none",
+      `This workspace's index was built with ${builtWith ?? "semantic"} embeddings, but ` +
+      `${why ?? "no embedding provider is configured now"}. The index was not changed.\n` +
+      (why ? "" : "Name the provider it was built with (--provider, and its API key if it needs one), or run 'oce setup'.\n") +
+      "To deliberately switch to keyword-only search instead: oce index --provider none",
     );
     this.name = "KeywordFallbackRefusedError";
+  }
+}
+
+/** The index does not match the configuration, and the open was told to leave
+ *  it alone (onMismatch: "refuse") rather than rebuild it. */
+export class IndexMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IndexMismatchError";
+  }
+}
+
+/** What a store on disk was built with. */
+export interface StoreIdentity {
+  /** Whether anything is indexed in it. */
+  populated: boolean;
+  hasVectors: boolean;
+  /** Why a store without vectors has none. A store written before the reason
+   *  was recorded reads as "explicit": it may have been chosen, and only
+   *  "fallback" is rebuilt without being asked. */
+  keywordOnly?: "explicit" | "fallback";
+  /** Absent when the store predates model identity. */
+  provider?: string;
+  model?: string;
+  dimension?: number;
+}
+
+/**
+ * Read what a store was built with, without changing it, so the caller can open
+ * it with a matching configuration. Null when there is no store, or none that
+ * can be read; the real open then reports why.
+ */
+export function readStoreIdentity(storeDir: string): StoreIdentity | null {
+  const dbPath = path.join(storeDir, "context.db");
+  if (!fs.existsSync(dbPath)) return null;
+  let db: BetterSqlite3Database | undefined;
+  try {
+    const mod = requireFromHere("better-sqlite3");
+    db = new (mod.default ?? mod)(dbPath, { readonly: true, fileMustExist: true, timeout: 5000 }) as BetterSqlite3Database;
+    const meta = new Map((db.prepare("SELECT key, value FROM meta").all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
+    // Stores from before vector_state existed always had vectors.
+    const state = meta.get("vector_state") ?? (meta.has("schema_version") ? "vec" : null);
+    if (state === null) return null;
+    const populated = db.prepare("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
+    if (state !== "vec") {
+      return { populated, hasVectors: false, keywordOnly: meta.get(KEYWORD_ONLY_KEY) === "fallback" ? "fallback" : "explicit" };
+    }
+    // "provider:model"; an Ollama model has colons of its own.
+    const [, provider, model] = /^([^:]+):(.+)$/.exec(meta.get("embedding_model") ?? "") ?? [];
+    const dimension = Number(meta.get("embedding_dimension")) || undefined;
+    return { populated, hasVectors: true, ...(provider ? { provider, model } : {}), ...(dimension ? { dimension } : {}) };
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch {}
   }
 }
 
@@ -140,6 +204,9 @@ interface ChunkRow {
 // v3: FTS5 switched to porter stemming + camel-split symbol text, and BM25
 // gained column weights. Bumping forces the index rebuild both need.
 const SCHEMA_VERSION = "3";
+
+/** Meta key holding why a keyword-only store has no vectors. */
+const KEYWORD_ONLY_KEY = "keyword_only";
 
 /** BM25 column weights for (path, symbol, content).
  *
@@ -187,14 +254,22 @@ export class SqliteStore {
     // incremental indexing skip embedding forever once vectors come back.
     if (this.vectorStateChanged()) {
       const mode = this._vectorAvailable ? "vector" : "keyword-only";
+      const populated = this.hasIndexedChunks();
       // A fallback to keyword-only must not cost someone their embeddings. A
       // vector-stamped store with no chunks has none to lose: the stamp lands
       // on open, so a first index that failed without a key leaves exactly
       // that behind, and refusing it would lock the user out of keyword search.
-      if (this.opts.keywordOnly === "fallback" && !this.opts.readOnly && this.hasIndexedChunks()) {
+      // A sqlite-vec that will not load is a fallback too, just not one the
+      // configuration knew about; callers that set onMismatch are protected.
+      const fellBack = !this._vectorAvailable && (this.opts.keywordOnly === "fallback"
+        || (!this.opts.keywordOnly && (this.opts.onMismatch ?? "rebuild") !== "rebuild"));
+      if (fellBack && populated && !this.opts.readOnly) {
+        const builtWith = this.getMeta("embedding_model");
         this.db.close();
-        throw new KeywordFallbackRefusedError();
+        const vecMissing = !this.opts.keywordOnly || !SqliteStore.sqliteVecResolvable();
+        throw new KeywordFallbackRefusedError(builtWith, vecMissing ? "sqlite-vec cannot be loaded on this machine" : undefined);
       }
+      if (populated) this.refuseMismatch();
       if (this.opts.readOnly) {
         // A reporting command must never destroy what it was asked to describe.
         this.staleReason = `index was built in a different search mode than this runtime supports (now: ${mode})`;
@@ -202,7 +277,11 @@ export class SqliteStore {
         this.prepareStatements();
         return;
       }
-      console.warn(`Index was built in a different search mode than this runtime supports (now: ${mode}). Recreating the store — a re-index is required.`);
+      if (populated) {
+        console.warn(this.opts.onMismatch === "verify"
+          ? `Rebuilding the index, which was built for ${this._vectorAvailable ? "keyword search only" : "semantic search"}.`
+          : `Index was built in a different search mode than this runtime supports (now: ${mode}). Recreating the store — a re-index is required.`);
+      }
       this.db.close();
       for (const suffix of ["", "-wal", "-shm"]) {
         try { fs.unlinkSync(this.dbPath + suffix); } catch {}
@@ -255,7 +334,9 @@ export class SqliteStore {
       this._vectorAvailable = false;
       this._vectorDiagnosis = {
         kind: "keyword_only",
-        title: "Keyword-only search (no embedding provider configured)",
+        title: this.opts.keywordOnly === "explicit"
+          ? "Keyword-only search (chosen: embedding provider \"none\")"
+          : "Keyword-only search (no embedding provider configured)",
         message: "Retrieval runs on BM25 keyword ranking. Run 'oce setup' to enable semantic search — free options are available.",
         recognized: true,
         raw: "",
@@ -299,6 +380,37 @@ export class SqliteStore {
    *  API key will ever be used before constructing an engine. */
   static sqliteVecResolvable(): boolean {
     try { sqliteVecExtensionPath(); return true; } catch { return false; }
+  }
+
+  /** Under onMismatch "refuse": close the store and explain, instead of going on
+   *  to the rebuild. `damage` is a reason no configuration could use the index. */
+  private refuseMismatch(damage?: string): void {
+    if (this.opts.onMismatch !== "refuse" || this.opts.readOnly) return;
+    const recorded = this.getMeta("embedding_model");
+    const builtWith = this.getMeta("vector_state") === "fts-only" ? null : recorded ?? `${this.getMeta("embedding_dimension")}-dimension`;
+    this.db.close();
+    if (damage) throw new IndexMismatchError(`This workspace's index cannot be used: ${damage}. It was not changed.\nRebuild it with: oce index`);
+    const wanted = this._vectorAvailable ? this.opts.embeddingModel ?? `${this.expectedDim}-dimension` : null;
+    const describe = (id: string | null) => (id ? `${id} embeddings` : "keyword search only");
+    const [, provider, model] = /^([^:]+):(.+)$/.exec(wanted ?? "none:none") ?? [];
+    throw new IndexMismatchError(
+      `This workspace's index was built for ${describe(builtWith)}, but the current settings ask for ${describe(wanted)}. The index was not changed.\n` +
+      (builtWith && !recorded ? "To search it as it is, name the provider it was built with (--provider).\n" : "To search it as it is, leave out the provider and model settings.\n") +
+      `To rebuild it: oce index${provider ? ` --provider ${provider}${provider === "none" ? "" : ` --model ${model}`}` : ""}`,
+    );
+  }
+
+  /** Record why this store has no vectors, or drop the record once it has. A
+   *  fallback never overwrites what is already recorded: an index the user
+   *  chose to keep keyword-only stays theirs when something else opens it. */
+  private stampKeywordOnly(populated: boolean): void {
+    if (this._vectorAvailable) {
+      this.db.prepare("DELETE FROM meta WHERE key = ?").run(KEYWORD_ONLY_KEY);
+    } else if (this.opts.keywordOnly === "explicit") {
+      this.setMeta(KEYWORD_ONLY_KEY, "explicit");
+    } else if (!populated && this.getMeta(KEYWORD_ONLY_KEY) === null) {
+      this.setMeta(KEYWORD_ONLY_KEY, "fallback");
+    }
   }
 
   /** Whether the store holds any indexed chunk. `chunks` is a plain table, so
@@ -407,6 +519,14 @@ export class SqliteStore {
     const modelChanged = this._vectorAvailable && storedModel != null && model != null && storedModel !== model;
     const vectorsLost = this.hasLostVectors();
     const needsReindex = dimChanged || schemaChanged || modelChanged || vectorsLost;
+    const populated = this.hasIndexedChunks();
+    if (needsReindex && populated) {
+      this.refuseMismatch(
+        schemaChanged ? `it was written by a different version of oce (index format v${storedSchema}, this version reads v${SCHEMA_VERSION})`
+          : vectorsLost && !dimChanged && !modelChanged ? "it has lost its embeddings"
+            : undefined,
+      );
+    }
     if (needsReindex && !this.opts.readOnly) {
       // The vector/FTS layout or embedding space changed — drop the derived
       // indexes so they can be recreated with the new definition. chunks_vec
@@ -456,10 +576,13 @@ export class SqliteStore {
         this.staleReason = reason;
         return;
       }
-      console.warn(`${capitalize(reason)}. Clearing existing index — a re-index is required.`);
+      if (populated) console.warn(`${capitalize(reason)}. ${this.opts.onMismatch === "verify" ? "Rebuilding the index." : "Clearing existing index — a re-index is required."}`);
       this.db.exec("DELETE FROM chunks; DELETE FROM files; DELETE FROM graph_edges;");
     }
     if (this.opts.readOnly) return;
+    // An index this open may only read keeps the record of how it was built.
+    if (this.opts.onMismatch === "refuse" && populated) return;
+    this.stampKeywordOnly(populated);
     this.setMeta("schema_version", SCHEMA_VERSION);
     this.setMeta("vector_state", this._vectorAvailable ? "vec" : "fts-only");
     if (this._vectorAvailable) this.setMeta("embedding_dimension", String(this.expectedDim));
@@ -514,6 +637,12 @@ export class SqliteStore {
   /** False when the sqlite-vec extension failed to load and the store is
    *  running keyword-only (BM25/FTS5) search. */
   isVectorAvailable(): boolean { return this._vectorAvailable; }
+
+  /** Whether this store is keyword-only because no embedding provider was
+   *  available, rather than by choice or because sqlite-vec did not load. */
+  isKeywordFallback(): boolean {
+    return this._vectorDiagnosis?.kind === "keyword_only" && this.opts.keywordOnly === "fallback";
+  }
 
   /** Why vector search is unavailable, when isVectorAvailable() is false. */
   getVectorDiagnosis(): NativeBindingDiagnosis | undefined { return this._vectorDiagnosis; }

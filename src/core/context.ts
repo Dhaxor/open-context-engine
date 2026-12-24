@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { OpenContextConfig, EmbeddingConfig, SearchConfig, File, Chunk, IndexingResult, SearchResult, FreshnessReport, DEFAULT_EMBEDDING_CONFIG, DEFAULT_SEARCH_CONFIG, EMBEDDING_MODELS } from "./types";
 import { EmbeddingProvider, createEmbeddingProvider, isAuthError } from "./embedder";
-import { SqliteStore } from "./sqlite-store";
+import { SqliteStore, readStoreIdentity } from "./sqlite-store";
 import { CodeChunker } from "./chunker";
 import { AstChunker } from "./ast-chunker";
 import { resolveServerCommand } from "./lsp/servers";
@@ -34,6 +34,21 @@ export function keywordOnlyNote(reason: string): string {
   return `Note: these results match keywords only. Semantic search did not work for this query: ${reason}`;
 }
 
+/** How far the index can be trusted to answer "that does not exist". */
+export interface IndexHealth {
+  /** "empty": nothing is indexed. "incomplete": some files are missing from it.
+   *  "indexing": a run is going on, so either can still change. */
+  state: "ready" | "indexing" | "incomplete" | "empty";
+  /** Files that could not be indexed, and why the first of them failed. When
+   *  the whole run stopped, `reason` is what stopped it. */
+  failedFiles: number;
+  reason?: string;
+  /** Whether the workspace has been indexed since this index was opened. */
+  ran: boolean;
+  /** Files done and files to do, while indexing. */
+  progress?: { done: number; total: number };
+}
+
 const SYMBOL_LSP_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".py", ".go", ".rs"]);
 
 export class OpenContext {
@@ -57,6 +72,14 @@ export class OpenContext {
   private parallelism: number | false | undefined;
   private chunkCfg!: { maxChunkChars: number; chunkSize?: number; chunkOverlap?: number };
   private _indexingMutex: Promise<void> = Promise.resolve();
+  /** Files the last attempt could not index, with the reason. */
+  private failedFiles = new Map<string, string>();
+  /** The run going on now, and the files it still has to store. */
+  private runProgress: { done: number; total: number } | null = null;
+  private pendingFiles = new Set<string>();
+  /** How the last run over the whole workspace ended. A later update of a few
+   *  files does not make up for one that stopped halfway. */
+  private lastFullRun: { error?: string } | null = null;
 
   private constructor() {}
 
@@ -84,19 +107,22 @@ export class OpenContext {
     ctx.fileFilter = new FileFilter(config.maxFileSize, ctx.policy?.ignore);
     const storePath = config.storePath || defaultStorePath(config.workspaceRoot);
     ctx.storePath = storePath;
+    const embeddingModel = `${ctx.embeddingConfig.provider}:${config.embedder ? config.embedder.getModel() : ctx.embeddingConfig.model}`;
     // Provider "none" IS a keyword-only choice, even from a library caller that
     // did not also set keywordOnly.
     const keywordOnly = config.keywordOnly ?? (config.embedding.provider === "none" ? "explicit" : undefined);
+    if (config.onMismatch === "verify" && !keywordOnly) await ctx.verifyBeforeRebuild(embeddingModel);
     ctx.store = new SqliteStore(storePath, ctx.embedder.getDimension(), {
       // Provider and model: vectors from different models can't be compared.
       // Taken from the configuration, so an injected embedder standing in for
       // the configured one (the CLI's `status` / `push-index --no-index`)
       // carries the same identity as the real provider — anything else would
       // read as a model change and rebuild the index.
-      embeddingModel: `${ctx.embeddingConfig.provider}:${config.embedder ? config.embedder.getModel() : ctx.embeddingConfig.model}`,
+      embeddingModel,
       ...(config.resolveVecPath ? { resolveVecPath: config.resolveVecPath } : {}),
       ...(config.readOnly ? { readOnly: true } : {}),
       ...(keywordOnly ? { keywordOnly } : {}),
+      ...(config.onMismatch ? { onMismatch: config.onMismatch } : {}),
     });
     await ctx.store.initialize();
     ctx.queryCache = new QueryCache(ctx.searchConfig.queryCacheSize ?? 128);
@@ -107,6 +133,21 @@ export class OpenContext {
     ctx.guidelines = loadGuidelines(config.workspaceRoot);
     ctx.refreshRecencyScores();
     return ctx;
+  }
+
+  /** Opening the store is about to clear an index that still answers searches.
+   *  Only go on when the provider that has to fill it again works. */
+  private async verifyBeforeRebuild(embeddingModel: string): Promise<void> {
+    const existing = readStoreIdentity(this.storePath);
+    if (!existing?.populated) return;
+    const builtWith = existing.provider ? `${existing.provider}:${existing.model}` : null;
+    const sameSpace = existing.hasVectors && (builtWith ?? embeddingModel) === embeddingModel && (existing.dimension ?? this.embedder.getDimension()) === this.embedder.getDimension();
+    if (sameSpace) return;
+    try {
+      await this.embedder.embed(["open context"], "document");
+    } catch (err) {
+      throw new Error(`${embeddingModel} embeddings are not working, so the existing ${existing.hasVectors ? `${builtWith ?? "semantic"} index` : "keyword index"} was kept. Reason: ${errText(err)}`, { cause: err });
+    }
   }
 
   private refreshRecencyScores(): void {
@@ -143,6 +184,44 @@ export class OpenContext {
     return release;
   }
 
+  /** withLock for a run that indexes files, keeping getIndexHealth current.
+   *  `scope` says whether it covers the workspace or only the files given. */
+  private async indexRun(scope: "workspace" | "files", onProgress: ProgressCb | undefined, op: (onProgress: ProgressCb) => Promise<IndexingResult>): Promise<IndexingResult> {
+    return this.withLock(async () => {
+      this.runProgress = { done: 0, total: 0 };
+      try {
+        const result = await op((status, done, total) => {
+          if (status === "indexing") this.runProgress = { done, total };
+          onProgress?.(status, done, total);
+        });
+        if (scope === "workspace") this.lastFullRun = {};
+        return result;
+      } catch (err) {
+        for (const p of this.pendingFiles) this.failedFiles.set(p, errText(err));
+        if (scope === "workspace") this.lastFullRun = { error: errText(err) };
+        throw err;
+      } finally {
+        this.runProgress = null;
+        this.pendingFiles.clear();
+      }
+    });
+  }
+
+  /** Whether the index covers the workspace, and why not when it does not. */
+  getIndexHealth(): IndexHealth {
+    const stopped = this.lastFullRun?.error;
+    const reason = stopped ?? this.failedFiles.values().next().value;
+    return {
+      state: this.runProgress ? "indexing"
+        : !this.store.getChunkCount() ? "empty"
+          : reason !== undefined ? "incomplete" : "ready",
+      failedFiles: this.failedFiles.size,
+      ...(reason !== undefined ? { reason } : {}),
+      ran: this.lastFullRun !== null,
+      ...(this.runProgress ? { progress: this.runProgress } : {}),
+    };
+  }
+
   private async withLock<T>(op: () => Promise<T>): Promise<T> {
     const release = await this.acquireLock();
     try {
@@ -153,8 +232,9 @@ export class OpenContext {
   }
 
   async indexWorkspace(onProgress?: ProgressCb): Promise<IndexingResult> {
-    return this.withLock(async () => {
+    return this.indexRun("workspace", onProgress, async (onProgress) => {
       const start = Date.now();
+      this.failedFiles.clear();
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       for (const p of this.store.getIndexedPaths()) this.store.removeByPath(p);
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
@@ -171,8 +251,9 @@ export class OpenContext {
   }
 
   async incrementalIndex(onProgress?: ProgressCb): Promise<IndexingResult> {
-    return this.withLock(async () => {
+    return this.indexRun("workspace", onProgress, async (onProgress) => {
       const start = Date.now();
+      this.failedFiles.clear(); // no hash was recorded for them, so all are tried again
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       const known = this.store.getFileHashes();
       const toIndex: File[] = [];
@@ -210,7 +291,7 @@ export class OpenContext {
   }
 
   async addFiles(files: File[]): Promise<IndexingResult> {
-    return this.withLock(async () => {
+    return this.indexRun("files", undefined, async () => {
       const start = Date.now();
       for (const f of files) this.store.removeByPath(f.path);
       const { failed, failedReason } = await this.embedAndStoreFiles(files);
@@ -225,7 +306,7 @@ export class OpenContext {
 
   async removeFromIndex(paths: string[]): Promise<void> {
     return this.withLock(async () => {
-      for (const p of paths) this.store.removeByPath(p);
+      for (const p of paths) { this.store.removeByPath(p); this.failedFiles.delete(p); }
     });
   }
 
@@ -264,6 +345,8 @@ export class OpenContext {
       && (typeof this.parallelism === "number" ? this.parallelism > 0
           : files.length >= AUTO_POOL_MIN_FILES && os.cpus().length >= 4);
     const pool = usePool ? this.ensureChunkPool() : null;
+    this.pendingFiles = new Set(files.map(f => f.path));
+    const done = (file: File): void => { this.pendingFiles.delete(file.path); this.failedFiles.delete(file.path); };
     onProgress?.("indexing", 0, files.length);
     for (let fb = 0; fb < files.length; fb += FILE_BATCH) {
       const fileBatch = files.slice(fb, fb + FILE_BATCH);
@@ -281,7 +364,7 @@ export class OpenContext {
       // failed[]/circuit-breaker machinery below doesn't apply.
       if (!this.store.isVectorAvailable()) {
         this.store.addBatch(chunks);
-        for (const file of fileBatch) this.store.upsertFile(file.path, computeBlobName(file.path, file.contents));
+        for (const file of fileBatch) { this.store.upsertFile(file.path, computeBlobName(file.path, file.contents)); done(file); }
         filesDone += fileBatch.length;
         onProgress?.("indexing", filesDone, files.length);
         continue;
@@ -313,7 +396,7 @@ export class OpenContext {
         }
       } else {
         // Record hashes for every file in the batch (including files with no chunks).
-        for (const file of fileBatch) this.store.upsertFile(file.path, computeBlobName(file.path, file.contents));
+        for (const file of fileBatch) { this.store.upsertFile(file.path, computeBlobName(file.path, file.contents)); done(file); }
         // Only a window that actually contacted the provider proves it's
         // healthy — a zero-chunk window must not reset the circuit breaker.
         if (chunks.length) consecutiveFailures = 0;
@@ -321,6 +404,7 @@ export class OpenContext {
       filesDone += fileBatch.length;
       onProgress?.("indexing", filesDone, files.length);
     }
+    for (const p of failed) this.failedFiles.set(p, failedReason ?? "embedding failed");
     return { failed, failedReason };
   }
 

@@ -1,8 +1,10 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { resolveDesktopConfig } from "./config";
+import { OpenContext } from "../../core/context";
+import { SqliteStore, SqliteStoreOptions, readStoreIdentity } from "../../core/sqlite-store";
 
 let tmp: string | null = null;
 afterEach(() => {
@@ -95,5 +97,41 @@ describe("resolveDesktopConfig", () => {
     fs.mkdirSync(path.join(tmp, ".open-context"), { recursive: true });
     fs.writeFileSync(path.join(tmp, ".open-context", "config.json"), "{ not json");
     expect(() => resolveDesktopConfig({ workspace: tmp!, env: {} })).not.toThrow();
+  });
+});
+
+describe("resolveDesktopConfig with an existing index", () => {
+  let ws: string;
+  beforeEach(() => { ws = fs.mkdtempSync(path.join(os.tmpdir(), "oce-desktop-index-")); });
+  afterEach(() => fs.rmSync(ws, { recursive: true, force: true }));
+  async function indexed(opts: SqliteStoreOptions, dimension = 4): Promise<void> {
+    const store = new SqliteStore(path.join(ws, ".open-context"), dimension, opts);
+    await store.initialize();
+    store.add({ id: "a", path: "a.ts", startLine: 1, endLine: 1, contents: "const a = 1;", vector: opts.keywordOnly ? undefined : new Array(dimension).fill(0.5) });
+    store.close();
+  }
+
+  it("opens it the way it was built", async () => {
+    await indexed({ embeddingModel: "ollama:some-model" }, 7);
+    expect(resolveDesktopConfig({ workspace: ws, env: {} })).toMatchObject({
+      embedding: { provider: "ollama", model: "some-model", dimension: 7 }, onMismatch: "refuse",
+    });
+  });
+
+  it.each(["explicit", "fallback"] as const)("keeps a keyword-only index (%s), even with a key around", async (keywordOnly) => {
+    await indexed({ keywordOnly });
+    const config = resolveDesktopConfig({ workspace: ws, env: { VOYAGE_API_KEY: "k" } });
+    expect(config).toMatchObject({ embedding: { provider: "none" }, keywordOnly, onMismatch: "refuse" });
+    const context = await OpenContext.create(config);
+    expect(context.getChunkCount()).toBe(1);
+    context.close();
+  });
+
+  it("never clears an index it cannot use", async () => {
+    await indexed({ embeddingModel: "voyage:voyage-code-3" }, 1024);
+    for (const env of [{}, { OCE_EMBEDDING_PROVIDER: "ollama" }]) {
+      await expect(OpenContext.create(resolveDesktopConfig({ workspace: ws, env }))).rejects.toThrow(/not changed/);
+      expect(readStoreIdentity(path.join(ws, ".open-context"))).toMatchObject({ populated: true, hasVectors: true, provider: "voyage" });
+    }
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { KeywordFallbackRefusedError, SqliteStore } from "./sqlite-store";
+import { IndexMismatchError, KeywordFallbackRefusedError, SqliteStore, SqliteStoreOptions, readStoreIdentity } from "./sqlite-store";
 import { Chunk } from "./types";
 
 const DIM = 4;
@@ -692,5 +692,147 @@ describe("SqliteStore keyword-only mode (sqlite-vec unavailable)", () => {
     store.add(vectorlessChunk("eta"));
     expect(store.bm25Search("eta", 5).length).toBeGreaterThan(0);
     store.close();
+  });
+});
+
+describe("SqliteStore onMismatch: refuse", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  async function tmp(): Promise<string> {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sqlite-store-refuse-"));
+    dirs.push(dir);
+    return dir;
+  }
+  async function open(dir: string, dim: number, opts: SqliteStoreOptions): Promise<SqliteStore> {
+    const store = new SqliteStore(dir, dim, opts);
+    await store.initialize();
+    return store;
+  }
+  const SEMANTIC: SqliteStoreOptions = { embeddingModel: "ollama:nomic-embed-text" };
+  const KEYWORD: SqliteStoreOptions = { keywordOnly: "explicit" };
+
+  it.each([
+    ["another dimension", SEMANTIC, 8, SEMANTIC, /built for ollama:nomic-embed-text/],
+    ["another model", SEMANTIC, 4, { embeddingModel: "ollama:mxbai" }, /oce index --provider ollama --model mxbai/],
+    ["keyword search asked of a semantic index", SEMANTIC, 4, KEYWORD, /oce index --provider none/],
+    ["semantic search asked of a keyword index", KEYWORD, 4, SEMANTIC, /built for keyword search only/],
+  ])("leaves the index alone: %s", async (_what, built, dim, wanted, message) => {
+    const dir = await tmp();
+    const store = await open(dir, 4, built);
+    store.add(makeChunk("alpha", { vector: built.keywordOnly ? undefined : makeVec(1, 4) }));
+    store.upsertFile("src/alpha.ts", "hash");
+    store.close();
+
+    const refusal = open(dir, dim, { ...wanted, onMismatch: "refuse" });
+    await expect(refusal).rejects.toThrow(IndexMismatchError);
+    await expect(refusal).rejects.toThrow(message);
+    await expect(refusal).rejects.toThrow(/not changed/);
+
+    const intact = await open(dir, 4, built);
+    expect(intact.getFileHashes().get("src/alpha.ts")).toBe("hash");
+    expect(intact.bm25Search("alpha", 5)).toHaveLength(1);
+    if (!built.keywordOnly) expect(intact.vectorSearch(makeVec(1, 4), 5)).toHaveLength(1);
+    intact.close();
+  });
+
+  it.each([
+    ["an older index format", "UPDATE meta SET value = '2' WHERE key = 'schema_version'", /index format v2/],
+    ["lost vectors", "DELETE FROM chunks_vec", /lost its embeddings/],
+  ])("leaves the index alone: %s", async (_what, damage, message) => {
+    const dir = await tmp();
+    const store = await open(dir, 4, SEMANTIC);
+    store.add(makeChunk("alpha", { vector: makeVec(1, 4) }));
+    (store as any).db.exec(damage);
+    store.close();
+    await expect(open(dir, 4, { ...SEMANTIC, onMismatch: "refuse" })).rejects.toThrow(message);
+    expect(readStoreIdentity(dir)).toMatchObject({ populated: true, provider: "ollama" });
+
+    // An index run still repairs it.
+    const rebuilt = await open(dir, 4, { ...SEMANTIC, onMismatch: "verify" });
+    expect(rebuilt.getChunkCount()).toBe(0);
+    rebuilt.close();
+  });
+
+  it("opens a matching index, and replaces one with nothing in it", async () => {
+    const dir = await tmp();
+    (await open(dir, 4, SEMANTIC)).close();
+    const keyword = await open(dir, 4, { keywordOnly: "fallback", onMismatch: "refuse" });
+    keyword.add(makeChunk("alpha", { vector: undefined }));
+    keyword.close();
+    const again = await open(dir, 4, { keywordOnly: "fallback", onMismatch: "refuse" });
+    expect(again.getChunkCount()).toBe(1);
+    again.close();
+  });
+
+  it.each(["verify", "refuse"] as const)("keeps a semantic index when sqlite-vec stops loading (%s)", async (onMismatch) => {
+    const dir = await tmp();
+    const store = await open(dir, 4, SEMANTIC);
+    store.add(makeChunk("alpha", { vector: makeVec(1, 4) }));
+    store.close();
+    const noVec = { resolveVecPath: (): string => { throw new Error("Could not locate sqlite-vec native extension. (test stub)"); } };
+    const refusal = open(dir, 4, { ...SEMANTIC, ...noVec, onMismatch });
+    await expect(refusal).rejects.toThrow(KeywordFallbackRefusedError);
+    await expect(refusal).rejects.toThrow(/ollama:nomic-embed-text[^]*sqlite-vec cannot be loaded/);
+    expect(readStoreIdentity(dir)?.hasVectors).toBe(true);
+  });
+});
+
+describe("readStoreIdentity", () => {
+  let dir: string;
+  beforeEach(async () => { dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sqlite-store-id-")); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  async function build(opts: SqliteStoreOptions, chunk = true): Promise<void> {
+    const store = new SqliteStore(dir, DIM, opts);
+    await store.initialize();
+    if (chunk) store.add(makeChunk("a", opts.keywordOnly ? { vector: undefined } : {}));
+    store.close();
+  }
+
+  it("returns null without a store, and for a file that is not one", () => {
+    expect(readStoreIdentity(dir)).toBeNull();
+    fs.writeFileSync(path.join(dir, "context.db"), "not a database");
+    expect(readStoreIdentity(dir)).toBeNull();
+    expect(readStoreIdentity(path.join(dir, "missing"))).toBeNull();
+    expect(fs.existsSync(path.join(dir, "missing"))).toBe(false);
+  });
+
+  it("reports what the vectors were built with", async () => {
+    await build({ embeddingModel: "ollama:qwen3-embedding:0.6b" });
+    expect(readStoreIdentity(dir)).toEqual({ populated: true, hasVectors: true, provider: "ollama", model: "qwen3-embedding:0.6b", dimension: DIM });
+  });
+
+  it("tells a keyword-only choice from a fallback, and a fallback never hides a choice", async () => {
+    await build({ keywordOnly: "fallback" });
+    expect(readStoreIdentity(dir)).toEqual({ populated: true, hasVectors: false, keywordOnly: "fallback" });
+    await build({ keywordOnly: "explicit" }, false);
+    expect(readStoreIdentity(dir)?.keywordOnly).toBe("explicit");
+    await build({ keywordOnly: "fallback" }, false);
+    expect(readStoreIdentity(dir)?.keywordOnly).toBe("explicit");
+  });
+
+  it("does not let a command that only reads turn a fallback into a choice", async () => {
+    await build({ keywordOnly: "fallback" });
+    await build({ keywordOnly: "explicit", onMismatch: "refuse" }, false);
+    expect(readStoreIdentity(dir)?.keywordOnly).toBe("fallback");
+  });
+
+  it("treats a keyword-only store from before the reason was recorded as a choice", async () => {
+    await build({ keywordOnly: "fallback" });
+    const store = new SqliteStore(dir, DIM, { keywordOnly: "fallback" });
+    await store.initialize();
+    (store as any).db.exec("DELETE FROM meta WHERE key = 'keyword_only'");
+    store.close();
+    expect(readStoreIdentity(dir)?.keywordOnly).toBe("explicit");
+    await build({ keywordOnly: "fallback" }, false); // opening it does not decide the matter
+    expect(readStoreIdentity(dir)?.keywordOnly).toBe("explicit");
+  });
+
+  it("does not write to the store", async () => {
+    await build({ embeddingModel: "voyage:voyage-code-3" });
+    const before = fs.readFileSync(path.join(dir, "context.db"));
+    readStoreIdentity(dir);
+    expect(fs.readFileSync(path.join(dir, "context.db")).equals(before)).toBe(true);
   });
 });

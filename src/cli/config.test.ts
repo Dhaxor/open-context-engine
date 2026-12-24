@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { resolveConfig, validateConfig, staticEmbedder, withStoreOptions } from "./config";
 import { createCliIo } from "./io";
+import { SqliteStore, SqliteStoreOptions } from "../core/sqlite-store";
+import { __setTransformersInstalledForTests } from "../core/embedder";
 
 /**
  * resolveConfig is the front door every store command walks through: file
@@ -19,8 +21,10 @@ beforeEach(() => {
   saved = {};
   for (const k of ENV_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "oce-cli-cfg-"));
+  __setTransformersInstalledForTests(true);
 });
 afterEach(() => {
+  __setTransformersInstalledForTests(null);
   for (const k of ENV_KEYS) {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
@@ -33,7 +37,7 @@ function ioWith(warnings: string[]) {
 }
 
 describe("resolveConfig", () => {
-  it("defaults to local embeddings (hybrid by default) with a one-time voyage hint", () => {
+  it("uses local embeddings when their package is installed, with a one-time voyage hint", () => {
     const warnings: string[] = [];
     const io = ioWith(warnings);
     const first = resolveConfig({ workspace: dir }, io);
@@ -115,5 +119,143 @@ describe("resolveConfig", () => {
     const cmd = withStoreOptions(new Command("x"));
     const names = cmd.options.map(o => o.long);
     expect(names).toEqual(["--store-path", "--chunk-size", "--chunk-overlap", "--max-file-size"]);
+  });
+});
+
+describe("choosing the embedding provider", () => {
+  /** An index on disk, as a run with these settings would have left it. */
+  async function indexed(opts: SqliteStoreOptions, dimension = 4, populated = true): Promise<void> {
+    const store = new SqliteStore(path.join(dir, ".open-context"), dimension, opts);
+    await store.initialize();
+    if (populated) {
+      const vector = opts.keywordOnly ? undefined : new Array(dimension).fill(0.5);
+      store.add({ id: "a", path: "a.ts", startLine: 1, endLine: 1, contents: "const a = 1;", vector });
+    }
+    store.close();
+  }
+  const read = (opts: object = {}) => resolveConfig({ workspace: dir, ...opts }, ioWith([]));
+  const index = (opts: object = {}) => resolveConfig({ workspace: dir, ...opts }, ioWith([]), { mayRebuild: true });
+
+  it("falls back to keyword search when nothing else is available, and says how to change that", async () => {
+    // Fresh modules: the notice is printed once per process.
+    vi.resetModules();
+    const config = await import("./config");
+    const embedder = await import("../core/embedder");
+    embedder.__setTransformersInstalledForTests(false);
+    const said: string[] = [];
+    const first = config.resolveConfig({ workspace: dir }, ioWith(said), { mayRebuild: true });
+    expect(first.embedding.provider).toBe("none");
+    expect(first.keywordOnly).toBe("fallback");
+    config.resolveConfig({ workspace: dir }, ioWith(said));
+    expect(said).toHaveLength(1);
+    expect(said[0].trim().split("\n")).toHaveLength(1);
+    expect(said[0]).toContain(embedder.transformersInstall().command);
+    expect(said[0]).toMatch(/keyword search.*MB.*oce index/);
+  });
+
+  it("uses the provider, model and dimension the index was built with", async () => {
+    await indexed({ embeddingModel: "ollama:qwen3-embedding:0.6b" }, 7);
+    for (const config of [read(), index()]) {
+      expect(config.embedding).toMatchObject({ provider: "ollama", model: "qwen3-embedding:0.6b", dimension: 7 });
+      expect(config.keywordOnly).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["a flag", () => ({ provider: "openai", apiKey: "k" })],
+    ["the environment", () => { process.env.OCE_EMBEDDING_PROVIDER = "openai"; process.env.OPENAI_API_KEY = "k"; return {}; }],
+    ["the config file", () => {
+      fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({ embedding: { provider: "openai" } }));
+      return { apiKey: "k" };
+    }],
+  ])("lets %s win over what the index was built with", async (_source, choose) => {
+    await indexed({ embeddingModel: "ollama:nomic-embed-text" });
+    const opts = choose();
+    expect(read(opts).embedding).toMatchObject({ provider: "openai", model: "text-embedding-3-small" });
+    expect(index(opts).embedding).toMatchObject({ provider: "openai", model: "text-embedding-3-small" });
+  });
+
+  it("only lets the commands that build an index replace one", () => {
+    expect(read().onMismatch).toBe("refuse");
+    expect(index().onMismatch).toBe("verify");
+  });
+
+  it("moves a fallback index up to local embeddings on an index run, never on a read", async () => {
+    await indexed({ keywordOnly: "fallback" });
+    expect(read()).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "none" } });
+    expect(index().embedding.provider).toBe("local");
+    expect(index().keywordOnly).toBeUndefined();
+
+    __setTransformersInstalledForTests(false);
+    expect(index()).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "none" } });
+  });
+
+  it("keeps an index the user made keyword-only that way until they choose otherwise", async () => {
+    await indexed({ keywordOnly: "explicit" });
+    expect(read()).toMatchObject({ keywordOnly: "explicit", embedding: { provider: "none" } });
+    expect(index()).toMatchObject({ keywordOnly: "explicit", embedding: { provider: "none" } });
+    expect(index({ provider: "local" }).embedding.provider).toBe("local");
+  });
+
+  it("gives no say to a semantic index with nothing in it", async () => {
+    // What a first run without the package left behind, up to 0.9.0.
+    await indexed({ embeddingModel: "local:Xenova/all-MiniLM-L6-v2" }, 384, false);
+    __setTransformersInstalledForTests(false);
+    expect(index()).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "none" } });
+    expect(read()).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "none" } });
+  });
+
+  it("names the recorded provider and the way out when it cannot be used here", async () => {
+    await indexed({ embeddingModel: "voyage:voyage-code-3" }, 1024);
+    for (const resolve of [read, index]) {
+      expect(() => resolve()).toThrow(/built with voyage:voyage-code-3[^]*VOYAGE_API_KEY[^]*not changed[^]*oce index --provider none/);
+    }
+    process.env.VOYAGE_API_KEY = "k";
+    expect(read().embedding).toMatchObject({ provider: "voyage", apiKey: "k" });
+  });
+
+  it("asks for the package when the index needs local embeddings and it is gone", async () => {
+    await indexed({ embeddingModel: "local:Xenova/all-MiniLM-L6-v2" }, 384);
+    expect(read().embedding).toMatchObject({ provider: "local", model: "Xenova/all-MiniLM-L6-v2", dimension: 384, batchSize: 16 });
+    __setTransformersInstalledForTests(false);
+    expect(() => read()).toThrow(/built with local:Xenova[^]*npm install[^]*@huggingface\/transformers[^]*not changed/);
+  });
+
+  it("stops before touching anything when local embeddings are asked for without their package", () => {
+    __setTransformersInstalledForTests(false);
+    expect(() => index({ provider: "local" })).toThrow(/npm install.*@huggingface\/transformers/);
+  });
+
+  it("does not guess for an index too old to record its provider", async () => {
+    await indexed({}, 1024);
+    expect(() => read()).toThrow(/1024 dimensions[^]*--provider/);
+    expect(() => index()).toThrow(/not changed/);
+    expect(read({ provider: "voyage", apiKey: "k" }).embedding.provider).toBe("voyage");
+  });
+
+  it("reads with the index's model when only its provider is named", async () => {
+    await indexed({ embeddingModel: "ollama:mxbai-embed-large" }, 9);
+    expect(read({ provider: "ollama" }).embedding).toMatchObject({ model: "mxbai-embed-large", dimension: 9 });
+    // Building again with only the provider named still means its default model.
+    expect(index({ provider: "ollama" }).embedding.model).toBe("nomic-embed-text");
+  });
+
+  it("does not send one provider the model configured for another", () => {
+    fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({ embedding: { provider: "local", model: "all-MiniLM-L6-v2" } }));
+    expect(index({ provider: "voyage", apiKey: "k" }).embedding).toMatchObject({ model: "voyage-code-3", dimension: 1024 });
+  });
+
+  it("takes the provider from a model named on its own", () => {
+    expect(index({ model: "voyage-code-3", apiKey: "k" }).embedding.provider).toBe("voyage");
+    expect(index({ model: "Xenova/all-MiniLM-L6-v2" }).embedding).toMatchObject({ provider: "local", dimension: 384 });
+  });
+
+  it("neither fails nor comments for commands that do not embed", async () => {
+    await indexed({ embeddingModel: "voyage:voyage-code-3" }, 1024);
+    const said: string[] = [];
+    const config = resolveConfig({ workspace: dir }, ioWith(said), { requireCreds: false });
+    expect(config.embedding.provider).toBe("voyage");
+    expect(said).toEqual([]);
   });
 });

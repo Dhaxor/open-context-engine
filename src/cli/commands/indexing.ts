@@ -8,7 +8,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
   const { text, json, progress, error } = io;
 
   withStoreOptions(program.command("index").argument("[workspace]", "Folder to index, same as -w").description("Index workspace").option("-w, --workspace <path>", "Workspace root", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--incremental", "Incremental").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (_workspace, opts) => {
-    const ctx = await OpenContext.create(resolveConfig(opts, io));
+    const ctx = await OpenContext.create(resolveConfig(opts, io, { mayRebuild: true }));
     try {
       text("Indexing..."); const r = opts.incremental ? await ctx.incrementalIndex((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`)) : await ctx.indexWorkspace((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`));
       text(`\nDone in ${r.duration}ms | New: ${r.newlyIndexed.length} | Existing: ${r.alreadyIndexed.length} | Removed: ${r.removed.length} | Chunks: ${ctx.getChunkCount()}`);
@@ -28,7 +28,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
   });
 
   withStoreOptions(program.command("watch").argument("[workspace]", "Folder to index and watch, same as -w").description("Index the workspace and keep it live as files change").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (_workspace, opts) => {
-    const config = resolveConfig(opts, io);
+    const config = resolveConfig(opts, io, { mayRebuild: true });
     const { createLiveContext } = await import("../../core/live-index");
     text(`Indexing ${config.workspaceRoot} ...`);
     const handle = await createLiveContext(config, {

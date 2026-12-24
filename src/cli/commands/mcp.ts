@@ -23,7 +23,7 @@ export function registerMcpCommand(program: import("commander").Command, io: Cli
     .option("--no-embed-cache", "Disable the shared embedding cache")
     .action(async (opts: any) => {
       const { runMCPServer } = await import("../../mcp/server");
-      const config = resolveConfig(opts, io);
+      const config = resolveConfig(opts, io, { mayRebuild: true });
       let audit: AuditLogger | undefined;
       const policy = loadPolicy(config.workspaceRoot);
       if (opts.audit || policyRequiresAudit(policy)) {

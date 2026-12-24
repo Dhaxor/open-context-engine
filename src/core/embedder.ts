@@ -1,7 +1,10 @@
+import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { createRequire } from "module";
 import OpenAI from "openai";
 import { EmbeddingConfig } from "./types";
+import { errText } from "./log";
 
 export type EmbeddingInputType = "document" | "query";
 
@@ -239,16 +242,64 @@ export function __setTransformersLoaderForTests(loader: (() => Promise<any>) | n
   transformersLoader = loader ?? (() => import(TRANSFORMERS_PKG));
 }
 
+/** Seam so tests can run with and without the optional dependency. */
+let installedForTests: boolean | null = null;
+export function __setTransformersInstalledForTests(installed: boolean | null): void {
+  installedForTests = installed;
+}
+
+/** Whether the optional package resolves from where this code runs, which is
+ *  what loading it will do. Resolution only: loading takes a second. */
+export function localEmbeddingsInstalled(): boolean {
+  if (installedForTests !== null) return installedForTests;
+  try { createRequire(__filename).resolve(TRANSFORMERS_PKG); return true; } catch { return false; }
+}
+
+/**
+ * The commands that put @huggingface/transformers where this copy of oce can
+ * resolve it, and that run oce afterwards. Node looks in the node_modules
+ * folders above this file, so the answer depends on how oce was installed, not
+ * on where the user is.
+ */
+export function transformersInstall(packageRoot = path.resolve(__dirname, "..", "..")): { command: string; oce: string } {
+  const at = packageRoot.lastIndexOf(path.join("node_modules", "@dhaxor", "open-context"));
+  // Not installed from npm: a checkout, or the VS Code extension's bundle.
+  if (at < 0) return { command: `npm install ${TRANSFORMERS_PKG}`, oce: "oce" };
+  const root = path.resolve(packageRoot.slice(0, at));
+  // npx keeps the packages of each command line in a folder of their own, so
+  // nothing installed later reaches this one. A global install does last.
+  if (root.split(path.sep).includes("_npx")) return { command: `npm install -g @dhaxor/open-context ${TRANSFORMERS_PKG}`, oce: "oce" };
+  // A project has a package.json beside node_modules; npm's global folder has none.
+  if (!fs.existsSync(path.join(root, "package.json"))) return { command: `npm install -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+  return { command: root === process.cwd() ? `npm install ${TRANSFORMERS_PKG}` : `npm install --prefix "${root}" ${TRANSFORMERS_PKG}`, oce: "npx oce" };
+}
+
+/** Room the package takes with its dependencies. onnxruntime-node adds CUDA
+ *  libraries on x64 Linux. Measured with version 4.3.1. */
+export function transformersInstallSize(): string {
+  return process.platform === "linux" && process.arch === "x64" ? "740 MB" : "500 MB";
+}
+
+/** How to go from keyword search to semantic search, as one sentence. */
+export function semanticSearchHint(): string {
+  const { command, oce } = transformersInstall();
+  return `To add semantic search (a ${transformersInstallSize()} install), run '${command}', then '${oce} index'.`;
+}
+
 /** Shared entry to the optional @huggingface/transformers module (embeddings
  *  AND the local reranker use it) with one actionable error message. */
 export async function loadTransformersModule(feature: string): Promise<any> {
   try {
     return await transformersLoader();
-  } catch {
+  } catch (err) {
+    if (localEmbeddingsInstalled()) {
+      // Telling someone to install what they already have sends them in circles.
+      throw new Error(`${feature} could not load '@huggingface/transformers': ${errText(err)}. Reinstall it with: ${transformersInstall().command}`);
+    }
     throw new Error(
       `${feature} needs the optional dependency '@huggingface/transformers'. ` +
-      "Install it with: npm install @huggingface/transformers " +
-      "(first run downloads the model to " + localModelCacheDir() + ", offline afterwards).",
+      `Install it with: ${transformersInstall().command} ` +
+      `(about ${transformersInstallSize()}; the first run downloads the model to ${localModelCacheDir()}, offline afterwards).`,
     );
   }
 }
@@ -263,7 +314,7 @@ export function localModelCacheDir(): string {
  * The model downloads once into localModelCacheDir() and runs offline after
  * that — "no code leaves your machine" with no Ollama install required.
  *
- * The dependency is an optional peer (~ tens of MB with onnxruntime), so it is
+ * The dependency is an optional peer (hundreds of MB with onnxruntime), so it is
  * imported lazily and a missing install produces one actionable error instead
  * of a resolve crash at require time.
  */
@@ -282,16 +333,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
   private getPipe(): Promise<any> {
     if (!this.pipePromise) {
       this.pipePromise = (async () => {
-        let transformers: any;
-        try {
-          transformers = await transformersLoader();
-        } catch {
-          throw new Error(
-            "Local embeddings need the optional dependency '@huggingface/transformers'. " +
-            "Install it with: npm install @huggingface/transformers " +
-            "(first run downloads the model to " + localModelCacheDir() + ", offline afterwards).",
-          );
-        }
+        const transformers = await loadTransformersModule("The local embedding provider");
         if (transformers.env) transformers.env.cacheDir = localModelCacheDir();
         // q8 quantization: ~4x smaller download, near-identical retrieval quality.
         try {
