@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs"; import * as http from "node:http"; import * as os from "node:os"; import * as path from "node:path";
+import { defaultCodebaseTools } from "../agent/agent";
+import { OpenContext } from "./context";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const c of cleanup.splice(0)) c(); });
+
+function workspace(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oce-gap-"));
+  cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "a.ts"), "export function alpha() { return 1; }\n");
+  return dir;
+}
+
+describe("the agent's tools on an index that has no answers", () => {
+  it("says the index is empty instead of that nothing was found", async () => {
+    const root = workspace();
+    const context = await OpenContext.create({ workspaceRoot: root, embedding: { provider: "none", model: "none", dimension: 8, batchSize: 8 } });
+    cleanup.push(() => context.close());
+    const call = (name: string, args: any) => defaultCodebaseTools(context).find(t => t.name === name)!.handler(args);
+    for (const [name, args] of [["codebase-retrieval", { information_request: "alpha" }], ["find-symbol-definition", { symbol: "alpha" }], ["find-symbol-references", { symbol: "alpha" }], ["list-files", {}], ["repo-map", {}]] as const) {
+      expect(await call(name, args), name).toMatch(/^The index is empty: .* has not been indexed yet/);
+    }
+    expect(await call("read-file", { path: "a.ts" })).toContain("alpha");
+    await context.indexWorkspace();
+    expect(await call("find-symbol-definition", { symbol: "alpha" })).toContain("a.ts");
+    expect(await call("find-symbol-definition", { symbol: "beta" })).toMatch(/^No definition found/);
+  });
+});
+
+describe("a model whose vector length is not known", () => {
+  it("is asked for it, so indexing works", async () => {
+    const server = http.createServer((req, res) => {
+      let body = ""; req.on("data", d => body += d); req.on("end", () => res.end(JSON.stringify({ embeddings: JSON.parse(body).input.map(() => [1, 0, 0, 0, 0]) })));
+    });
+    await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+    cleanup.push(() => server.close());
+    const baseUrl = `http://127.0.0.1:${(server.address() as any).port}`;
+    const context = await OpenContext.create({ workspaceRoot: workspace(), embedding: { provider: "ollama", model: "my-model", baseUrl, dimension: 0, batchSize: 8 } });
+    cleanup.push(() => context.close());
+    expect((context as any).embedder.getDimension()).toBe(5);
+    await context.indexWorkspace();
+    expect(context.getIndexHealth().state).toBe("ready");
+    expect(context.getChunkCount()).toBeGreaterThan(0);
+  });
+  it("names the model when it cannot be asked", async () => {
+    await expect(OpenContext.create({ workspaceRoot: workspace(), embedding: { provider: "ollama", model: "my-model", baseUrl: "http://127.0.0.1:9", dimension: 0, batchSize: 8 } }))
+      .rejects.toThrow(/ollama:my-model embeddings are not working\. Reason: /);
+  });
+});

@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 // A v3 schema carries its own descriptions. v4 keeps them in a registry, which
 // the MCP SDK reads as empty when a project makes npm install a second zod.
 import { z } from "zod/v3";
+import { answerFromIndex, indexGap } from "../core/index-gap";
 import { OpenContext, defaultStorePath } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import { EmbeddingProvider, createEmbeddingProvider, localEmbeddingsInstalled, semanticSearchHint } from "../core/embedder";
@@ -61,28 +62,6 @@ function renderLspHit(context: OpenContext, hit: { path: string; startLine: numb
   return `${tag}\n  [LSP-verified]`;
 }
 
-/**
- * What a tool must say when the index does not cover the workspace, or null
- * when it does. Without it an agent reads "nothing found" as "does not exist".
- */
-function indexGap(context: OpenContext): string | null {
-  const { state, reason, failedFiles, progress, ran } = context.getIndexHealth();
-  if (state === "ready") return null;
-  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
-  const soFar = progress?.total ? ` (${progress.done} of ${files(progress.total)} done)` : "";
-  const why = reason ? ` Reason: ${reason}` : "";
-  if (context.getChunkCount()) {
-    return state === "indexing"
-      ? `Note: the index is being updated${soFar}, so something missing here may still exist.`
-      : `Note: the index is incomplete${failedFiles ? `, ${files(failedFiles)} could not be indexed` : ""}, so something missing here may still exist.${why}`;
-  }
-  const instead = "This does not mean the code does not exist: read or search the files directly.";
-  if (state === "indexing") return `The index is still being built${soFar}. Try again shortly. ${instead}`;
-  if (reason) return `The index is empty because indexing failed${failedFiles ? ` for ${files(failedFiles)}` : ""}.${why}\n${instead}`;
-  if (ran) return `The index is empty: no files to index were found in ${context.getWorkspaceRoot()}.`;
-  return `The index is empty: ${context.getWorkspaceRoot()} has not been indexed yet. Run 'oce index' there. ${instead}`;
-}
-
 /** `source` is a function when the index can be reopened while the server runs
  *  (see runMCPServer); every call then answers from the current one. */
 export async function createMCPServer(source: OpenContext | (() => OpenContext | Promise<OpenContext>), opts: CreateMCPServerOptions = {}): Promise<McpServer> {
@@ -95,10 +74,8 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
     try {
       audit(tool, args);
       const context = await current();
-      const gap = indexGap(context);
-      if (gap && !context.getChunkCount()) return { content: [{ type: "text" as const, text: gap }], isError: true };
-      const text = await answer(context);
-      return { content: [{ type: "text" as const, text: gap ? `${text}\n\n${gap}` : text }] };
+      const { text, empty } = await answerFromIndex(context, () => answer(context));
+      return { content: [{ type: "text" as const, text }], ...(empty ? { isError: true } : {}) };
     } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
   };
   const memory = opts.memory ?? new SessionMemory({ storePath: (await current()).getStorePath() });

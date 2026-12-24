@@ -206,7 +206,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   constructor(config: EmbeddingConfig) {
     this.baseUrl = (config.baseUrl || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
     this.model = config.model || "nomic-embed-text";
-    this.dimension = config.dimension || 768;
+    this.dimension = config.dimension ?? 768;
     this.batchSize = config.batchSize || 64;
   }
 
@@ -221,6 +221,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
       ));
       if (!Array.isArray(json.embeddings)) throw new Error("Ollama: unexpected response shape (missing embeddings[])");
       out.push(...json.embeddings);
+      if (!this.dimension) this.dimension = out[0]?.length ?? 0;
     }
     return out;
   }
@@ -326,7 +327,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
 
   constructor(config: EmbeddingConfig) {
     this.model = config.model || "Xenova/all-MiniLM-L6-v2";
-    this.dimension = config.dimension || 384;
+    this.dimension = config.dimension ?? 384;
     this.batchSize = config.batchSize || 16;
   }
 
@@ -364,6 +365,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
       const res = await pipe(batch, { pooling: "mean", normalize: true });
       const vectors: number[][] = typeof res.tolist === "function" ? res.tolist() : res;
       out.push(...vectors);
+      if (!this.dimension) this.dimension = out[0]?.length ?? 0;
     }
     return out;
   }

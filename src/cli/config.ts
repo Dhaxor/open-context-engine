@@ -98,7 +98,9 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   // "all-MiniLM-L6-v2" → "Xenova/all-MiniLM-L6-v2"); unknown keys pass through.
   const model = modelInfo?.model ?? modelKey;
   const recordedDimension = recorded?.provider === provider && recorded.model === model ? recorded.dimension : undefined;
-  const dimension = modelInfo?.dimension ?? recordedDimension ?? 1024;
+  // A model the registry does not list: `local` and `ollama` find out by running it.
+  const canAsk = !!o.mayRebuild && (provider === "local" || provider === "ollama");
+  const dimension = modelInfo?.dimension ?? recordedDimension ?? (canAsk ? 0 : 1024);
   let apiKey: string | undefined, baseUrl: string | undefined;
   const batchSize = modelInfo?.batchSize ?? 32;
   let refused = false;

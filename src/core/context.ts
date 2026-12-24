@@ -112,6 +112,11 @@ export class OpenContext {
     // did not also set keywordOnly.
     const keywordOnly = config.keywordOnly ?? (config.embedding.provider === "none" ? "explicit" : undefined);
     if (config.onMismatch === "verify" && !keywordOnly) await ctx.verifyBeforeRebuild(embeddingModel);
+    if (!keywordOnly && !ctx.embedder.getDimension()) {
+      await ctx.embedder.embed(["open context"], "document").catch(err => {
+        throw new Error(`${embeddingModel} embeddings are not working. Reason: ${errText(err)}`, { cause: err });
+      });
+    }
     ctx.store = new SqliteStore(storePath, ctx.embedder.getDimension(), {
       // Provider and model: vectors from different models can't be compared.
       // Taken from the configuration, so an injected embedder standing in for

@@ -1,3 +1,4 @@
+import { answerFromIndex } from "../core/index-gap";
 import { OpenContext } from "../core/context";
 import { RetrieveOptions } from "../core/retriever";
 import { buildRepoMap } from "../core/repo-map";
@@ -54,7 +55,7 @@ export function defaultCodebaseTools(
   retrieveOptions?: () => RetrieveOptions | Promise<RetrieveOptions>,
   onRetrieval?: RetrievalObserver,
 ): ToolDefinition[] {
-  return [
+  const tools: ToolDefinition[] = [
     {
       name: "codebase-retrieval",
       description: "Semantic + keyword search over the indexed workspace. Returns up to ~15 ranked snippets across multiple files with file paths and line ranges. Call this whenever you need to ground an answer in the codebase; it is cheap to invoke multiple times with different queries.",
@@ -168,10 +169,14 @@ export function defaultCodebaseTools(
       handler: async (args) => {
         const maxChars = args.maxChars ? Math.max(200, Math.min(20000, Number(args.maxChars))) : undefined;
         const map = buildRepoMap(context.getStore(), { pathPrefix: args.pathPrefix ? String(args.pathPrefix) : undefined, maxChars });
-        return map || "The index is empty — nothing to map yet.";
+        return map || "No declared symbols in the indexed files.";
       },
     },
   ];
+  // read-file reads the disk; the others know only what the index holds.
+  return tools.map(tool => tool.name === "read-file" ? tool : {
+    ...tool, handler: async (args) => (await answerFromIndex(context, () => tool.handler(args))).text,
+  });
 }
 
 const SNIPPET_MAX_LINES = 40;

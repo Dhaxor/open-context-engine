@@ -38,7 +38,7 @@ describe("symbol tools", () => {
   } as Chunk);
 
   function toolsFor(ctx: Partial<Record<string, unknown>>) {
-    const c = { getWorkspaceRoot: () => "/tmp/ws", ...ctx } as unknown as OpenContext;
+    const c = { getWorkspaceRoot: () => "/tmp/ws", getIndexHealth: () => ({ state: "ready" }), ...ctx } as unknown as OpenContext;
     const tools = defaultAgentTools({ context: c });
     return {
       def: tools.find(t => t.name === "find-symbol-definition")!,
