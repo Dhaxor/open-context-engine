@@ -65,7 +65,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const workspace = opts.workspace || process.cwd();
   // File config: user (~/.open-context/config.json) then workspace
   // (.open-context/config.json). Flags and env vars always win over files.
-  const { config: file, warnings } = loadFileConfig(workspace);
+  const { config: file, baseUrl: fileBaseUrl, warnings } = loadFileConfig(workspace);
   for (const w of warnings) io.diagnosticsFor(opts).warn(`⚠ config: ${w}`);
   const storePath = opts.storePath ?? file.storePath;
   const recorded = readStoreIdentity(storePath || defaultStorePath(workspace));
@@ -101,9 +101,22 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const dimension = modelInfo?.dimension ?? recordedDimension ?? 1024;
   let apiKey: string | undefined, baseUrl: string | undefined;
   const batchSize = modelInfo?.batchSize ?? 32;
-  if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || fromFile?.baseUrl; }
+  let refused = false;
+  const urlFromFile = (): string | undefined => {
+    // It belongs to the provider it was saved with, not to one a flag names.
+    if (file.embedding?.provider && file.embedding.provider !== provider) return undefined;
+    try {
+      return fileBaseUrl("embedding", provider);
+    } catch (err: any) {
+      if (o.requireCreds !== false) throw err;
+      refused = true;
+      io.diagnosticsFor(opts).warn(`⚠ config: ${err.message}`);
+      return undefined;
+    }
+  };
+  if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; }
-  else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || fromFile?.baseUrl || "http://localhost:11434"; }
+  else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || urlFromFile() || "http://localhost:11434"; }
   const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
   const config: OpenContextConfig = {
     workspaceRoot: workspace,
@@ -119,6 +132,8 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
     // Cache is on for the CLI (commander's --no-embed-cache sets false).
     embedCache: opts.embedCache !== false && (file.embedCache ?? true),
   };
+  // Without the address, embedding would go to the provider's default one.
+  if (refused) config.embedder = staticEmbedder(config.embedding);
   const notice = (message: string): void => {
     if (o.requireCreds !== false) io.diagnosticsFor(opts).warn(`ⓘ ${message}`);
   };

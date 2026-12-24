@@ -101,8 +101,8 @@ describe("resolveProvider", () => {
     expect(resolveProvider({ env: {} as any })).toMatchObject({ provider: "openai", model: findPreset("openai")!.model });
   });
 
-  it("gives ollama its local endpoint without a key", () => {
-    const resolved = resolveProvider({ provider: "ollama", env: {} as any });
+  it("gives ollama its local endpoint without a key, even one meant for another provider", () => {
+    const resolved = resolveProvider({ provider: "ollama", env: { OCE_LLM_API_KEY: "sk-real" } as any });
     expect(resolved.baseUrl).toBe("http://localhost:11434");
     expect(resolved.apiKey).toBeUndefined();
   });

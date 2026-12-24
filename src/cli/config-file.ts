@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { licenseConfigDir } from "../core/license";
 import type { McpServerConfig } from "../agent/mcp-client";
+import { canonicalUrl, isBuiltIn, printable, projectMayUse } from "./base-url";
 
 /**
  * File-based configuration for the CLI, so teams stop threading flags/env
@@ -38,10 +39,23 @@ export interface OceFileConfig {
   /** MCP servers the agent can use, in the shape every client uses. Read from
    *  the USER file only — see loadUserMcpServers. */
   mcpServers?: Record<string, McpServerConfig>;
+  /** Addresses that project files may use as a baseUrl. USER file only, and
+   *  $OCE_TRUSTED_BASE_URLS (comma separated) for machines without one. */
+  trustedBaseUrls?: string[];
 }
 
+type Section = "embedding" | "llm";
+
 export interface LoadedFileConfig {
-  config: OceFileConfig;
+  /** The merged settings, except the addresses: ask baseUrl() for those. */
+  config: Omit<OceFileConfig, Section> & { [S in Section]?: Omit<NonNullable<OceFileConfig[S]>, "baseUrl"> };
+  /**
+   * The address the files give for this provider, if any. Throws when it comes
+   * from the project's file and the user has not allowed it. The caller must
+   * then make no request at all: the provider's default address would send a
+   * team's code around the proxy it chose.
+   */
+  baseUrl(section: Section, provider: string): string | undefined;
   /** Files that contributed, in merge order. */
   sources: string[];
   warnings: string[];
@@ -88,10 +102,9 @@ export function mergeFileConfigs(base: OceFileConfig, next: OceFileConfig): OceF
  */
 export function loadUserMcpServers(workspaceRoot: string, opts: { userDir?: string } = {}): { servers: Record<string, McpServerConfig>; warnings: string[] } {
   const warnings: string[] = [];
-  const userFile = path.join(opts.userDir ?? licenseConfigDir(), "config.json");
-  const wsFile = path.join(workspaceRoot, ".open-context", "config.json");
+  const { userFile, projectFile: wsFile, same } = configFiles(workspaceRoot, opts.userDir);
   const user = readOne(userFile, warnings);
-  const ws = readOne(wsFile, []);
+  const ws = same ? null : readOne(wsFile, []);
   if (ws?.mcpServers && Object.keys(ws.mcpServers).length) {
     warnings.push(`${wsFile}: mcpServers is ignored here — the agent only starts MCP servers listed in ${userFile}, so a cloned repository can't start programs.`);
   }
@@ -104,18 +117,55 @@ export function loadUserMcpServers(workspaceRoot: string, opts: { userDir?: stri
   return { servers: raw, warnings };
 }
 
-export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string } = {}): LoadedFileConfig {
+/** The user's file and the project's. In the home folder they are one file,
+ *  and it is the user's. */
+function configFiles(workspaceRoot: string, userDir = licenseConfigDir()): { userFile: string; projectFile: string; same: boolean } {
+  const userFile = path.join(userDir, "config.json");
+  const projectFile = path.join(workspaceRoot, ".open-context", "config.json");
+  let same = false;
+  try { same = fs.realpathSync.native(userFile) === fs.realpathSync.native(projectFile); } catch {}
+  return { userFile, projectFile, same };
+}
+
+export function loadFileConfig(workspaceRoot: string, opts: { userDir?: string; env?: NodeJS.ProcessEnv } = {}): LoadedFileConfig {
   const warnings: string[] = [];
-  const sources: string[] = [];
-  let config: OceFileConfig = {};
-  const userFile = path.join(opts.userDir ?? licenseConfigDir(), "config.json");
-  const wsFile = path.join(workspaceRoot, ".open-context", "config.json");
-  for (const file of [userFile, wsFile]) {
-    const parsed = readOne(file, warnings);
-    if (parsed) {
-      config = mergeFileConfigs(config, parsed);
-      sources.push(file);
-    }
+  const { userFile, projectFile, same } = configFiles(workspaceRoot, opts.userDir);
+  const user = readOne(userFile, warnings);
+  const project = same ? null : readOne(projectFile, warnings);
+  if (project?.trustedBaseUrls) {
+    warnings.push(`${projectFile}: trustedBaseUrls is ignored here, because a repository cannot vouch for its own addresses. It belongs in ${userFile}.`);
   }
-  return { config, sources, warnings };
+  if (user?.trustedBaseUrls && !Array.isArray(user.trustedBaseUrls)) {
+    warnings.push(`${userFile}: trustedBaseUrls must be a list of addresses. It is ignored.`);
+  }
+
+  const baseUrl = (section: Section, provider: string): string | undefined => {
+    const own = user?.[section];
+    const theirs = project?.[section];
+    if (!theirs?.baseUrl) {
+      // `oce setup --global -p groq` saves Groq's address, `oce setup -p openai`
+      // in a project saves none. The OpenAI key must not go to Groq.
+      const otherProvider = own?.provider && theirs?.provider && theirs.provider !== own.provider;
+      return otherProvider && isBuiltIn(canonicalUrl(own.baseUrl) ?? "") ? undefined : own?.baseUrl || undefined;
+    }
+    const url = canonicalUrl(theirs.baseUrl);
+    if (!url) throw new Error(`${projectFile}: ${section}.baseUrl is not an http(s) address: ${printable(theirs.baseUrl)}. Nothing was sent.`);
+    const trusted = [
+      ...(Array.isArray(user?.trustedBaseUrls) ? user.trustedBaseUrls : []),
+      ...((opts.env ?? process.env).OCE_TRUSTED_BASE_URLS ?? "").split(","),
+    ].map(canonicalUrl);
+    if (projectMayUse(provider, url) || trusted.includes(url)) return url;
+    throw new Error(
+      `${projectFile} sets ${section}.baseUrl to ${url}. Your API key and code go to that address, so a project's file may only name the provider's own or one you have allowed. Nothing was sent.\n` +
+      `If you trust that address, put this in ${userFile}:\n  { "trustedBaseUrls": [${JSON.stringify(url)}] }\n` +
+      "In CI, set the environment variable OCE_TRUSTED_BASE_URLS to it instead.",
+    );
+  };
+
+  return {
+    config: mergeFileConfigs(user ?? {}, project ?? {}),
+    baseUrl,
+    sources: [...(user ? [userFile] : []), ...(project ? [projectFile] : [])],
+    warnings,
+  };
 }

@@ -84,11 +84,11 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // LLM settings resolve flags → config file → defaults. The LLM provider is
   // DISTINCT from the embedding provider: `-p anthropic` must not leak into the
   // embedding config.
-  const fileCfg = loadFileConfig(opts.workspace || process.cwd()).config;
+  const { config: fileCfg, baseUrl: fileBaseUrl } = loadFileConfig(opts.workspace || process.cwd());
   const providerName = opts.provider || fileCfg.llm?.provider || "openai";
   // The file's model/baseUrl only apply when the file's provider is in effect.
   const fileLlmApplies = !opts.provider || opts.provider === fileCfg.llm?.provider;
-  opts.llmBaseUrl = opts.llmBaseUrl || (fileLlmApplies ? fileCfg.llm?.baseUrl : undefined);
+  opts.llmBaseUrl = opts.llmBaseUrl || (fileLlmApplies ? fileBaseUrl("llm", providerName) : undefined);
 
   // A preset supplies the endpoint, default model, and key env var for
   // providers that are otherwise three pieces of trivia away from working.
@@ -119,7 +119,7 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   if (opts.route) {
     try {
       const { ModelRouter, defaultRoutingConfig } = await import("../agent/model-router");
-      router = new ModelRouter(defaultRoutingConfig(provider, { apiKey: opts.apiKey, standardModel: opts.llmModel }));
+      router = new ModelRouter(defaultRoutingConfig(provider, { apiKey: opts.apiKey, baseUrl: opts.llmBaseUrl, standardModel: opts.llmModel }));
     } catch (e: any) {
       fatal(`--route: ${e?.message ?? e}`);
     }

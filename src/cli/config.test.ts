@@ -86,12 +86,12 @@ describe("resolveConfig", () => {
   it("reads provider, model, and baseUrl from the workspace config file", () => {
     fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({
-      embedding: { provider: "ollama", model: "nomic-embed-text", baseUrl: "http://file-host:11434" },
+      embedding: { provider: "ollama", model: "nomic-embed-text", baseUrl: "http://127.0.0.1:11500" },
     }));
     const config = resolveConfig({ workspace: dir }, ioWith([]));
     expect(config.embedding.provider).toBe("ollama");
     expect(config.embedding.model).toBe("nomic-embed-text");
-    expect(config.embedding.baseUrl).toBe("http://file-host:11434");
+    expect(config.embedding.baseUrl).toBe("http://127.0.0.1:11500");
     expect(config.keywordOnly).toBeUndefined();
   });
 

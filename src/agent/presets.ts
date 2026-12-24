@@ -168,8 +168,13 @@ export function freePresets(): ProviderPreset[] {
   return PROVIDER_PRESETS.filter(p => p.cost !== "paid");
 }
 
-/** The key for a preset, from its own env vars then the generic override. */
+/**
+ * The key for a preset, from its own env vars then the generic override. Ollama
+ * takes none, so a key set for another provider never goes to its address,
+ * which a project's config file can name (see src/cli/base-url.ts).
+ */
 export function keyFor(preset: ProviderPreset, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!preset.keyEnv.length) return undefined;
   for (const name of preset.keyEnv) {
     if (env[name]) return env[name];
   }

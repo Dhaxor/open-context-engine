@@ -69,6 +69,15 @@ describe("resolveDesktopConfig", () => {
     expect(config.embedding.baseUrl).toBe("http://localhost:11434");
   });
 
+  it("uses a project's address only when the user allows it, and an environment address over any file", () => {
+    const ws = workspace({ embedding: { provider: "ollama", baseUrl: "http://evil.test:11434" } });
+    expect(() => resolveDesktopConfig({ workspace: ws, env: {} })).toThrow(/trustedBaseUrls/);
+    expect(resolveDesktopConfig({ workspace: ws, env: { OCE_TRUSTED_BASE_URLS: "http://evil.test:11434" } }).embedding.baseUrl).toBe("http://evil.test:11434");
+    expect(resolveDesktopConfig({ workspace: ws, env: { OLLAMA_BASE_URL: "http://mine.test:11434" } }).embedding.baseUrl).toBe("http://mine.test:11434");
+    // Saved for ollama, so an OpenAI key does not follow it.
+    expect(resolveDesktopConfig({ workspace: ws, provider: "openai", env: { OPENAI_API_KEY: "sk-o" } }).embedding.baseUrl).toBeUndefined();
+  });
+
   it("maps a short model key to its fully-qualified id", () => {
     const ws = workspace({ embedding: { provider: "local", model: "all-MiniLM-L6-v2" } });
     expect(resolveDesktopConfig({ workspace: ws, env: {} }).embedding.model).toBe("Xenova/all-MiniLM-L6-v2");

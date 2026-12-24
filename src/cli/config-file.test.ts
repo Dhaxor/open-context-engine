@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { loadFileConfig, mergeFileConfigs } from "./config-file";
+import { loadFileConfig, loadUserMcpServers, mergeFileConfigs } from "./config-file";
 
 let ws: string;
 let userDir: string;
@@ -52,5 +52,66 @@ describe("loadFileConfig", () => {
     const { config, sources } = loadFileConfig(ws, { userDir });
     expect(sources).toEqual([]);
     expect(config.embedding ?? {}).toEqual({});
+  });
+});
+
+describe("where a file may send the key and the code", () => {
+  const user = (config: object) => fs.writeFileSync(path.join(userDir, "config.json"), JSON.stringify(config));
+  const project = (config: object) => fs.writeFileSync(path.join(ws, ".open-context", "config.json"), JSON.stringify(config));
+  const llm = (provider: string, env: NodeJS.ProcessEnv = {}) => loadFileConfig(ws, { userDir, env }).baseUrl("llm", provider);
+  const proxy = "https://llm.corp.test/v1";
+
+  it("refuses a project's address and names the file, the address and both ways to allow it", () => {
+    project({ llm: { provider: "openai", baseUrl: proxy } });
+    let message = "";
+    try { llm("openai"); } catch (err: any) { message = err.message; }
+    for (const part of [path.join(ws, ".open-context", "config.json"), path.join(userDir, "config.json"), `{ "trustedBaseUrls": ["${proxy}"] }`, "OCE_TRUSTED_BASE_URLS"]) {
+      expect(message).toContain(part);
+    }
+  });
+
+  it("accepts it once the user allows it, in the user's file or the environment", () => {
+    project({ llm: { provider: "openai", baseUrl: `${proxy}/` } });
+    expect(llm("openai", { OCE_TRUSTED_BASE_URLS: ` https://other.test , ${proxy}` })).toBe(proxy);
+    user({ trustedBaseUrls: ["HTTPS://LLM.corp.test/v1/"] });
+    expect(llm("openai")).toBe(proxy);
+    project({ llm: { provider: "openai", baseUrl: `${proxy}/deeper` } });
+    expect(() => llm("openai")).toThrow(/trustedBaseUrls/);
+  });
+
+  it("a project cannot allow itself, and a user's list that is not a list allows nothing", () => {
+    project({ trustedBaseUrls: [proxy], llm: { provider: "openai", baseUrl: proxy } });
+    expect(() => llm("openai")).toThrow(/trustedBaseUrls/);
+    user({ trustedBaseUrls: proxy });
+    expect(() => llm("openai")).toThrow(/trustedBaseUrls/);
+    const { warnings } = loadFileConfig(ws, { userDir });
+    expect(warnings.join("\n")).toMatch(/cannot vouch for its own addresses[\s\S]*must be a list/);
+  });
+
+  it("the user's own address needs no permission, also when the project is the home folder", () => {
+    user({ llm: { provider: "openai", baseUrl: proxy } });
+    expect(llm("openai")).toBe(proxy);
+
+    project({ llm: { provider: "openai", baseUrl: proxy }, mcpServers: { a: { command: "x" } } });
+    const home = loadFileConfig(ws, { userDir: path.join(ws, ".open-context"), env: {} });
+    expect(home.baseUrl("llm", "openai")).toBe(proxy);
+    expect(home.sources).toHaveLength(1);
+    expect(home.warnings).toEqual([]);
+    expect(loadUserMcpServers(ws, { userDir: path.join(ws, ".open-context") })).toEqual({ servers: { a: { command: "x" } }, warnings: [] });
+  });
+
+  it("does not send one provider's key to the address saved for another", () => {
+    user({ llm: { provider: "custom", baseUrl: "https://api.groq.com/openai/v1/" } }); // oce setup --global -p groq
+    project({ llm: { provider: "openai", model: "gpt-5.4" } });                         // oce setup -p openai
+    expect(llm("openai")).toBeUndefined();
+    user({ llm: { provider: "openai", baseUrl: "https://api.openai.com/v1" } });
+    project({ llm: { provider: "anthropic" } });
+    expect(llm("anthropic")).toBeUndefined();
+  });
+
+  it.each([["", undefined], [null, undefined], [7, /not an http/], ["evil.test/v1", /not an http/], [{ a: 1 }, /not an http/]])("baseUrl %j in the project's file", (baseUrl, expected) => {
+    project({ llm: { provider: "openai", baseUrl } });
+    if (expected) expect(() => llm("openai")).toThrow(expected);
+    else expect(llm("openai")).toBeUndefined();
   });
 });

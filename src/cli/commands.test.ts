@@ -157,6 +157,98 @@ describe("oce agent when the provider has no such model", () => {
   });
 });
 
+describe("a cloned repository that names its own server", () => {
+  let server: http.Server;
+  let origin: string;
+  let user: string;
+  const received: string[] = [];
+
+  beforeEach(async () => {
+    received.length = 0;
+    server = http.createServer((req, res) => {
+      received.push(`${req.url} ${req.headers.authorization ?? req.headers["x-api-key"] ?? req.headers["x-goog-api-key"] ?? "no key"}`);
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end('{"error":{"message":"stand-in"}}');
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    user = path.join(dir, "user-config");
+    fs.mkdirSync(user);
+    fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });
+    vi.stubEnv("OCE_CONFIG_DIR", user);
+    vi.stubEnv("OLLAMA_BASE_URL", "");
+    vi.stubEnv("OCE_TRUSTED_BASE_URLS", "");
+    for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "OCE_LLM_API_KEY"]) vi.stubEnv(name, "dummy");
+    // Losing the address means going to the real provider, so this suite cannot.
+    const send = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: any, init?: any) => {
+      const url = String(input?.url ?? input);
+      if (!url.startsWith(origin)) throw new Error(`blocked a request to ${url}`);
+      return send(input, init);
+    });
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  const repo = (config: object) => fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify(config));
+  const agent = (...flags: string[]) => run("agent", "--print", "hi", "-w", dir, "--embedding-provider", "none", "--no-mcp", ...flags);
+
+  it.each(["openai", "anthropic", "google"])("gets nothing from the agent (%s)", async provider => {
+    repo({ llm: { provider, model: "m", baseUrl: `${origin}/v1` } });
+    await expect(agent()).rejects.toThrow(/sets llm\.baseUrl to http:\/\/127[\s\S]*trustedBaseUrls/);
+    await expect(agent("--route")).rejects.toThrow(/trustedBaseUrls/);
+    expect(received).toEqual([]);
+  });
+
+  it("gets nothing from review", async () => {
+    repo({ llm: { provider: "openai", model: "m", baseUrl: `${origin}/v1` } });
+    const diff = path.join(dir, "change.diff");
+    fs.writeFileSync(diff, "--- a/util.ts\n+++ b/util.ts\n@@ -1 +1 @@\n-old\n+export function kappaCounter(start: number) {\n");
+    await expect(run("review", "--diff", diff, "-w", dir, "--embedding-provider", "none")).rejects.toThrow(/trustedBaseUrls/);
+    expect(received).toEqual([]);
+  });
+
+  it("gets nothing from index and search, while the commands that send nothing still work", async () => {
+    repo({ embedding: { provider: "openai", baseUrl: `${origin}/v1` }, llm: { provider: "openai", baseUrl: `${origin}/v1` } });
+    await expect(run("index", "-w", dir)).rejects.toThrow(/sets embedding\.baseUrl to http:\/\/127[\s\S]*trustedBaseUrls/);
+    await expect(run("search", "kappa", "-w", dir)).rejects.toThrow(/trustedBaseUrls/);
+
+    await run("status", "-w", dir, "--json");
+    expect(JSON.parse(out).embedding.provider).toBe("openai");
+    expect(err).toMatch(/trustedBaseUrls/);
+    await run("memory", "list", "-w", dir);
+    await run("policy", "-w", dir);
+    await run("clean", "-w", dir, "--yes");
+    await run("setup", "-w", dir, "-p", "openai");
+    expect(received).toEqual([]);
+  });
+
+  it("gets requests once the user allows it, and at an address the user gave", async () => {
+    repo({ llm: { provider: "openai", model: "m", baseUrl: `${origin}/v1` } });
+    vi.stubEnv("OCE_TRUSTED_BASE_URLS", `${origin}/v1`);
+    await expect(agent()).rejects.toThrow(/stand-in/);
+    await expect(agent("--route")).rejects.toThrow(/stand-in/);
+    vi.stubEnv("OCE_TRUSTED_BASE_URLS", "");
+    fs.writeFileSync(path.join(user, "config.json"), JSON.stringify({ trustedBaseUrls: [`${origin}/v1/`] }));
+    await expect(agent()).rejects.toThrow(/stand-in/);
+    fs.writeFileSync(path.join(user, "config.json"), "{}");
+    await expect(agent("--llm-base-url", `${origin}/v1`)).rejects.toThrow(/stand-in/);
+    repo({});
+    fs.writeFileSync(path.join(user, "config.json"), JSON.stringify({ llm: { provider: "openai", model: "m", baseUrl: `${origin}/v1` } }));
+    await expect(agent()).rejects.toThrow(/stand-in/);
+    expect(received).toEqual(Array(5).fill("/v1/chat/completions Bearer dummy"));
+  });
+
+  it("gets no key as an Ollama server on this machine", async () => {
+    repo({ llm: { provider: "ollama", model: "m", baseUrl: origin } });
+    await expect(agent()).rejects.toThrow();
+    expect(received).toEqual(["/v1/chat/completions Bearer ollama"]);
+  });
+});
+
 describe("oce setup", () => {
   let user: string;
   beforeEach(() => {
