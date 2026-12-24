@@ -296,12 +296,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         else void refreshStatus();
     }));
 
-    const restartWatching = async () => {
-        if (vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true)) {
-            await svc.startWatching().catch((err) => console.error("[openContext] watcher failed:", err));
-        }
-    };
-
     const runIndex = async (
         label: string,
         /** `rebase` is for ops that reopen the store themselves (a new index
@@ -325,7 +319,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                             `Indexed ${s.indexedFiles} files, but ${result.failed.length} failed to embed and will be retried on the next index. ${svc.explainError(result.failedReason)}`.trim(),
                         );
                     } else {
-                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)${s.keywordReason ? `. ${s.degradedReason}` : ""}`);
+                        // After "rebuilt" the user may have to run it again, so say how to go on.
+                        const mode = s.keywordReason?.kind === "rebuilt" ? explainKeywordSearch(s.keywordReason, s.keptIndex) : s.degradedReason;
+                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)${s.keywordReason ? `. ${mode}` : ""}`);
                     }
                 } catch (err: any) {
                     // The run may have rebuilt the store before failing; don't
@@ -351,10 +347,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         vscode.commands.registerCommand("openContext.indexWorkspace", async (by?: unknown) => {
             const asked = by !== SCHEDULED;
             await runIndex("Indexing workspace...", async (progress, token, rebase) => {
-                if (await svc.closeForSemanticRun(asked)) {
-                    rebase();
-                    await restartWatching();
-                }
+                if (await svc.closeForSemanticRun(asked)) rebase();
                 return svc.indexWorkspace((status, current, total) => {
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
                 }, token, asked);
@@ -378,7 +371,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
                 }, token, rebase),
             );
-            await restartWatching();
             traceHost.notifyStateChanged();
         }),
 
@@ -646,9 +638,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             if (!STORE_SETTINGS.some((key) => e.affectsConfiguration(key))) return;
             await svc.dispose();
             svc.bindExtensionContext(context);
-            if (vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true)) {
-                await svc.startWatching().catch(() => {});
-            }
             // A reopen in a new embedding space (provider, model, key — or a key
             // saved in another window, since SecretStorage is shared, taking
             // effect here) rebuilds the store empty, and the watcher only picks

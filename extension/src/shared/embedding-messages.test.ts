@@ -26,9 +26,14 @@ describe("keywordNotice", () => {
 
   it("says that a run replaces the index another process has built", () => {
     const { message, action } = keywordNotice({ kind: "rebuilt" }, { builtWith: "openai:text-embedding-3-small", opensWith: { provider: "openai", model: "text-embedding-3-small" }, change: { provider: "openai", model: "text-embedding-3-small" } });
-    expect(message).toContain("Another process, such as oce index, rebuilt the index of this folder with other settings. This folder also has a semantic index built with openai:text-embedding-3-small.");
+    expect(message).toContain("The index of this folder was built with other settings, for example by oce index. This folder also has a semantic index built with openai:text-embedding-3-small.");
     expect(message).toContain('Or run "Open Context: Index Workspace": that builds a new index in its place.');
     expect(action).toBe("Index Workspace");
+  });
+
+  it("asks for the run once the other process has finished", () => {
+    expect(keywordNotice({ kind: "rebuilt", building: true }).message)
+      .toContain('Another process, such as oce index, is building the index of this folder. For semantic search, run "Open Context: Index Workspace" when that has finished.');
   });
 
   const noKey = (provider: "voyage" | "openai") => ({ kind: "no-key", provider }) as const;

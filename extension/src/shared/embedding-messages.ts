@@ -18,9 +18,10 @@ export type KeywordReason =
   /** Nothing is missing, but a window that indexes only when asked has found a
    *  keyword index. */
   | { kind: "not-built" }
-  /** Nothing is missing, but another process, such as `oce index`, has built
-   *  the index of this folder for other settings. */
-  | { kind: "rebuilt" };
+  /** Nothing is missing, but the index of this folder is for other settings,
+   *  and the user has not asked to replace it. Mostly `oce index` built it.
+   *  `building`: another process is at work on it now. */
+  | { kind: "rebuilt"; building?: boolean };
 
 /** A semantic index this window can't use and left alone (see openIndex). */
 export interface KeptIndex {
@@ -59,7 +60,8 @@ function why(reason: KeywordReason): string {
     case "ollama-no-model": return `Ollama does not have the model ${reason.model}`;
     case "ollama-failed": return `Ollama could not embed a test text: ${reason.error}`;
     case "not-built": return "the semantic index of this folder is not built yet";
-    case "rebuilt": return "another process, such as oce index, rebuilt the index of this folder with other settings";
+    case "rebuilt": return reason.building ? "another process, such as oce index, is building the index of this folder"
+      : "the index of this folder was built with other settings, for example by oce index";
   }
 }
 
@@ -90,7 +92,9 @@ function nextStep(reason: KeywordReason): string {
   if (reason.kind === "ollama-failed") {
     return `For semantic search, ${reason.model === "nomic-embed-text" ? "solve that in Ollama" : "set openContext.embedding.model to nomic-embed-text"} or choose another embedding provider.`;
   }
-  if (reason.kind === "not-built" || reason.kind === "rebuilt") return 'For semantic search, run "Open Context: Index Workspace".';
+  if (reason.kind === "not-built" || reason.kind === "rebuilt") {
+    return `For semantic search, run "Open Context: Index Workspace"${reason.kind === "rebuilt" && reason.building ? " when that has finished" : ""}.`;
+  }
   const fix = ollamaFix(reason);
   if (fix) return `For semantic search, ${fix}.`;
   return "For semantic search on this machine, set openContext.embedding.provider to ollama."
@@ -103,9 +107,8 @@ function semanticIndex(kept: KeptIndex): string {
 }
 
 /**
- * How to search the kept index. The order matters: the model goes first,
- * because a provider that works would open the index with its default model,
- * and that clears it.
+ * How to search the kept index. Each step alone leaves it as it is (see
+ * ContextService.isOthersIndex).
  */
 function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
   const { opensWith, change = {} } = kept;

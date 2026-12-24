@@ -31,6 +31,7 @@ beforeEach(async () => {
         showInputBox: vi.fn(async () => undefined), showErrorMessage: vscode.window.showWarningMessage,
     });
     vscode.window._messages.length = 0;
+    vscode.workspace._configListeners.length = 0;
     vscode.languages.registerCodeActionsProvider = nothing;
     vscode.commands.registerCommand = (name: string, fn: any) => { vscode.commands._handlers.set(name, fn); return nothing(); };
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-activate-"));
@@ -105,12 +106,27 @@ describe("an index that another process rebuilds while it is open here", { timeo
         await activate(context);
     }
     let server: http.Server;
+    const runs = vi.spyOn(ContextService.prototype, "indexWorkspace");
 
     /** `oce index` in a terminal: the same core, with a connection of its own. */
     async function indexElsewhere(config: Partial<OpenContextConfig>): Promise<void> {
         const other = await OpenContext.create({ workspaceRoot: root(), embedding: ollama, ...config });
         await other.incrementalIndex();
         other.close();
+    }
+    /** `oce index` still at work: it has read every file and stored the first. */
+    async function startElsewhere(config: Partial<OpenContextConfig>): Promise<() => Promise<void>> {
+        const other = await OpenContext.create({ workspaceRoot: root(), embedding: ollama, ...config });
+        const files = fs.readdirSync(root()).filter(f => f.endsWith(".ts")).sort().map(f => ({ path: f, contents: fs.readFileSync(path.join(root(), f), "utf8") }));
+        await other.addFiles(files.slice(0, 1));
+        other.getStore().startRun();
+        return async () => { await other.addFiles(files.slice(1)); other.close(); };
+    }
+    /** Skips the seconds that opening an index waits for another process. */
+    async function withoutWaiting<T>(op: () => Promise<T>): Promise<T> {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const clock = setInterval(() => vi.setSystemTime(Date.now() + 2000), 20);
+        try { return await op(); } finally { clearInterval(clock); vi.useRealTimers(); }
     }
     /** The index in the folder, read past the window. */
     const identity = () => readStoreIdentity(storeDir());
@@ -129,12 +145,18 @@ describe("an index that another process rebuilds while it is open here", { timeo
                 res.end(JSON.stringify({ embeddings: input.map(text => Array.from({ length: 768 }, (_, i) => 1 + (text.charCodeAt(i % text.length) % 13))) }));
             });
         });
+        // A busy machine can leave a connection idle for longer than the usual five seconds.
+        server.keepAliveTimeout = 600_000;
         await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
         vi.stubEnv("OLLAMA_BASE_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
         vscode.workspace._config.set("embedding.cache.enabled", false);
     });
     afterEach(async () => {
         await svc.dispose();
+        // A run that this has stopped plans another one, which would start in the next test.
+        await Promise.allSettled(runs.mock.results.map(r => r.value));
+        runs.mockClear();
+        for (const part of context.subscriptions) part.dispose();
         await new Promise(r => { server.close(r); server.closeAllConnections(); });
         vi.unstubAllEnvs();
     });
@@ -174,7 +196,7 @@ describe("an index that another process rebuilds while it is open here", { timeo
         expect(before).toMatchObject({ hasVectors: false });
         vscode.window._messages.length = 0;
         expect(await found("alpha")).toEqual(["a.ts"]);
-        await vi.waitFor(() => expect(messages()).toContain("Another process, such as oce index, rebuilt the index"));
+        await vi.waitFor(() => expect(messages()).toContain("The index of this folder was built with other settings, for example by oce index"));
         // Neither a run by the extension itself nor another setting undoes it.
         await run("openContext.indexWorkspace", "scheduled");
         await svc.dispose();
@@ -296,6 +318,125 @@ describe("an index that another process rebuilds while it is open here", { timeo
         await indexElsewhere(anotherModel);
         await choose({ "embedding.model": "the-users-choice" });
         expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", embeddingModel: "the-users-choice" });
+    });
+
+    it("is replaced at once when the user asks for a run before the window has seen it", async () => {
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(anotherModel);
+        await run("openContext.indexWorkspace");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" });
+    });
+
+    it("stays when a run is asked for while the other process is at work, and the watcher goes on", async () => {
+        await choose({ "embedding.provider": "ollama", autoIndex: true });
+        await run("openContext.indexWorkspace");
+        const finish = await startElsewhere(anotherModel);
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid" });
+        vscode.window._messages.length = 0;
+        await withoutWaiting(() => run("openContext.indexWorkspace"));
+        expect(messages()).toMatch(/1 files.*another process, such as oce index, is building the index of this folder\. .*run "Open Context: Index Workspace" when that has finished/);
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        await finish();
+        const before = identity();
+        expect(before).toMatchObject({ populated: true, model: "another-model" });
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(identity()).toEqual(before);
+        await vi.waitFor(() => expect((svc as any)._watcher).not.toBeNull());
+        await run("openContext.indexWorkspace");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1 });
+        await vi.waitFor(() => expect((svc as any)._watcher).not.toBeNull());
+    });
+
+    it.each(["another model is chosen", "the window is opened"])("stays when %s while the other process is at work", async (when) => {
+        vscode.workspace._config.set("embedding.provider", "ollama");
+        if (when !== "the window is opened") await run("openContext.indexWorkspace");
+        const finish = await startElsewhere(anotherModel);
+        vscode.window._messages.length = 0;
+        await withoutWaiting(async () => {
+            if (when !== "the window is opened") {
+                vscode.workspace._config.set("embedding.model", "the-users-choice");
+                vscode.workspace._fireConfig("openContext.embedding.model");
+            } else {
+                vscode.workspace._config.set("indexOnStartup", true);
+                await reload();
+            }
+            await vi.waitFor(() => expect(messages()).toMatch(/is building the index of this folder\. .*when that has finished/), { timeout: 60_000 });
+        });
+        await finish();
+        const before = identity();
+        expect(before).toMatchObject({ populated: true, model: "another-model" });
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        await svc.dispose();
+        expect(await found("alpha")).toEqual(["a.ts"]);
+        expect(identity()).toEqual(before);
+    });
+
+    it("stays when the window is opened for the first time just before the other process finishes", async () => {
+        const finish = await startElsewhere(anotherModel);
+        vscode.workspace._config.set("embedding.provider", "ollama");
+        const create = OpenContext.create.bind(OpenContext);
+        const opened: (string | undefined)[] = [];
+        const spy = vi.spyOn(OpenContext, "create").mockImplementation(async (config) => {
+            if (!opened.length) await finish();
+            opened.push(config.storePath);
+            return create(config);
+        });
+        try { expect(await found("alpha")).toEqual(["a.ts"]); } finally { spy.mockRestore(); }
+        expect(opened).toEqual([besideDir()]);
+        expect(identity()).toMatchObject({ populated: true, model: "another-model" });
+    });
+
+    it.each([
+        ["beside the main one", anotherModel], ["in its place", { keywordOnly: "explicit" as const }],
+    ])("goes on with the keyword index %s until the main one is finished, and then adds what was saved meanwhile", async (_, config) => {
+        add("b.ts", "beta");
+        await choose({ "embedding.provider": "ollama" });
+        await run("openContext.indexWorkspace");
+        await indexElsewhere(config);
+        expect(await found("beta")).toEqual(["b.ts"]);
+        const finish = await startElsewhere({});
+        expect(identity()).toMatchObject({ populated: true, model: "nomic-embed-text" });
+        expect(await found("beta")).toEqual(["b.ts"]);
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", indexedFiles: 2 });
+        add("c.ts", "gamma");
+        await finish();
+        vscode.workspace._config.set("autoIndex", true);
+        await found("beta");
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid" });
+        await vi.waitFor(async () => expect(await filesIn()).toEqual(["a.ts", "b.ts", "c.ts"]));
+    });
+
+    it.each([
+        ["the model first", "a key", ["embedding.model", "embedding.provider"]], ["the provider first", "a key", ["embedding.provider", "embedding.model"]],
+        ["the provider first", "no key", ["embedding.provider", "embedding.model"]],
+    ])("can be searched after choosing its settings one by one, %s, in a window with %s", async (_, key, steps) => {
+        vi.stubEnv("VOYAGE_API_KEY", key === "a key" ? "made-up" : "");
+        await indexElsewhere(anotherModel);
+        const before = identity();
+        // This window has had an index of its own, or none.
+        const { provider, model, builtAs } = { provider: "voyage", model: "voyage-code-3", builtAs: key === "a key" ? "voyage:voyage-code-3:1024" : "ollama:another-model:768" };
+        await context.workspaceState.update("openContext.lastOpenedIndex", { root: root(), provider, model, builtAs, others: false });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keptIndex: { change: { provider: "ollama", model: "another-model" } } });
+        const settings: Record<string, string> = { "embedding.provider": "ollama", "embedding.model": "another-model" };
+        await choose({ [steps[0]]: settings[steps[0]] });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keptIndex: { builtWith: "ollama:another-model" } });
+        expect(identity()).toEqual(before);
+        await choose({ [steps[1]]: settings[steps[1]] });
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid", indexedFiles: 1, embeddingModel: "another-model" });
+        expect(identity()).toEqual(before);
+    });
+
+    it("stays when a key turns up that nobody saved in this window", async () => {
+        await indexElsewhere({});
+        const before = identity();
+        expect(await svc.getStatus()).toMatchObject({ keywordReason: { kind: "no-key" } });
+        vi.stubEnv("VOYAGE_API_KEY", "made-up");
+        await reload();
+        expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" } });
+        expect(identity()).toEqual(before);
     });
 
     it("does not take one for another's that it made itself while the settings went back and forth", async () => {

@@ -78,17 +78,17 @@ function firstLine(err: unknown): string {
  * Opens the index for `config`. When keyword search is only a fallback and the
  * folder already has a semantic index (built by the `oce` CLI, or with a key
  * that is no longer set), the core refuses to open it: that would throw paid
- * embeddings away. Search still has to work, so keep that index untouched and
- * use a keyword index next to it. `rebuilt`: another process has just rebuilt
- * the index. It may not have put anything in it yet, and an empty one the core
- * would clear.
+ * embeddings away. The core also refuses while another process is building the
+ * index with other settings. Search still has to work, so keep that index
+ * untouched and use a keyword index next to it. `keep`: do that whenever opening
+ * the index would clear it, also when nothing is in it yet.
  */
-export async function openIndex(config: OpenContextConfig, rebuilt = false): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
-    if (!rebuilt || await opensUnchanged(config)) {
+export async function openIndex(config: OpenContextConfig, keep = false): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
+    if (!keep || await opensUnchanged(config)) {
         try {
             return { ctx: await OpenContext.create(config) };
         } catch (err) {
-            if (!(err instanceof Error) || err.name !== "KeywordFallbackRefusedError") throw err;
+            if (!(err instanceof Error) || !["KeywordFallbackRefusedError", "IndexBusyError"].includes(err.name)) throw err;
         }
     }
     const kept = await readKeptIndex(config);
