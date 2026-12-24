@@ -70,12 +70,12 @@ jobs:
         run: |
           node dist/cli/index.js eval -p none --store-path "$RUNNER_TEMP/repo-kw" \
             --cases eval/oce.eval.json \
-            --baseline eval/baseline.keyword.json 2>&1 | tee "$RUNNER_TEMP/repo-kw.txt"
+            --baseline eval/baseline.keyword.json --out "$RUNNER_TEMP/repo-kw.json" 2>&1 | tee "$RUNNER_TEMP/repo-kw.txt"
       - name: Repo gold set — hybrid (local MiniLM, adaptive fusion)
         run: |
           node dist/cli/index.js eval -p local -m all-MiniLM-L6-v2 --store-path "$RUNNER_TEMP/repo-hybrid" \
             --cases eval/oce.eval.json \
-            --baseline eval/minilm.baseline.json 2>&1 | tee "$RUNNER_TEMP/repo-hybrid.txt"
+            --baseline eval/minilm.baseline.json --out "$RUNNER_TEMP/repo-hybrid.json" 2>&1 | tee "$RUNNER_TEMP/repo-hybrid.txt"
       - name: Flask gold set — keyword-only
         run: |
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/flask.tar.gz" \
@@ -84,12 +84,12 @@ jobs:
           # Absolute -w keeps the eval independent of the runner's cwd.
           node dist/cli/index.js eval -w "$PWD/flask-3.1.2" -p none --store-path "$RUNNER_TEMP/flask-kw" \
             --cases eval/external/flask.eval.json \
-            --baseline eval/external/flask.baseline.json 2>&1 | tee "$RUNNER_TEMP/flask-kw.txt"
+            --baseline eval/external/flask.baseline.json --out "$RUNNER_TEMP/flask-kw.json" 2>&1 | tee "$RUNNER_TEMP/flask-kw.txt"
       - name: Flask gold set — hybrid (local MiniLM, adaptive fusion)
         run: |
           node dist/cli/index.js eval -w "$PWD/flask-3.1.2" -p local -m all-MiniLM-L6-v2 --store-path "$RUNNER_TEMP/flask-hybrid" \
             --cases eval/external/flask.eval.json \
-            --baseline eval/external/flask.minilm.baseline.json 2>&1 | tee "$RUNNER_TEMP/flask-hybrid.txt"
+            --baseline eval/external/flask.minilm.baseline.json --out "$RUNNER_TEMP/flask-hybrid.json" 2>&1 | tee "$RUNNER_TEMP/flask-hybrid.txt"
       - name: Gin gold set — keyword-only
         run: |
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/gin.tar.gz" \
@@ -97,12 +97,12 @@ jobs:
           tar xzf "$RUNNER_TEMP/gin.tar.gz"
           node dist/cli/index.js eval -w "$PWD/gin-1.10.0" -p none --store-path "$RUNNER_TEMP/gin-kw" \
             --cases eval/external/gin.eval.json \
-            --baseline eval/external/gin.baseline.json 2>&1 | tee "$RUNNER_TEMP/gin-kw.txt"
+            --baseline eval/external/gin.baseline.json --out "$RUNNER_TEMP/gin-kw.json" 2>&1 | tee "$RUNNER_TEMP/gin-kw.txt"
       - name: Gin gold set — hybrid (local MiniLM, adaptive fusion)
         run: |
           node dist/cli/index.js eval -w "$PWD/gin-1.10.0" -p local -m all-MiniLM-L6-v2 --store-path "$RUNNER_TEMP/gin-hybrid" \
             --cases eval/external/gin.eval.json \
-            --baseline eval/external/gin.minilm.baseline.json 2>&1 | tee "$RUNNER_TEMP/gin-hybrid.txt"
+            --baseline eval/external/gin.minilm.baseline.json --out "$RUNNER_TEMP/gin-hybrid.json" 2>&1 | tee "$RUNNER_TEMP/gin-hybrid.txt"
       - name: Summarize
         if: always()
         run: |
@@ -112,6 +112,13 @@ jobs:
               if [ -f "$f" ]; then echo '```'; cat "$f"; echo '```'; fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      # A new baseline is copied from here: the other repositories are only on the runner.
+      - name: Print the reports
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/*-kw.json "$RUNNER_TEMP"/*-hybrid.json; do
+            if [ -f "$f" ]; then node -p '"report " + process.argv[1] + " " + JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[2])))' "$(basename "$f")" "$f"; fi
+          done
 
   agent-eval:
     name: Agent eval (needs a model key)
@@ -140,6 +147,8 @@ jobs:
 
   benchmarks:
     name: Regenerate the benchmarks page
+    # It commits, and puts the site online. A run started on another branch only measures.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
