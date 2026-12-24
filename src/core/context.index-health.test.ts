@@ -76,6 +76,36 @@ describe("getIndexHealth", () => {
   });
 });
 
+describe("files that another process could not index", () => {
+  it("are known to whoever opens the index, until they are in", async () => {
+    const first = await create(working);
+    await first.incrementalIndex();
+    fs.writeFileSync(path.join(dir, "b.ts"), "export const b = 2;\n");
+    (first as any).embedder = down;
+    await first.incrementalIndex();
+    first.close();
+
+    const second = await create(working, { onMismatch: "refuse" });
+    const missing = { state: "incomplete", failedFiles: 1, reason: expect.stringContaining("provider is down") };
+    expect(second.getIndexHealth()).toEqual({ ...missing, ran: false });
+    await second.addFiles([{ path: "a.ts", contents: "export const a = 3;\n" }]);
+    expect(second.getIndexHealth()).toEqual({ ...missing, ran: false });
+    const third = await create(working, { onMismatch: "refuse" });
+    await second.addFiles([{ path: "b.ts", contents: "export const b = 2;\n" }]);
+    for (const c of [second, third]) expect(c.getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
+  });
+
+  it("are known after a run that stopped, until one gets to its end", async () => {
+    const first = await create({ ...working, embed: async () => { throw Object.assign(new Error("401 Unauthorized"), { status: 401 }); } });
+    await expect(first.indexWorkspace()).rejects.toThrow(/rejected the API key/);
+    first.close();
+    const second = await create(working);
+    expect(second.getIndexHealth()).toMatchObject({ state: "empty", failedFiles: 1, reason: expect.stringMatching(/rejected the API key/), ran: false });
+    await second.incrementalIndex();
+    expect((await create(working)).getIndexHealth()).toEqual({ state: "ready", failedFiles: 0, ran: false });
+  });
+});
+
 describe("onMismatch", () => {
   const other = { embedding: { provider: "ollama" as const, model: "two", dimension: DIM, batchSize: 32 } };
   const model = (name: string, from = working): EmbeddingProvider => ({ ...from, getModel: () => name });

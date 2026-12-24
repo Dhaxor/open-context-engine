@@ -4,6 +4,7 @@ import * as path from "path";
 import * as zlib from "zlib";
 import { pipeline } from "stream/promises";
 import { errText } from "./log";
+import { RUN_KEY } from "./index-run";
 
 /**
  * Team index sync — index artifacts.
@@ -39,6 +40,7 @@ export interface IndexArtifactManifest {
 /** What the installing machine will open the index with. */
 export interface InstallTarget {
   model: string;
+  /** 0 when nobody knows it: oce does not list the model. */
   dimension: number;
   /** When given, must match exactly along with the model: the store rebuilds
    *  on any provider:model difference, so accepting a looser match would
@@ -144,7 +146,10 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
   // Library callers may pass only the model, and "none" is that provider's model.
   const keywordOnly = expected.keywordOnly ?? ((expected.provider ?? expected.model) === "none" ? "explicit" : undefined);
   const { SqliteStore } = await import("./sqlite-store");
-  const store = new SqliteStore(path.dirname(unpacked), expected.dimension, { readOnly: true, ...(keywordOnly ? { keywordOnly } : {}) });
+  // Not asked of the model: it may not be running, and the files that need
+  // embedding after this show it anyway.
+  const dimension = expected.dimension || manifest.dimension;
+  const store = new SqliteStore(path.dirname(unpacked), dimension, { readOnly: true, ...(keywordOnly ? { keywordOnly } : {}) });
   let hasVectors: boolean, readsVectors: boolean, staleReason: string | null;
   try {
     await store.initialize();
@@ -157,7 +162,7 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
 
   const name = (provider: string | undefined, model: string) => (expected.provider !== undefined ? `${provider}:${model}` : model);
   const theirs = `${name(manifest.embeddingProvider, manifest.embeddingModel)} (${manifest.dimension}d)`;
-  const ours = `${name(expected.provider, expected.model)} (${expected.dimension}d)`;
+  const ours = `${name(expected.provider, expected.model)}${expected.dimension ? ` (${expected.dimension}d)` : ""}`;
   if (!hasVectors && readsVectors) {
     throw new Error(
       `Artifact is a keyword-only index (no embeddings), but this workspace is configured for semantic search with ${ours}. ` +
@@ -182,7 +187,7 @@ async function assertInstallable(unpacked: string, manifest: IndexArtifactManife
     const sameSpace = expected.provider !== undefined
       ? manifest.embeddingProvider === expected.provider && manifest.embeddingModel === expected.model
       : norm(manifest.embeddingModel) === norm(expected.model);
-    if (manifest.dimension !== expected.dimension || !sameSpace) {
+    if (manifest.dimension !== dimension || !sameSpace) {
       throw new Error(
         `Artifact was built with ${theirs} but this workspace is configured for ${ours}. ` +
         `Align your embedding settings with the team's, or rebuild the artifact.`,
@@ -216,6 +221,14 @@ async function copyDatabase(src: string, dest: string): Promise<void> {
   } finally {
     db.close();
   }
+}
+
+/** An index can be exported while a run goes on in it, which is over there. */
+async function dropRunNote(unpacked: string): Promise<void> {
+  const { loadBetterSqlite3 } = await import("./sqlite-store");
+  const Database = await loadBetterSqlite3();
+  const db = new Database(unpacked, { fileMustExist: true });
+  try { db.prepare("DELETE FROM meta WHERE key = ?").run(RUN_KEY); } finally { db.close(); }
 }
 
 /** Put the unpacked database in place, keeping the old one as `.pre-pull`. */
@@ -259,6 +272,7 @@ export async function installArtifact(
       throw new Error(`Unsupported artifact format v${manifest.formatVersion} — upgrade open-context-engine.`);
     }
     await assertInstallable(unpacked, manifest, expected);
+    await dropRunNote(unpacked);
     await fs.promises.mkdir(storeDir, { recursive: true });
     const dbPath = path.join(storeDir, "context.db");
     try {

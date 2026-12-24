@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { spawn } from "child_process";
+import { once } from "events";
 import { IndexMismatchError, KeywordFallbackRefusedError, SqliteStore, SqliteStoreOptions, readStoreIdentity } from "./sqlite-store";
 import { Chunk } from "./types";
 
@@ -755,15 +757,45 @@ describe("SqliteStore onMismatch: refuse", () => {
     rebuilt.close();
   });
 
-  it("opens a matching index, and replaces one with nothing in it", async () => {
+  it("opens a matching index, and leaves one for something else alone when it is empty too", async () => {
     const dir = await tmp();
+    // What `oce index` has just begun to build looks like this, for one.
     (await open(dir, 4, SEMANTIC)).close();
-    const keyword = await open(dir, 4, { keywordOnly: "fallback", onMismatch: "refuse" });
-    keyword.add(makeChunk("alpha", { vector: undefined }));
-    keyword.close();
-    const again = await open(dir, 4, { keywordOnly: "fallback", onMismatch: "refuse" });
+    for (const [wanted, dim] of [[{ keywordOnly: "fallback" }, 4], [{ embeddingModel: "ollama:mxbai" }, 4], [SEMANTIC, 8]] as const) {
+      const refusal = open(dir, dim, { ...wanted, onMismatch: "refuse" });
+      await expect(refusal).rejects.toThrow(IndexMismatchError);
+      await expect(refusal).rejects.toThrow(/nothing in it yet[^]*set up for ollama:nomic-embed-text[^]*To build it: oce index/);
+      expect(readStoreIdentity(dir)).toEqual({ populated: false, hasVectors: true, provider: "ollama", model: "nomic-embed-text", dimension: 4 });
+    }
+    const matching = await open(dir, 4, { ...SEMANTIC, onMismatch: "refuse" });
+    matching.add(makeChunk("alpha"));
+    matching.close();
+    const again = await open(dir, 4, { ...SEMANTIC, onMismatch: "refuse" });
     expect(again.getChunkCount()).toBe(1);
     again.close();
+  });
+
+  it("does not say what a new index is before there is something in it", async () => {
+    const dir = await tmp();
+    // The vector length can be a guess.
+    const reader = await open(dir, 1024, { ...SEMANTIC, onMismatch: "refuse" });
+    expect(readStoreIdentity(dir)).toBeNull();
+    const builder = await open(dir, 4, { ...SEMANTIC, onMismatch: "verify" });
+    expect(readStoreIdentity(dir)?.dimension).toBe(4);
+    expect(reader.wasReplaced()).toBe(true);
+    expect(() => reader.add(makeChunk("alpha", { vector: makeVec(1, 1024) }))).toThrow(/rebuilt by another process/);
+    builder.close();
+    reader.close();
+
+    const other = await tmp();
+    const first = await open(other, 4, { ...SEMANTIC, onMismatch: "refuse" });
+    const second = await open(other, 4, { ...SEMANTIC, onMismatch: "refuse" });
+    first.add(makeChunk("alpha"));
+    expect(readStoreIdentity(other)).toMatchObject({ populated: true, dimension: 4 });
+    second.add(makeChunk("beta")); // the same kind, so nobody has taken it away
+    expect(second.wasReplaced()).toBe(false);
+    expect(first.getChunkCount()).toBe(2);
+    first.close(); second.close();
   });
 
   it.each(["verify", "refuse"] as const)("keeps a semantic index when sqlite-vec stops loading (%s)", async (onMismatch) => {
@@ -873,6 +905,88 @@ describe("an index that another process rebuilds while it is open", () => {
     expect(() => mine.upsertFile("src/b.ts", "h")).toThrow(/rebuilt by another process/);
     expect(other.getChunkCount()).toBe(0);
     expect(other.getFileHashes().size).toBe(0);
+    // A file that is saved is taken out before its new contents go in.
+    other.addBatch([makeChunk("a")]);
+    other.upsertFile("src/a.ts", "new");
+    expect(() => mine.removeByPath("src/a.ts")).toThrow(/rebuilt by another process/);
+    expect(other.getChunkCount()).toBe(1);
+    expect(other.getFileHashes()).toEqual(new Map([["src/a.ts", "new"]]));
+    // The same number of dimensions, so sqlite-vec would not notice.
+    fs.chmodSync(dir, 0o555);
+    const third = await open({ embeddingModel: "ollama:third" });
+    fs.chmodSync(dir, 0o755);
+    expect(() => other.vectorSearch(makeVec(1), 5)).toThrow(/rebuilt by another process.*Try again/);
+    third.close();
     mine.close(); other.close();
+  });
+
+  it("keeps its answers when the new index has another model, until that one is finished", async () => {
+    const mine = await open({ embeddingModel: "ollama:one" });
+    mine.addBatch([makeChunk("a")]);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const other = await open({ embeddingModel: "ollama:two", onMismatch: "verify" });
+    expect(mine.wasReplaced()).toBe(true);
+    expect(mine.isReplacementUnfinished()).toBe(true);
+    other.startRun();
+    other.addBatch([makeChunk("b")]);
+    expect(mine.isReplacementUnfinished()).toBe(true);
+    expect(mine.vectorSearch(makeVec(1), 5).map(r => r.chunk.id)).toEqual(["a"]);
+    other.endRun();
+    expect(mine.isReplacementUnfinished()).toBe(false);
+    mine.close(); other.close();
+  });
+});
+
+describe("two processes that write to one index", () => {
+  let dir: string;
+  let open: SqliteStore[];
+  beforeEach(async () => { open = []; dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sqlite-store-two-")); });
+  afterEach(async () => { for (const s of open) s.close(); await fs.promises.rm(dir, { recursive: true, force: true }); });
+  async function connect(): Promise<SqliteStore> {
+    const store = new SqliteStore(dir, DIM, { embeddingModel: "ollama:mock" });
+    await store.initialize();
+    open.push(store);
+    return store;
+  }
+
+  it("take turns, instead of failing while the other one writes", async () => {
+    const store = await connect();
+    store.addBatch([makeChunk("a")]);
+    // better-sqlite3 waits without letting anything else run, so the lock has to be held elsewhere.
+    const holder = spawn(process.execPath, ["-e", `
+      const db = new (require("better-sqlite3"))(process.argv[1]);
+      const hold = () => { db.exec("BEGIN IMMEDIATE"); console.log("locked"); setTimeout(() => { db.exec("COMMIT"); process.stdin.once("data", hold); }, 400); };
+      hold();
+    `, path.join(dir, "context.db")], { stdio: ["pipe", "pipe", "inherit"], cwd: path.resolve(__dirname, "../..") });
+    try {
+      const whileLocked = async (write: () => unknown) => {
+        await once(holder.stdout, "data");
+        const start = Date.now();
+        write();
+        expect(Date.now() - start).toBeGreaterThan(100);
+        holder.stdin.write("again");
+      };
+      await whileLocked(() => store.addBatch([makeChunk("b")]));
+      await whileLocked(() => store.replaceFiles([{ path: "src/c.ts", hash: "h", chunks: [makeChunk("c")], edges: [] }]));
+      await whileLocked(() => store.removeByPath("src/a.ts"));
+      expect([...store.getIndexedPaths()].sort()).toEqual(["src/b.ts", "src/c.ts"]);
+    } finally {
+      holder.kill();
+    }
+  });
+
+  it("store a chunk once, and a file as one of them has read it", async () => {
+    const one = await connect(), two = await connect();
+    one.addBatch([makeChunk("alpha")]);
+    two.addBatch([makeChunk("alpha")]);
+    expect(one.getChunkCount()).toBe(1);
+    expect(one.bm25Search("alpha", 5)).toHaveLength(1);
+    expect(one.vectorSearch(makeVec(1), 5)).toHaveLength(1);
+
+    const version = (v: string) => ({ path: "src/f.ts", hash: v, chunks: [1, 2, 3].map(n => makeChunk(`${v}${n}`, { path: "src/f.ts", startLine: n * 10 })), edges: [] });
+    one.replaceFiles([version("old")]);
+    two.replaceFiles([version("new")]);
+    expect(one.getChunksByPath("src/f.ts").map(c => c.id).sort()).toEqual(["new1", "new2", "new3"]);
+    expect(one.getFileHashes().get("src/f.ts")).toBe("new");
   });
 });

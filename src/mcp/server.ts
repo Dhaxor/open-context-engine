@@ -8,7 +8,8 @@ import { answerFromIndex, indexGap } from "../core/index-gap";
 import { OpenContext, defaultStorePath } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import { EmbeddingProvider, createEmbeddingProvider, semanticSearchHint, testEmbedding } from "../core/embedder";
-import { SqliteStore, readStoreIdentity } from "../core/sqlite-store";
+import { IndexMismatchError, SqliteStore, readStoreIdentity } from "../core/sqlite-store";
+import { IndexRun, describeRun } from "../core/index-run";
 import { checkEmbeddingPolicy, loadPolicy } from "../core/policy";
 import { errText } from "../core/log";
 import { liveIndex } from "../core/live-index";
@@ -31,6 +32,9 @@ export interface CreateMCPServerOptions {
   memory?: SessionMemory;
   /** Why search is keyword-only and what would change that, for index-status. */
   searchModeNote?: () => string | undefined;
+  /** Told about every call that reads from an index, for a caller that closes
+   *  one: the call may still wait for its query to be embedded. */
+  onRead?: (context: OpenContext, call: Promise<unknown>) => void;
 }
 
 /** LSP symbol lookup, best-effort. Returns null whenever no language server
@@ -68,6 +72,20 @@ function renderLspHit(context: OpenContext, hit: { path: string; startLine: numb
  *  (see runMCPServer); every call then answers from the current one. */
 export async function createMCPServer(source: OpenContext | (() => OpenContext | Promise<OpenContext>), opts: CreateMCPServerOptions = {}): Promise<McpServer> {
   const current = async (): Promise<OpenContext> => (typeof source === "function" ? source() : source);
+  const read = async <T>(from: (context: OpenContext) => T | Promise<T>): Promise<T> => {
+    const context = await current();
+    const call = (async () => from(context))();
+    opts.onRead?.(context, call);
+    try {
+      return await call;
+    } catch (err) {
+      // Where both processes keep one file, as on Windows, the index can turn
+      // into another one while a call reads it.
+      const now = await current();
+      if (now === context) throw err;
+      return from(now);
+    }
+  };
   const server = new McpServer({ name: "open-context-engine", version: packageVersion() });
   const audit = (tool: string, args: Record<string, unknown>) =>
     opts.audit?.log("mcp", { tool, arguments: JSON.stringify(args) });
@@ -75,8 +93,7 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
   const fromIndex = async (tool: string, args: Record<string, unknown>, answer: (context: OpenContext) => string | Promise<string>) => {
     try {
       audit(tool, args);
-      const context = await current();
-      const { text, empty } = await answerFromIndex(context, () => answer(context), opts.willIndex);
+      const { text, empty } = await read((context) => answerFromIndex(context, () => answer(context), opts.willIndex));
       return { content: [{ type: "text" as const, text }], ...(empty ? { isError: true } : {}) };
     } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
   };
@@ -110,7 +127,7 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
   } as any, async (p: any) => {
     try {
       audit("read-file", { path: p.path, start_line: p.start_line, end_line: p.end_line });
-      const c = await (await current()).readFile(p.path, p.start_line, p.end_line);
+      const c = await read((context) => context.readFile(p.path, p.start_line, p.end_line));
       if (c === null) return { content: [{ type: "text" as const, text: `Not found: ${p.path}` }], isError: true };
       const isPathOutsideWorkspace = c.includes("path is outside the workspace");
       return {
@@ -187,19 +204,20 @@ export async function createMCPServer(source: OpenContext | (() => OpenContext |
     inputSchema: {},
   } as any, async () => {
     try {
-      const context = await current();
-      const status = context.getStatus();
       audit("index-status", {});
-      const { state, failedFiles, reason, progress } = context.getIndexHealth();
-      const message = indexGap(context, opts.willIndex);
-      // Keyword search somebody chose needs no way out of it.
-      const searchModeNote = opts.searchModeNote?.()
-        ?? (context.getStore().isKeywordFallback() && SqliteStore.sqliteVecResolvable() ? semanticSearchHint() : undefined);
-      const report = {
-        ...status, ...(searchModeNote ? { searchModeNote } : {}), chunks: context.getChunkCount(),
-        state, failedFiles, ...(reason ? { failedReason: reason } : {}), ...(progress ? { progress } : {}),
-        ...(message ? { message } : {}),
-      };
+      const report = await read((context) => {
+        const status = context.getStatus();
+        const { state, failedFiles, reason, progress } = context.getIndexHealth();
+        const message = indexGap(context, opts.willIndex);
+        // Keyword search somebody chose needs no way out of it.
+        const searchModeNote = opts.searchModeNote?.()
+          ?? (context.getStore().isKeywordFallback() && SqliteStore.sqliteVecResolvable() ? semanticSearchHint() : undefined);
+        return {
+          ...status, ...(searchModeNote ? { searchModeNote } : {}), chunks: context.getChunkCount(),
+          state, failedFiles, ...(reason ? { failedReason: reason } : {}), ...(progress ? { progress } : {}),
+          ...(message ? { message } : {}),
+        };
+      });
       return { content: [{ type: "text" as const, text: JSON.stringify(report, null, 2) }] };
     } catch (e: any) { return { content: [{ type: "text" as const, text: `Error: ${e.message}` }], isError: true }; }
   });
@@ -398,7 +416,7 @@ export async function startHttpServer(serverFactory: () => Promise<McpServer>, o
 function semanticUpgrade(config: OpenContextConfig): EmbeddingProvider | null {
   if (config.onMismatch !== "verify" || config.keywordOnly || config.embedding.provider === "none") return null;
   const existing = readStoreIdentity(config.storePath || defaultStorePath(config.workspaceRoot));
-  if (!existing?.populated || existing.hasVectors) return null;
+  if (!existing || existing.hasVectors || !(existing.populated || existing.run)) return null;
   // A provider the policy forbids must not see anything, memories included.
   // OpenContext.create says so and stops the server.
   const policy = config.policy === false ? undefined : config.policy ?? loadPolicy(config.workspaceRoot);
@@ -435,20 +453,37 @@ function whenClientLeaves(transport: StdioServerTransport, done: () => void): vo
 export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServerOptions = {}): Promise<void> {
   const diagnostics = createMcpStderrDiagnostics();
   const upgrade = semanticUpgrade(config);
-  let ctx: OpenContext;
-  if (upgrade) {
-    const embedding: OpenContextConfig["embedding"] = { ...config.embedding, provider: "none", model: "none" };
-    ctx = await OpenContext.create({ ...config, embedding, embedder: createEmbeddingProvider(embedding), keywordOnly: "fallback", onMismatch: "refuse" });
-  } else {
-    ctx = await OpenContext.create(config);
-  }
   let searchModeNote: string | undefined;
   let live = config;
   let closed = false;
-  /** Pending while the index is being reopened, so no tool sees a closed one. */
+  /** Pending while the index is being reopened. */
   let reopening: Promise<OpenContext> | null = null;
+  /** Why there is no index to answer from. */
+  let missing: Error | undefined;
+
+  // An index that another process is building for other settings than ours
+  // cannot be opened yet. The client must not wait for that: it would give up.
+  let opening!: Promise<OpenContext>;
+  const blocked = new Promise<undefined>((resolve) => {
+    const onWait = (run: IndexRun): void => {
+      config.onWait?.(run);
+      missing = new Error(
+        `The index is still being built by ${describeRun(run)}, for other settings than this server has. It is built again for this server after that. Try again shortly. ` +
+        "This does not mean the code does not exist: read or search the files directly.",
+      );
+      resolve(undefined);
+    };
+    const embedding: OpenContextConfig["embedding"] = { ...config.embedding, provider: "none", model: "none" };
+    opening = OpenContext.create(upgrade
+      ? { ...config, embedding, embedder: createEmbeddingProvider(embedding), keywordOnly: "fallback", onMismatch: "refuse" }
+      : { ...config, onWait });
+  });
+  let ctx = await Promise.race([opening, blocked]);
+
   const current = (): OpenContext | Promise<OpenContext> => {
-    if (!reopening && !closed && ctx.getStore().wasReplaced()) {
+    if (!ctx) throw missing;
+    const store = ctx.getStore();
+    if (!reopening && !closed && store.wasReplaced() && !store.isReplacementUnfinished()) {
       reopening = adopt().finally(() => { reopening = null; });
     }
     return reopening ?? ctx;
@@ -457,11 +492,24 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
   // One memory store for the whole server lifecycle — shared across HTTP's
   // stateless per-request servers, so remembered facts survive requests.
   const memory = new SessionMemory({
-    storePath: ctx.getStorePath(),
-    embedder: upgrade ?? ctx.getEmbedder(),
+    storePath: config.storePath || defaultStorePath(config.workspaceRoot),
+    embedder: upgrade ?? ctx?.getEmbedder(),
   });
 
-  const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote, willIndex: true };
+  /** What still reads from an index. */
+  const calls = new WeakMap<OpenContext, Set<Promise<unknown>>>();
+  const onRead = (context: OpenContext, call: Promise<unknown>): void => {
+    const running = calls.get(context) ?? new Set();
+    calls.set(context, running.add(call));
+    void call.catch(() => {}).finally(() => running.delete(call));
+  };
+  const closeWhenRead = async (context: OpenContext): Promise<void> => {
+    await new Promise((resolve) => setImmediate(resolve)); // for a call that has just been given it
+    await Promise.allSettled(calls.get(context) ?? []);
+    context.close();
+  };
+
+  const serverOpts: CreateMCPServerOptions = { audit: opts.audit, memory, searchModeNote: () => searchModeNote, willIndex: true, onRead };
 
   let httpServer: http.Server | null = null;
   let watcher: FileWatcher | null = null;
@@ -470,7 +518,7 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
     closed = true;
     try { await watcher?.stop(); } catch {}
     try { httpServer?.close(); } catch {}
-    ctx.close();
+    ctx?.close();
     process.exit(0);
   };
 
@@ -485,61 +533,73 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
     whenClientLeaves(transport, () => void shutdown());
   }
 
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
   // Mode is known as soon as the store opened — warn now, not only after a
   // successful index (the initial index can fail while degraded search keeps
   // serving, and that path used to skip the warning entirely). Keyword search
   // that was chosen, or that runs for want of a provider, is not a fault.
-  {
-    const status = ctx.getStatus();
+  const warnIfDegraded = (opened: OpenContext): void => {
+    const status = opened.getStatus();
     if (status.searchMode === "keyword-only" && status.degradedKind !== "keyword_only") {
       diagnostics.warn(`WARNING: sqlite-vec unavailable — running keyword-only (BM25) search without semantic ranking. ${status.degradedReason ?? ""}`);
     }
-  }
+  };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-
-  /** Closing an index stops the run on it, which is no failure to report. */
-  const report = (e: unknown) => { if (!closed && !reopening) diagnostics.error(`initial index failed: ${errText(e)}`); };
+  /** Go on with this index instead of the one that is open. */
+  const switchTo = (opened: OpenContext, itsConfig: OpenContextConfig): void => {
+    const old = ctx, oldWatcher = watcher;
+    ctx = opened;
+    live = itsConfig;
+    watcher = null;
+    searchModeNote = undefined;
+    if (old) void Promise.resolve(oldWatcher?.stop()).catch(() => {}).then(() => closeWhenRead(old));
+  };
 
   /** Bring the index up to date and keep it live. */
   const goLive = async (): Promise<void> => {
-    const mine = ctx;
-    const { result, watcher: w } = await liveIndex(mine, live, {
-      watch: opts.watch ?? true,
-      onReindex: (r) => diagnostics.info(`reindexed: +${r.newlyIndexed.length} ~${r.removed.length} removed (${r.duration}ms)${r.failed?.length ? ` — ${r.failed.length} FAILED to embed (will retry next index): ${r.failedReason ?? ""}` : ""}`),
-      onError: (e) => {
-        diagnostics.error(`watch error: ${e.message}`);
-        void Promise.resolve().then(current).catch(() => {}); // the next tool call says why
-      },
-    });
-    if (mine !== ctx) { await w?.stop(); return; }
-    watcher = w;
-    const mode = ctx.getStatus().searchMode === "hybrid" ? "hybrid search" : "keyword search";
-    diagnostics.info(`index ready: ${ctx.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w ? "; watching for changes" : ""}`);
-    if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
+    const mine = ctx!;
+    try {
+      const { result, watcher: w } = await liveIndex(mine, live, {
+        watch: opts.watch ?? true,
+        onWatching: (started) => { if (mine === ctx) watcher = started; },
+        onReindex: (r) => diagnostics.info(`reindexed: +${r.newlyIndexed.length} ~${r.removed.length} removed (${r.duration}ms)${r.failed?.length ? ` — ${r.failed.length} FAILED to embed (will retry next index): ${r.failedReason ?? ""}` : ""}`),
+        onError: (e) => {
+          if (closed || mine !== ctx) return;
+          diagnostics.error(`watch error: ${e.message}`);
+          void Promise.resolve().then(current).catch(() => {}); // the next tool call says why
+        },
+      });
+      if (mine !== ctx) { await w?.stop(); return; }
+      const mode = mine.getStatus().searchMode === "hybrid" ? "hybrid search" : "keyword search";
+      diagnostics.info(`index ready: ${mine.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w ? "; watching for changes" : ""}`);
+      if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
+    } catch (e) {
+      // Closing an index stops the run on it, which is no failure to report.
+      if (!closed && mine === ctx) throw e;
+    }
   };
+  const report = (e: unknown): void => { if (!closed) diagnostics.error(`initial index failed: ${errText(e)}`); };
 
   /** Go on with the index that another process, such as `oce index`, has put
    *  in place of ours. Until it opens, tool calls wait and get its error. */
   const adopt = async (): Promise<OpenContext> => {
     const next = opts.reload?.() ?? { ...config, onMismatch: "refuse" as const };
     const opened = await OpenContext.create(next);
-    const old = ctx, oldWatcher = watcher;
-    ctx = opened;
-    live = next;
-    searchModeNote = undefined;
-    watcher = null;
+    if (closed) { opened.close(); return opened; }
     diagnostics.info("the index was rebuilt by another process; using the new one");
-    await oldWatcher?.stop();
-    old.close();
+    switchTo(opened, next);
     void goLive().catch(report);
     return opened;
   };
 
   /** Replace the keyword index with a semantic one, once the provider works. */
-  const moveUp = async (embedder: EmbeddingProvider): Promise<void> => {
+  const moveUp = async (from: OpenContext, embedder: EmbeddingProvider): Promise<void> => {
     const { provider } = config.embedding;
+    // "explicit" once somebody has asked for keyword search: then it stays.
+    const reason = () => from.getStore().getMetaValue("keyword_only");
+    const before = reason();
     try {
       await testEmbedding(embedder);
     } catch (e) {
@@ -547,17 +607,44 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
       diagnostics.warn(searchModeNote);
       return;
     }
-    if (closed || reopening || ctx.getStore().wasReplaced()) return;
+    // The first test downloads the model, which can take minutes. Whoever has
+    // built another index in that time has decided the matter.
+    if (closed || ctx !== from || from.getStore().wasReplaced() || reason() !== before) return;
     diagnostics.info(`moving to semantic search with ${provider} embeddings; the index is rebuilt once`);
-    await watcher?.stop();
-    watcher = null;
-    ctx.close();
-    reopening = OpenContext.create({ ...config, embedder, onMismatch: "rebuild" });
-    ctx = await reopening;
-    reopening = null;
+    // Tool calls keep the old index until this one is open, because it may
+    // have to wait for a run of another process.
+    const next: OpenContextConfig = { ...config, embedder, onMismatch: "upgrade" };
+    let opened: OpenContext;
+    try {
+      opened = await OpenContext.create(next);
+    } catch (e) {
+      if (e instanceof IndexMismatchError) return; // somebody was faster
+      throw e;
+    }
+    if (closed || ctx !== from) { opened.close(); return; }
+    switchTo(opened, { ...next, onMismatch: "verify" });
     await goLive();
   };
 
+  /** Wait for the other process, now that the client has its answer. */
+  const openLate = async (): Promise<void> => {
+    try {
+      const opened = await opening;
+      if (closed) { opened.close(); return; }
+      switchTo(opened, config);
+    } catch (e) {
+      missing = e instanceof Error ? e : new Error(errText(e));
+      throw e;
+    }
+  };
+
   // Without blocking startup.
-  void goLive().then(() => (upgrade ? moveUp(upgrade) : undefined)).catch(report);
+  void (async () => {
+    if (!ctx) await openLate();
+    const first = ctx;
+    if (closed || !first) return;
+    warnIfDegraded(first);
+    await goLive();
+    if (upgrade && ctx === first) await moveUp(first, upgrade);
+  })().catch(report);
 }

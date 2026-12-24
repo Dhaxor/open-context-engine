@@ -205,6 +205,34 @@ describe("choosing the embedding provider", () => {
     expect(read()).toMatchObject({ keywordOnly: "fallback", embedding: { provider: "none" } });
   });
 
+  it("takes the vector length of a model it does not list only from an index with vectors", async () => {
+    const model = { provider: "ollama", model: "my-model" };
+    // oce 0.9.0 guessed 1024 and failed.
+    await indexed({ embeddingModel: "ollama:my-model" }, 1024, false);
+    expect(index(model).embedding.dimension).toBe(0); // so the model is asked
+    expect(read(model).embedding.dimension).toBe(0);
+    expect(read().embedding).toMatchObject({ ...model, dimension: 0 });
+    await indexed({ embeddingModel: "ollama:my-model" }, 768);
+    expect(index(model).embedding.dimension).toBe(768);
+    expect(read(model).embedding.dimension).toBe(768);
+  });
+
+  it("goes along with an index that another process is building", async () => {
+    process.env.VOYAGE_API_KEY = "k";
+    const store = new SqliteStore(path.join(dir, ".open-context"), 1024, { embeddingModel: "voyage:voyage-code-3" });
+    await store.initialize();
+    store.startRun();
+    for (const resolve of [read, index]) expect(resolve().embedding.provider).toBe("voyage");
+    delete process.env.VOYAGE_API_KEY;
+    for (const resolve of [read, index]) expect(() => resolve()).toThrow(/being built by process \d+ with voyage:voyage-code-3[^]*VOYAGE_API_KEY[^]*not changed/);
+    store.close();
+    expect(index().embedding.provider).toBe("local");
+
+    const said: string[] = [];
+    resolveConfig({ workspace: dir }, ioWith(said), { mayRebuild: true }).onWait!({ id: "x", pid: 4321, host: "", at: 0 });
+    expect(said.join("")).toMatch(/^Waiting for process 4321.*, which is indexing this folder\.\n$/m);
+  });
+
   it("names the recorded provider and the way out when it cannot be used here", async () => {
     await indexed({ embeddingModel: "voyage:voyage-code-3" }, 1024);
     for (const resolve of [read, index]) {
