@@ -1,10 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
+import * as http from "http";
+import type { AddressInfo } from "net";
 import * as os from "os";
 import * as path from "path";
 import { OpenContext } from "../../../src/core/context";
 import type { OpenContextConfig } from "../../../src/core/types";
-import { checkLocalEmbeddings, openIndex } from "./open-index";
+import { embeddingConfigFor } from "../shared/model-settings";
+import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs } from "./open-index";
 
 const local = { provider: "local", model: "Xenova/all-MiniLM-L6-v2", dimension: 384, batchSize: 16 } as OpenContextConfig["embedding"];
 
@@ -16,6 +19,31 @@ describe("checkLocalEmbeddings", () => {
 
     const broken = Object.assign(new Error("Cannot find package 'onnxruntime-node' imported from /home/me/node_modules/@huggingface/transformers/dist/transformers.node.mjs"), { code: "ERR_MODULE_NOT_FOUND" });
     expect(await checkLocalEmbeddings(local, async () => { throw broken; })).toMatchObject({ kind: "local-failed", error: expect.stringContaining("onnxruntime-node") });
+  });
+});
+
+describe("checkOllama", () => {
+  const ollama = embeddingConfigFor("ollama", "nomic-embed-text");
+  let server: http.Server | undefined;
+  const answer = async (status: number, body: unknown) => {
+    server = http.createServer((_, res) => { res.writeHead(status); res.end(JSON.stringify(body)); });
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv("OLLAMA_BASE_URL", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  };
+  afterEach(async () => { vi.unstubAllEnvs(); await new Promise(resolve => server ? server.close(resolve) : resolve(null)); server = undefined; });
+
+  it("is content when Ollama embeds", async () => {
+    await answer(200, { embeddings: [Array(768).fill(0.1)] });
+    expect(await checkOllama(ollama)).toBeUndefined();
+  });
+
+  it("tells a stopped Ollama from a missing model and from a model that does not fit", async () => {
+    await answer(404, { error: 'model "nomic-embed-text" not found, try pulling it first' });
+    expect(await checkOllama(ollama)).toEqual({ kind: "ollama-no-model", model: "nomic-embed-text" });
+    await new Promise(resolve => server!.close(resolve));
+    expect(await checkOllama(ollama)).toEqual({ kind: "ollama-off", model: "nomic-embed-text" });
+    await answer(200, { embeddings: [Array(1024).fill(0.1)] });
+    expect(await checkOllama(ollama)).toMatchObject({ kind: "ollama-failed", error: expect.stringContaining("1024") });
   });
 });
 
@@ -38,7 +66,7 @@ describe("openIndex", () => {
     semantic.close();
 
     const { ctx, kept } = await openIndex(config(root, { keywordOnly: "fallback" }));
-    expect(kept).toEqual({ builtWith: "voyage:voyage-code-3" });
+    expect(kept).toEqual({ builtWith: "voyage:voyage-code-3" }); // 8 numbers a vector: no real model fits
     await ctx.incrementalIndex();
     expect((await ctx.searchRaw("chargeInvoice")).map(r => r.chunk.path)).toContain("billing.ts");
     ctx.close();
@@ -49,6 +77,27 @@ describe("openIndex", () => {
     expect((await reopened.incrementalIndex()).alreadyIndexed).toEqual(["billing.ts"]);
     expect(later.embed).not.toHaveBeenCalled(); // nothing to pay for again
     reopened.close();
+  }, 60_000);
+
+  it("finds the settings that open a kept index as it is", async () => {
+    /** A folder indexed with these settings, then opened by a window without a key. */
+    const keptAfter = async (provider: string, modelKey: string, unstamp = false) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-open-"));
+      fs.writeFileSync(path.join(root, "a.ts"), "export const a = 1;\n");
+      const embedding = embeddingConfigFor(provider, modelKey);
+      const ctx = await OpenContext.create(config(root, { embedding, embedder: { embed: async (texts) => texts.map(() => Array(embedding.dimension).fill(0.1)), getDimension: () => embedding.dimension, getModel: () => embedding.model } }));
+      await ctx.incrementalIndex();
+      if (unstamp) (ctx.getStore() as any).db.prepare("DELETE FROM meta WHERE key = 'embedding_model'").run();
+      ctx.close();
+      const { ctx: keyword, kept } = await openIndex(config(root, { keywordOnly: "fallback", embedding: embeddingConfigFor("voyage", "voyage-code-3") }));
+      keyword.close();
+      if (kept?.opensWith) expect(await opensAsItIs({ workspaceRoot: root }, embeddingConfigFor(kept.opensWith.provider, kept.opensWith.model))).toBe(true);
+      return kept;
+    };
+    expect(await keptAfter("openai", "text-embedding-3-large")).toEqual({ builtWith: "openai:text-embedding-3-large", opensWith: { provider: "openai", model: "text-embedding-3-large" } });
+    // The name the setting takes, not the one Hugging Face uses.
+    expect(await keptAfter("local", "all-MiniLM-L6-v2")).toEqual({ builtWith: "local:Xenova/all-MiniLM-L6-v2", opensWith: { provider: "local", model: "all-MiniLM-L6-v2" } });
+    expect(await keptAfter("openai", "text-embedding-3-small", true)).toEqual({ opensWith: { provider: "openai", model: "text-embedding-3-small" } });
   }, 60_000);
 
   it("uses the folder's own index when there is nothing to protect", async () => {

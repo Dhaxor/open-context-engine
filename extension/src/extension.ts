@@ -214,7 +214,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
     // settings page and Index Health carry it. `chosen`: the user just picked
     // the provider, so answer even if this was said before.
     const announceKeywordSearch = async (s: ContextStatus, chosen = false) => {
-        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown"];
+        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown"];
         if (s.searchMode === "hybrid") {
             // Healthy again — re-arm so a future degraded period gets its one
             // notice instead of being suppressed forever.
@@ -224,7 +224,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             return;
         }
         const reason = s.keywordReason;
-        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : flags[2];
+        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : flags[3];
         // A kept semantic index is this folder's news; the rest is the machine's.
         const memory = s.keptIndex ? context.workspaceState : context.globalState;
         if (!chosen && memory.get<boolean>(flag)) return;
@@ -235,7 +235,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             const actions = [...new Set([notice.action, "Choose Provider"])];
             vscode.window.showInformationMessage(notice.message, ...actions).then((pick) => {
                 if (pick === "Set API Key") void vscode.commands.executeCommand("openContext.setEmbeddingApiKey");
-                else if (pick === "Choose Provider") void vscode.commands.executeCommand("workbench.action.openSettings", "openContext.embedding.provider");
+                else if (pick === "Index Workspace") void vscode.commands.executeCommand("openContext.indexWorkspace");
+                // A kept index can need its model set as well.
+                else if (pick === "Choose Provider") void vscode.commands.executeCommand("workbench.action.openSettings", s.keptIndex ? "openContext.embedding" : "openContext.embedding.provider");
             });
         } else if (s.degradedKind !== "keyword_only") {
             await memory.update(flag, true);
@@ -306,7 +308,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                             `Indexed ${s.indexedFiles} files, but ${result.failed.length} failed to embed and will be retried on the next index. ${svc.explainError(result.failedReason)}`.trim(),
                         );
                     } else {
-                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)`);
+                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)${s.keywordReason ? `. ${s.degradedReason}` : ""}`);
                     }
                 } catch (err: any) {
                     // The run may have rebuilt the store before failing; don't
@@ -330,6 +332,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
 
     context.subscriptions.push(
         vscode.commands.registerCommand("openContext.indexWorkspace", async () => {
+            if (await svc.closeIfOllamaIsBack()) await restartWatching();
             await runIndex("Indexing workspace...", (progress, token) =>
                 svc.indexWorkspace((status, current, total) => {
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
@@ -625,7 +628,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             try {
                 const s = await svc.getStatus();
                 if (svc.needsRebuild(s.indexedFiles)) scheduleReindex();
-                if (e.affectsConfiguration("openContext.embedding.provider")) await announceKeywordSearch(s, true);
+                if (e.affectsConfiguration("openContext.embedding.provider") || e.affectsConfiguration("openContext.embedding.model")) await announceKeywordSearch(s, true);
             } catch { /* reported by the index run or the next command */ }
             await refreshStatus();
         }),

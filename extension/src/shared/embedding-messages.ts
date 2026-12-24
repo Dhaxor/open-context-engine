@@ -10,12 +10,21 @@ export type KeywordReason =
   /** `local` without @huggingface/transformers, which no VSIX contains. */
   | { kind: "local-missing" }
   /** The package is there, but it or its model did not load. */
-  | { kind: "local-failed"; error: string };
+  | { kind: "local-failed"; error: string }
+  | { kind: "ollama-off"; model: string }
+  /** Ollama runs, but the model was never pulled. */
+  | { kind: "ollama-no-model"; model: string }
+  | { kind: "ollama-failed"; error: string };
 
 /** A semantic index this window can't use and left alone (see openIndex). */
 export interface KeptIndex {
   /** "provider:model", unless the index is too old to say. */
   builtWith?: string;
+  /** The embedding settings that open it as it is. Any others clear it.
+   *  Absent when this extension has none that do. */
+  opensWith?: { provider: string; model: string };
+  /** Which of those differ from the settings now. */
+  change?: { provider?: string; model?: string };
 }
 
 const PROVIDER_LABELS: Record<string, string> = { voyage: "Voyage", openai: "OpenAI", ollama: "Ollama" };
@@ -25,64 +34,105 @@ export function providerLabel(provider: string): string {
 }
 
 const LOCAL_MISSING = "local embeddings need the @huggingface/transformers package, which this extension does not include";
+const INSTALL_LOCAL = "run `npm install @huggingface/transformers` in your home folder and reload the window";
 
 function why(reason: KeywordReason): string {
   switch (reason.kind) {
     case "no-key": return `no ${providerLabel(reason.provider)} API key is set`;
     case "local-missing": return LOCAL_MISSING;
     case "local-failed": return `local embeddings could not start: ${reason.error}`;
+    case "ollama-off": return "Ollama is not answering";
+    case "ollama-no-model": return `Ollama does not have the model ${reason.model}`;
+    case "ollama-failed": return `Ollama could not embed a test text: ${reason.error}`;
   }
+}
+
+/** What makes Ollama usable, when the user can do it. */
+function ollamaFix(reason: KeywordReason): string | undefined {
+  if (reason.kind === "ollama-off") return `start Ollama, run "ollama pull ${reason.model}" if you have not yet, then run "Open Context: Index Workspace"`;
+  if (reason.kind === "ollama-no-model") return `run "ollama pull ${reason.model}", then "Open Context: Index Workspace"`;
+  return undefined;
 }
 
 const sentence = (text: string): string => text.replace(/[.\s]*$/, ".");
 const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-const semanticIndex = (kept: KeptIndex): string => `semantic index${kept.builtWith ? ` built with ${kept.builtWith}` : ""}`;
+const withArticle = (label: string): string => `${/^[AEIO]/.test(label) ? "an" : "a"} ${label}`;
 
 /** The state, for tooltips and the settings page. */
 export function describeKeywordSearch(reason: KeywordReason, kept?: KeptIndex): string {
   return sentence(`Keyword-only (BM25) search: ${why(reason)}`)
-    + (kept ? ` The ${semanticIndex(kept)} is kept, and a keyword index is used next to it.` : "");
+    + (kept ? ` This folder also has a ${semanticIndex(kept)}, which is not used.` : "");
 }
 
 /** The state plus every way out of it, for Index Health and the Output channel. */
 export function explainKeywordSearch(reason: KeywordReason, kept?: KeptIndex): string {
-  const next = reason.kind === "no-key"
-    ? "For semantic search, set one (Open Context: Set Embedding API Key) or choose another embedding provider."
-    : "For semantic search on this machine, set openContext.embedding.provider to ollama."
-      + (reason.kind === "local-missing" ? " Or run `npm install @huggingface/transformers` in your home folder and reload the window." : "");
-  return `${describeKeywordSearch(reason, kept)} ${next}`;
+  return `${describeKeywordSearch(reason, kept)} ${kept ? useKeptIndex(reason, kept) : nextStep(reason)}`;
+}
+
+function nextStep(reason: KeywordReason): string {
+  if (reason.kind === "no-key") return "For semantic search, set one (Open Context: Set Embedding API Key) or choose another embedding provider.";
+  if (reason.kind === "ollama-failed") return "For semantic search, set openContext.embedding.model to nomic-embed-text or choose another embedding provider.";
+  const fix = ollamaFix(reason);
+  if (fix) return `For semantic search, ${fix}.`;
+  return "For semantic search on this machine, set openContext.embedding.provider to ollama."
+    + (reason.kind === "local-missing" ? ` Or ${INSTALL_LOCAL}.` : "");
+}
+
+function semanticIndex(kept: KeptIndex): string {
+  if (kept.builtWith) return `semantic index built with ${kept.builtWith}`;
+  return `semantic index that does not say which model built it${kept.opensWith ? ` (its size fits ${kept.opensWith.model})` : ""}`;
+}
+
+/**
+ * How to search the kept index. The order matters: the model goes first,
+ * because a provider that works would open the index with its default model,
+ * and that clears it.
+ */
+function useKeptIndex(reason: KeywordReason, kept: KeptIndex): string {
+  const fix = ollamaFix(reason);
+  const replace = fix ? `Or ${fix}: that builds a new index in its place.` : "Semantic search with any other model builds a new index in its place.";
+  const { opensWith, change = {} } = kept;
+  if (!opensWith) return `This extension has no settings that can search it; the oce command line may. ${fix ? replace : "Semantic search here builds a new index in its place."}`;
+  const steps: string[] = [];
+  if (change.model) steps.push(`set openContext.embedding.model to ${change.model}`);
+  if (change.provider) steps.push(`choose ${change.provider} as the embedding provider`);
+  const { provider } = opensWith;
+  if (provider === "voyage" || provider === "openai") {
+    // A key for the provider selected now is known to be missing.
+    steps.push(change.provider ? `set ${withArticle(providerLabel(provider))} API key if there is none yet` : `set the ${providerLabel(provider)} API key`);
+  } else if (provider === "local" && reason.kind !== "local-failed") {
+    steps.push(INSTALL_LOCAL);
+  }
+  const how = steps.length ? `To search it, ${steps.join(", then ")}.` : "It is used again once local embeddings start.";
+  return `${how} ${replace}`;
 }
 
 export interface KeywordNotice {
   message: string;
-  action: "Set API Key" | "Choose Provider";
+  action: "Set API Key" | "Choose Provider" | "Index Workspace";
 }
 
 /** The one-time notice: what happened, and the one thing to do about it. */
 export function keywordNotice(reason: KeywordReason, kept?: KeptIndex): KeywordNotice {
-  if (reason.kind !== "no-key") {
-    return {
-      message: `Open Context: search is using keywords. ${sentence(capitalized(why(reason)))} For free semantic search on your machine, choose Ollama.`
-        + (kept ? ` The ${semanticIndex(kept)} is kept.` : ""),
-      action: "Choose Provider",
-    };
-  }
-  const label = providerLabel(reason.provider);
+  const start = `Open Context: search is using keywords.`;
   if (kept) {
-    // An index from the `oce` CLI or an earlier key. It is only usable with the
-    // provider that built it, which may not be the one selected here.
-    const builder = kept.builtWith?.split(":")[0];
-    const sameProvider = !builder || builder === reason.provider;
     return {
-      message: `Open Context: this folder already has a ${semanticIndex(kept)}. It is kept, and search is using a separate keyword index. `
-        + (sameProvider ? `To use the semantic one, set the ${label} API key.` : `To use the semantic one, choose ${builder} as the embedding provider.`),
-      action: sameProvider ? "Set API Key" : "Choose Provider",
+      message: `${start} ${sentence(capitalized(why(reason)))} This folder also has a ${semanticIndex(kept)}. ${useKeptIndex(reason, kept)}`,
+      // Saving a key reopens the index, so offer that only when nothing else has to change first.
+      action: reason.kind === "no-key" && kept.opensWith && !kept.change ? "Set API Key" : "Choose Provider",
     };
   }
-  const other = reason.provider === "openai" ? "Voyage" : "OpenAI";
+  if (reason.kind === "no-key") {
+    const other = reason.provider === "openai" ? "Voyage" : "OpenAI";
+    return {
+      message: `${start} For semantic search, set ${withArticle(providerLabel(reason.provider))} API key, or choose another embedding provider: ${other}, or Ollama for free local embeddings.`,
+      action: "Set API Key",
+    };
+  }
+  const local = reason.kind === "local-missing" || reason.kind === "local-failed";
   return {
-    message: `Open Context: search is using keywords. For semantic search, set ${reason.provider === "openai" ? "an" : "a"} ${label} API key, or choose another embedding provider: ${other}, or Ollama for free local embeddings.`,
-    action: "Set API Key",
+    message: `${start} ${sentence(capitalized(why(reason)))} ${local ? "For free semantic search on your machine, choose Ollama." : nextStep(reason)}`,
+    action: ollamaFix(reason) ? "Index Workspace" : "Choose Provider",
   };
 }
 

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { EMBEDDING_MODELS } from "../../../src/core/types";
+import { EMBEDDING_MODELS, type EmbeddingConfig } from "../../../src/core/types";
 
 /** Default chat model per LLM provider. */
 export function defaultModelFor(provider: string): string {
@@ -94,4 +94,21 @@ export function resolveEmbeddingModel(cfg: vscode.WorkspaceConfiguration, provid
   const owner = set ? EMBEDDING_MODELS[set]?.provider : undefined;
   if (set && (!owner || owner === provider)) return set;
   return DEFAULT_EMBEDDING_MODEL_BY_PROVIDER[provider] ?? "voyage-code-3";
+}
+
+/** The core's config for an embedding provider and model as they are set. */
+export function embeddingConfigFor(provider: string, modelKey: string): EmbeddingConfig {
+  const info = EMBEDDING_MODELS[modelKey];
+  return {
+    provider,
+    // Registry keys may map to fully-qualified model ids (local ONNX models do).
+    model: info?.model ?? modelKey,
+    dimension: info?.dimension ?? (provider === "openai" ? 1536 : provider === "voyage" ? 1024 : 768),
+    batchSize: info?.batchSize ?? (provider === "voyage" ? 32 : 100),
+  } as EmbeddingConfig;
+}
+
+/** What openContext.embedding.model has to be for the core to use `model`. */
+export function embeddingModelSetting(model: string): string {
+  return Object.keys(EMBEDDING_MODELS).find(key => EMBEDDING_MODELS[key].model === model) ?? model;
 }

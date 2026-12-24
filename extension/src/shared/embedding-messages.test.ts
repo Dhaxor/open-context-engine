@@ -12,13 +12,57 @@ describe("keywordNotice", () => {
     expect(missing.message).toContain("Ollama");
   });
 
+  it("tells what Ollama is missing, and to index again once it is there", () => {
+    const off = keywordNotice({ kind: "ollama-off", model: "nomic-embed-text" });
+    expect(off).toMatchObject({ message: expect.stringContaining("Ollama is not answering"), action: "Index Workspace" });
+    expect(keywordNotice({ kind: "ollama-no-model", model: "nomic-embed-text" }).message).toContain('run "ollama pull nomic-embed-text", then "Open Context: Index Workspace"');
+  });
+
+  const noKey = (provider: "voyage" | "openai") => ({ kind: "no-key", provider }) as const;
+
+  it("asks for the key alone only when that opens the kept index", () => {
+    const same = keywordNotice(noKey("voyage"), { builtWith: "voyage:voyage-code-3", opensWith: { provider: "voyage", model: "voyage-code-3" } });
+    expect(same.message).toContain("To search it, set the Voyage API key.");
+    expect(same.action).toBe("Set API Key");
+  });
+
+  it("names the model first when the kept index has another one of the same provider", () => {
+    const model = "text-embedding-3-large";
+    const other = keywordNotice(noKey("openai"), { builtWith: `openai:${model}`, opensWith: { provider: "openai", model }, change: { model } });
+    expect(other.message).toContain(`To search it, set openContext.embedding.model to ${model}, then set the OpenAI API key.`);
+    expect(other.action).toBe("Choose Provider"); // a key saved now would clear the index
+  });
+
   it("names the provider that built a kept index, not the one selected now", () => {
-    const other = keywordNotice({ kind: "no-key", provider: "voyage" }, { builtWith: "ollama:nomic-embed-text" });
+    const other = keywordNotice(noKey("voyage"), { builtWith: "ollama:nomic-embed-text", opensWith: { provider: "ollama", model: "nomic-embed-text" }, change: { provider: "ollama" } });
     expect(other.message).toContain("choose ollama as the embedding provider");
     expect(other.action).toBe("Choose Provider");
-    const same = keywordNotice({ kind: "no-key", provider: "voyage" }, { builtWith: "voyage:voyage-code-3" });
-    expect(same.message).toContain("set the Voyage API key");
-    expect(same.action).toBe("Set API Key");
+  });
+
+  it("goes by the size of an index that does not name its model", () => {
+    const old = keywordNotice(noKey("voyage"), { opensWith: { provider: "openai", model: "text-embedding-3-small" }, change: { provider: "openai" } });
+    expect(old.message).toContain("its size fits text-embedding-3-small");
+    expect(old.message).not.toContain("Voyage API key.");
+    expect(old.action).toBe("Choose Provider");
+  });
+
+  it("names the package an index built with `local` needs", () => {
+    const opensWith = { provider: "local", model: "all-MiniLM-L6-v2" };
+    for (const notice of [
+      keywordNotice(noKey("voyage"), { builtWith: "local:Xenova/all-MiniLM-L6-v2", opensWith, change: { provider: "local" } }),
+      keywordNotice({ kind: "local-missing" }, { builtWith: "local:Xenova/all-MiniLM-L6-v2", opensWith }),
+    ]) {
+      expect(notice.message).toContain("npm install @huggingface/transformers");
+      expect(notice.message).not.toContain("choose Ollama"); // that clears the index
+      expect(notice.action).toBe("Choose Provider");
+    }
+  });
+
+  it("says so when no setting opens the kept index", () => {
+    const notice = keywordNotice(noKey("voyage"), { builtWith: "ollama:mxbai-embed-large" });
+    expect(notice.message).toContain("no settings that can search it");
+    expect(notice.message).toContain("builds a new index in its place");
+    expect(notice.action).toBe("Choose Provider");
   });
 });
 

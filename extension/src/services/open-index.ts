@@ -1,8 +1,10 @@
 import * as path from "path";
 import { OpenContext } from "../../../src/core/context";
 import { createEmbeddingProvider } from "../../../src/core/embedder";
-import type { EmbeddingConfig, OpenContextConfig } from "../../../src/core/types";
+import { SqliteStore, readStoreIdentity } from "../../../src/core/sqlite-store";
+import { EMBEDDING_MODELS, type EmbeddingConfig, type OpenContextConfig } from "../../../src/core/types";
 import type { KeptIndex, KeywordReason } from "../shared/embedding-messages";
+import { embeddingConfigFor, embeddingModelSetting } from "../shared/model-settings";
 
 /** Joined, as in the core's embedder, so esbuild leaves the import for run time:
  *  the package is optional and no VSIX contains it. */
@@ -39,6 +41,35 @@ export async function checkLocalEmbeddings(
     }
 }
 
+/**
+ * Whether Ollama can embed with this model, by using it once: undefined when it
+ * can. Asked for before the index is opened for Ollama, because that clears a
+ * keyword index, and without the model nothing would come in its place. Not
+ * through the embedder, whose retries would keep every search waiting.
+ */
+export async function checkOllama({ model, dimension }: EmbeddingConfig): Promise<KeywordReason | undefined> {
+    const server = (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
+    let response: Response, body: string;
+    try {
+        response = await fetch(`${server}/api/embed`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model, input: ["ready"] }),
+            // Loading the model for the first time takes a while.
+            signal: AbortSignal.timeout(60_000),
+        });
+        body = await response.text();
+    } catch {
+        return { kind: "ollama-off", model };
+    }
+    if (response.status === 404 && /model/i.test(body)) return { kind: "ollama-no-model", model };
+    if (!response.ok) return { kind: "ollama-failed", error: `HTTP ${response.status}: ${firstLine(body).slice(0, 200)}` };
+    let size: number | undefined;
+    try { size = JSON.parse(body).embeddings[0].length; } catch { /* not an answer from Ollama */ }
+    if (size === dimension) return undefined;
+    return { kind: "ollama-failed", error: size ? `${model} makes vectors of ${size} numbers, and this extension can only store ${dimension} for it` : "the answer had no vector in it" };
+}
+
 function firstLine(err: unknown): string {
     return (err instanceof Error ? err.message : String(err)).split("\n")[0];
 }
@@ -57,17 +88,38 @@ export async function openIndex(config: OpenContextConfig): Promise<{ ctx: OpenC
         if (!(err instanceof Error) || err.name !== "KeywordFallbackRefusedError") throw err;
     }
     const kept = await readKeptIndex(config);
-    const storePath = path.join(config.storePath || path.join(config.workspaceRoot, ".open-context"), "keyword");
+    const storePath = path.join(storeDirOf(config), "keyword");
     return { ctx: await OpenContext.create({ ...config, storePath }), kept };
 }
 
-/** What built the semantic index, read without changing it. */
+/** What built the semantic index and what opens it, read without changing it. */
 async function readKeptIndex(config: OpenContextConfig): Promise<KeptIndex> {
-    const ctx = await OpenContext.create({ ...config, readOnly: true });
-    try {
-        const builtWith = ctx.getStore().getMetaValue("embedding_model");
-        return builtWith ? { builtWith } : {};
-    } finally {
-        ctx.close();
+    const { provider, model, dimension } = readStoreIdentity(storeDirOf(config)) ?? {};
+    const fits = provider && model
+        ? [{ provider, model: embeddingModelSetting(model) }]
+        : Object.entries(EMBEDDING_MODELS).filter(([, m]) => m.dimension === dimension).map(([key, m]) => ({ provider: m.provider, model: key }));
+    const kept: KeptIndex = provider ? { builtWith: `${provider}:${model}` } : {};
+    for (const settings of fits) {
+        if (await opensAsItIs(config, embeddingConfigFor(settings.provider, settings.model))) return { ...kept, opensWith: settings };
     }
+    return kept;
+}
+
+/** Whether this folder has a semantic index that opening with `embedding` leaves alone. */
+export async function opensAsItIs(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">, embedding: EmbeddingConfig): Promise<boolean> {
+    const existing = readStoreIdentity(storeDirOf(config));
+    if (!existing?.populated || !existing.hasVectors) return false;
+    const store = new SqliteStore(storeDirOf(config), embedding.dimension, { embeddingModel: `${embedding.provider}:${embedding.model}`, readOnly: true });
+    try {
+        await store.initialize();
+        return store.getStaleReason() === null;
+    } catch {
+        return false;
+    } finally {
+        store.close();
+    }
+}
+
+function storeDirOf(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">): string {
+    return config.storePath || path.join(config.workspaceRoot, ".open-context");
 }

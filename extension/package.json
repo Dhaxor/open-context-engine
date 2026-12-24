@@ -422,11 +422,11 @@
           "enumDescriptions": [
             "OpenAI. Needs an OpenAI API key; until one is set, search works by keyword.",
             "Voyage AI, recommended for code (voyage-code-3). Needs a Voyage API key; until one is set, search works by keyword.",
-            "Ollama on your machine, no API key. Needs Ollama running and its model: ollama pull nomic-embed-text.",
+            "Ollama on your machine, no API key. Needs Ollama running and its model: ollama pull nomic-embed-text; until both are there, search works by keyword.",
             "Inside the extension, no API key. Needs the @huggingface/transformers npm package (several hundred MB), which the extension does not include; without it, search works by keyword. Ollama is easier to set up."
           ],
           "default": "voyage",
-          "markdownDescription": "Where semantic search gets its embeddings. Optional: until the provider you choose has what it needs, search works by keyword, with no key and no download. For `voyage` and `openai`, run **Open Context: Set Embedding API Key**. For `local`, run `npm install @huggingface/transformers` in your home folder and reload the window; the first use downloads the model.",
+          "markdownDescription": "Where semantic search gets its embeddings. Optional: until the provider you choose has what it needs, search works by keyword, with no key and no download. For `voyage` and `openai`, run **Open Context: Set Embedding API Key**. For `ollama`, start Ollama, run `ollama pull nomic-embed-text`, then **Open Context: Index Workspace**. For `local`, run `npm install @huggingface/transformers` in your home folder and reload the window; the first use downloads the model.",
           "order": 1
         },
         "openContext.embedding.model": {

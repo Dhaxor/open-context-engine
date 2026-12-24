@@ -5,12 +5,12 @@ import { OpenContext } from "../../../src/core/context";
 import { FileFilter, FilterStats } from "../../../src/core/file-filter";
 import { FileWatcher } from "../../../src/core/file-watcher";
 import { classifyNativeBindingError, diagnosisOneLiner } from "../../../src/core/native-binding-error";
-import { OpenContextConfig, EmbeddingConfig, IndexingResult, EMBEDDING_MODELS, SearchResult, FreshnessReport } from "../../../src/core/types";
+import { OpenContextConfig, EmbeddingConfig, IndexingResult, SearchResult, FreshnessReport } from "../../../src/core/types";
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
-import { resolveEmbeddingModel, userSetting } from "../shared/model-settings";
+import { embeddingConfigFor, resolveEmbeddingModel, userSetting } from "../shared/model-settings";
 import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
-import { checkLocalEmbeddings, openIndex } from "./open-index";
+import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs } from "./open-index";
 
 export interface LicenseStatusView { valid: boolean; plan: string; reason: string; inGrace: boolean; daysLeft?: number; org?: string; seats?: number; exp?: number; }
 
@@ -128,7 +128,7 @@ export class ContextService implements vscode.Disposable {
                 }
                 this._context = ctx;
                 this._keywordReason = keywordReason;
-                this._keptIndex = kept;
+                this._keptIndex = kept && { ...kept, ...settingsToChange(kept) };
                 return ctx;
             })();
             this._opening = opening;
@@ -583,20 +583,31 @@ export class ContextService implements vscode.Disposable {
 
     /** One check per open store: the watcher and the panels ask again, and the
      *  check loads the model. A reopened store checks anew. */
-    private _localCheck: { key: string; reason: Promise<KeywordReason | undefined> } | undefined;
+    private _providerCheck: { key: string; reason: Promise<KeywordReason | undefined> } | undefined;
 
-    /** Why the chosen provider can't embed anything yet, if it can't. Ollama is
-     *  not checked: it may simply not be running yet, and its index is still good. */
-    private async findKeywordReason(embedding: EmbeddingConfig): Promise<KeywordReason | undefined> {
+    /** Why the chosen provider can't embed anything yet, if it can't. */
+    private async findKeywordReason(embedding: EmbeddingConfig, workspaceRoot: string): Promise<KeywordReason | undefined> {
         const { provider, model, apiKey } = embedding;
-        if (provider === "local") {
-            const key = `${this._generation}:${model}`;
-            if (this._localCheck?.key !== key) this._localCheck = { key, reason: checkLocalEmbeddings(embedding) };
-            return this._localCheck.reason;
+        if (provider === "local" || provider === "ollama") {
+            // An index Ollama built answers from its words while Ollama is off.
+            if (provider === "ollama" && await opensAsItIs({ workspaceRoot }, embedding)) return undefined;
+            const key = `${this._generation}:${provider}:${model}`;
+            if (this._providerCheck?.key !== key) this._providerCheck = { key, reason: provider === "local" ? checkLocalEmbeddings(embedding) : checkOllama(embedding) };
+            return this._providerCheck.reason;
         }
         if (provider !== "voyage" && provider !== "openai") return undefined;
         const envKey = provider === "voyage" ? process.env.VOYAGE_API_KEY : process.env.OPENAI_API_KEY;
         return apiKey || envKey ? undefined : { kind: "no-key", provider };
+    }
+
+    /** Look again when Ollama was not usable: it may have been started since.
+     *  Closes the store and returns true when it is usable now. */
+    public async closeIfOllamaIsBack(): Promise<boolean> {
+        if (!this._context || !this._keywordReason?.kind.startsWith("ollama")) return false;
+        this._providerCheck = undefined;
+        if ((await this.resolveConfig(this.requireWorkspaceRoot())).keywordReason) return false;
+        await this.dispose();
+        return true;
     }
 
     private async resolveConfig(workspaceRoot: string): Promise<{ config: OpenContextConfig; keywordReason?: KeywordReason }> {
@@ -604,17 +615,11 @@ export class ContextService implements vscode.Disposable {
         const provider = cfg.get<"openai" | "voyage" | "ollama" | "local">("embedding.provider", "voyage");
         // Not cfg.get: package.json's default ("voyage-code-3") would follow the
         // user into any other provider they pick.
-        const modelKey = resolveEmbeddingModel(cfg, provider);
-        const modelInfo = EMBEDDING_MODELS[modelKey];
-        // Registry keys may map to fully-qualified model ids (local ONNX models do).
-        const model = modelInfo?.model ?? modelKey;
-        const dimension = modelInfo?.dimension ?? (provider === "openai" ? 1536 : provider === "voyage" ? 1024 : 768);
-        const batchSize = modelInfo?.batchSize ?? (provider === "voyage" ? 32 : 100);
-        const embedding = { provider, model, apiKey: await this.getEmbeddingApiKey(), dimension, batchSize } as EmbeddingConfig;
+        const embedding: EmbeddingConfig = { ...embeddingConfigFor(provider, resolveEmbeddingModel(cfg, provider)), apiKey: await this.getEmbeddingApiKey() };
         // A provider that can't embed would fail every index and search. Use
         // keyword search (BM25) instead, as the CLI does; "fallback" never wipes
         // an index that was built with vectors.
-        const keywordReason = await this.findKeywordReason(embedding);
+        const keywordReason = await this.findKeywordReason(embedding, workspaceRoot);
 
         const config: OpenContextConfig = {
             workspaceRoot,
@@ -692,6 +697,17 @@ export class ContextService implements vscode.Disposable {
         const skipCount = parts[0] === "wsl$" ? 2 : parts[0] === "wsl" ? 2 : 0;
         return "/" + parts.slice(skipCount).join("/");
     }
+}
+
+/** Which embedding settings differ from the ones that open a kept index. */
+function settingsToChange({ opensWith }: KeptIndex): Pick<KeptIndex, "change"> {
+    if (!opensWith) return {};
+    const cfg = vscode.workspace.getConfiguration("openContext");
+    const change = {
+        ...(cfg.get<string>("embedding.provider", "voyage") !== opensWith.provider ? { provider: opensWith.provider } : {}),
+        ...(resolveEmbeddingModel(cfg, opensWith.provider) !== opensWith.model ? { model: opensWith.model } : {}),
+    };
+    return Object.keys(change).length ? { change } : {};
 }
 
 function statMaybe(p: string): fs.Stats | undefined {
