@@ -579,7 +579,7 @@ extension/                  # VS Code extension (chat, edit review, health)
 4. **Query**: Your natural language query is embedded and searched simultaneously via vector similarity and BM25.
 5. **Fusion**: Results are fused with Reciprocal Rank Fusion, then boosted by symbol-name matches, your editor context (active file, open tabs), and git recency.
 6. **Re-ranking** (optional): Top candidates are re-scored by a dedicated re-ranker for higher precision.
-7. **Graph Expansion**: Top results are expanded along the code graph — callers, callees, and referenced definitions ride along so the LLM sees the full picture. It follows relative imports in TypeScript and JavaScript and the project's own modules in Python, also through an `index.ts` or `__init__.py` that passes them on, but not path aliases (`@/lib/x`) or other languages yet.
+7. **Graph Expansion**: Top results are expanded along the code graph — callers, callees, and referenced definitions ride along so the LLM sees the full picture. It follows relative imports in TypeScript and JavaScript and the project's own modules in Python, also through an `index.ts` or `__init__.py` that passes them on, but not path aliases (`@/lib/x`), default exports without a name, or other languages yet.
 
 Without an embedding provider, or if `sqlite-vec` can't load on your platform, steps 2 and 4's vector half are skipped and the engine runs **keyword-only (BM25)** — weaker on conceptual matches, but everything keeps working and `getStatus()` / the CLI / the extension all surface the mode.
 

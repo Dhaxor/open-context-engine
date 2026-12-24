@@ -52,6 +52,15 @@ describe("buildRepoMap", () => {
     });
   });
 
+  it("puts constants after the rest, and files full of them after files with structure", async () => {
+    await withStore({
+      "src/limits.ts": ["A", "B", "C", "D", "E"].map((name, i) => chunk(name, name, "variable", i + 1, i + 1)),
+      "src/run.ts": [chunk("r0", "TIMEOUT", "variable", 1, 1), chunk("r1", "run", "function", 3, 9), chunk("r2", "stop", "function", 11, 12)],
+    }, store => {
+      expect(buildRepoMap(store).split("\n").slice(1, 7)).toEqual(["src/run.ts", "  fn run (3-9)", "  fn stop (11-12)", "  const TIMEOUT (1-1)", "src/limits.ts", "  const A (1-1)"]);
+    });
+  });
+
   it("ranks structure-dense files first", async () => {
     await withStore({
       "src/many.ts": [

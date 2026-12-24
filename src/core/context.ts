@@ -465,6 +465,7 @@ export class OpenContext {
       if (!embedErr) storeFinished(); // files without chunks
       if (embedErr) {
         if (isAuthError(embedErr)) {
+          this.store.resolveGraphTargets(); // for the files that were read or stored until now
           throw new Error(`Embedding provider rejected the API key (${embedErr?.message ?? embedErr}). Fix the key and re-run the index.`);
         }
         failed.push(...waiting.map(f => f.path));

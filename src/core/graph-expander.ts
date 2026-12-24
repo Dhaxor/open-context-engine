@@ -115,6 +115,8 @@ export class GraphExpander {
 
   private *usersOf(chunk: Chunk, kinds: EdgeKind[], inside: (file: string) => boolean): Generator<Neighbour> {
     if (!chunk.symbolName) return;
+    // Who imports a function does not use the method with its name.
+    if (chunk.parentSymbol && !this.store.getChunksBySymbol(chunk.symbolName, 1, chunk.path)[0]?.parentSymbol) return;
     const uses = this.usesOf(chunk.path, chunk.symbolName).filter(u => inside(u.edge.sourcePath));
     for (const use of firstWhere(uses, u => !isTestPath(u.edge.sourcePath)).slice(0, MAX_IMPORTERS)) {
       const { edge } = use;
@@ -150,7 +152,8 @@ export class GraphExpander {
       for (const edge of this.graph.getIncoming(file, undefined, ["imports"])) {
         if (edge.targetSymbol || edge.sourcePath === file) continue;
         if (edge.sourceSymbol) {
-          uses.push(symbol === "default" ? { edge, symbol, as: edge.sourceSymbol, alone: true } : { edge, symbol, as: `${edge.sourceSymbol}.${symbol}` });
+          if (symbol !== "default") uses.push({ edge, symbol, as: `${edge.sourceSymbol}.${symbol}` });
+          else if (hasDefaultExports(edge.sourcePath)) uses.push({ edge, symbol, as: edge.sourceSymbol, alone: true });
         } else if (symbol !== "default" && hops && !this.graph.getOutgoing(edge.sourcePath, symbol, ["exports"]).length) {
           queue.push({ file: edge.sourcePath, symbol, hops: hops - 1 }); // export * from "./m"
         }
@@ -170,12 +173,17 @@ export class GraphExpander {
   }
 }
 
+/** Python's `import tax` gives the module and nothing that is called "default". */
+function hasDefaultExports(importer: string): boolean {
+  return !importer.endsWith(".py");
+}
+
 /** What code uses of an import of its file. */
 function usesIn(code: string, edge: GraphEdge): Use[] {
   const { sourceSymbol: name, targetSymbol } = edge;
   if (!name || edge.sourcePath === edge.targetPath) return [];
   const itself: Use = { edge, symbol: targetSymbol ?? "default", as: name, alone: !targetSymbol };
-  const uses = mentions(code, itself) ? [itself] : [];
+  const uses = (targetSymbol || hasDefaultExports(edge.sourcePath)) && mentions(code, itself) ? [itself] : [];
   if (targetSymbol) return uses;
   const members = new Set(Array.from(code.matchAll(new RegExp(`${BEFORE}${escape(name)}\\s*\\??\\.\\s*([A-Za-z_$][\\w$]*)`, "g")), m => m[1]));
   return [...Array.from(members, symbol => ({ edge, symbol, as: `${name}.${symbol}` })), ...uses];
@@ -194,7 +202,7 @@ function mentions(code: string, { as, alone }: Use): boolean {
 }
 
 function isCalled(code: string, { as, alone }: Use): boolean {
-  return new RegExp(`${BEFORE}${spelled(as)}${alone ? "" : "(?:\\??\\.\\w+)*"}(?:<[^<>()]*>)?(?:\\?\\.)?\\(`).test(code);
+  return new RegExp(`(?<!\\bdef\\s+)${BEFORE}${spelled(as)}${alone ? "" : "(?:\\??\\.\\w+)*"}(?:<[^<>()]*>)?(?:\\?\\.)?\\(`).test(code);
 }
 
 /** "taxes.tax" as a pattern: code may break the line before the dot. */
@@ -211,11 +219,13 @@ const SCRIPT_TEXT = /\/\/.*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n
 const OTHER_TEXT = /\/\/.*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'/g; // 'a is a lifetime in Rust
 
 /** A chunk without its comments and strings, which can name anything. The code
- *  inside a template or an f-string stays. */
-function codeOf({ path, contents }: Chunk): string {
+ *  inside a template or an f-string stays. A method's own name goes too: `tax(n) {`
+ *  looks like a call of an imported tax. */
+function codeOf({ path, contents, symbolName, parentSymbol }: Chunk): string {
   const text = path.endsWith(".py") ? PYTHON_TEXT : /\.(?:rs|java)$/.test(path) ? OTHER_TEXT : SCRIPT_TEXT;
-  return contents.replace(text, found => {
+  const code = contents.replace(text, found => {
     if (!/^(?:`|[A-Za-z]?[fF][A-Za-z]?["'])/.test(found)) return /^[#/]/.test(found) ? " " : '""';
     return ` ${Array.from(found.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}/g), m => `(${m[1]})`).join(" ")} `;
   });
+  return symbolName && parentSymbol ? code.replace(new RegExp(`(?<![\\w$])${escape(symbolName)}(?![\\w$])`), "") : code;
 }

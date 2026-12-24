@@ -176,6 +176,17 @@ describe("import edges name real files", () => {
     expect(resolve("./app/config", "app/main.py")).toBe("app/config.py"); // from .config import …
     expect(resolve("./config", "worker/main.py")).toBe("config.py"); // from ..config import …
   });
+
+  it("finds a Python app that is not at the root of the project", () => {
+    const app = ["app/__init__.py", "app/models.py", "app/routes/__init__.py", "app/routes/users.py"];
+    const resolve = moduleResolver([...app.map(f => `backend/${f}`), ...app.map(f => `services/api/src/${f}`), "services/api/scripts/seed.py", "tools/run.py"]);
+    expect(resolve("app/models", "backend/app/routes/users.py")).toBe("backend/app/models.py");
+    expect(resolve("app/models", "services/api/src/app/routes/users.py")).toBe("services/api/src/app/models.py");
+    expect(resolve("app/models", "services/api/scripts/seed.py")).toBe("services/api/src/app/models.py");
+    expect(resolve("models", "backend/app/routes/users.py")).toBeUndefined(); // beside a package's module
+    expect(resolve("app/models", "tools/run.py")).toBeUndefined();
+    expect(resolve("app/models", "/elsewhere/run.py")).toBeUndefined();
+  });
 });
 
 describe("GraphExpander", () => {
@@ -292,6 +303,42 @@ export function readRows(text: string) {
     await ctx.indexWorkspace();
     expect(neighbours("boot")).toEqual({ "server.ts": "calls server.ts:helper" });
     expect(neighbours("start")).toEqual({});
+  });
+
+  it.each([
+    ["TypeScript", "api.ts", "class Client {\n  load(id: string) {\n    return id;\n  }\n}\n\nexport function load(id: string) {\n  return new Client().load(id);\n}\n",
+      "job.ts", 'import { load } from "./api";\n\nexport function run() {\n  return load("x");\n}\n'],
+    ["Python", "api.py", "class Client:\n    def load(self, id):\n        return id\n\n\ndef load(id):\n    return Client().load(id)\n",
+      "job.py", "from api import load\n\n\ndef run():\n    return load('x')\n"],
+  ])("takes the function that is imported, not a method with its name (%s)", async (_, api, code, job, caller) => {
+    write(api, code);
+    write(job, caller);
+    await ctx.indexWorkspace();
+    const [fn, method] = ctx.getStore().getChunksBySymbol("load");
+    expect([fn.parentSymbol, method.parentSymbol]).toEqual([undefined, "Client"]);
+    const expand = (chunk: typeof fn) => new GraphExpander(new CodeGraph(ctx.getStore()), ctx.getStore()).expand([{ chunk, score: 1 }], "").results.slice(1).map(r => r.chunk.id);
+    const [run] = ctx.getStore().getChunksBySymbol("run");
+    expect(expand(run)).toEqual([fn.id]);
+    expect(expand(fn)).toEqual([run.id]);
+    expect(expand(method)).toEqual([]);
+  });
+
+  it("does not take the definition of a method for a call of an import with its name", async () => {
+    write("tax.ts", "export function tax(n: number) {\n  return n;\n}\n");
+    write("cart.ts", 'import { tax } from "./tax";\n\nexport class Cart {\n  tax(n: number) {\n    return n;\n  }\n  total(n: number) {\n    return tax(n);\n  }\n}\n');
+    write("vat.py", "def vat(n):\n    return n\n");
+    write("bill.py", "from vat import vat\n\nclass Bill:\n    def vat(self, n):\n        return n\n");
+    await ctx.indexWorkspace();
+    expect(neighbours("tax")).toEqual({ "cart.ts": "cart.ts:total calls this" });
+    expect(neighbours("vat")).toEqual({});
+  });
+
+  it("knows no default exports in Python", async () => {
+    write("api.py", "class Encoder:\n    def default(self, o):\n        return o\n\n\ndef api():\n    return 1\n");
+    write("job.py", "import api\n\n\ndef register(plugins):\n    plugins.append(api)\n");
+    await ctx.indexWorkspace();
+    expect(neighbours("default")).toEqual({});
+    expect(neighbours("register")).toEqual({});
   });
 
   it("follows a Python module that is imported whole", async () => {

@@ -1113,10 +1113,12 @@ export class SqliteStore {
     return r ? rowToChunk(r) : null;
   }
 
+  /** What has this name, methods and other members last. */
   getChunksBySymbol(symbolName: string, limit = 5, pathName?: string): Chunk[] {
+    const order = "ORDER BY parent_symbol IS NOT NULL, rowid LIMIT ?";
     const rows = (pathName
-      ? this.db.prepare("SELECT * FROM chunks WHERE symbol_name = ? AND path = ? LIMIT ?").all(symbolName, pathName, limit)
-      : this.db.prepare("SELECT * FROM chunks WHERE symbol_name = ? LIMIT ?").all(symbolName, limit)) as ChunkRow[];
+      ? this.db.prepare(`SELECT * FROM chunks WHERE symbol_name = ? AND path = ? ${order}`).all(symbolName, pathName, limit)
+      : this.db.prepare(`SELECT * FROM chunks WHERE symbol_name = ? ${order}`).all(symbolName, limit)) as ChunkRow[];
     return rows.map(rowToChunk);
   }
 

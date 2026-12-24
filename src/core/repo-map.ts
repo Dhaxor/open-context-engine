@@ -9,8 +9,8 @@
  *
  * Selection: files are ranked by symbol count (structure density — a proxy
  * for how much a file defines vs merely uses), then alphabetical for
- * stability. Within a file, top-level symbols come first (parentSymbol unset
- * or a class header), and each line is trimmed to one sentence of context.
+ * stability. Within a file, symbols stand in the order of their lines, but
+ * constants come after what has a structure of its own, and count for less.
  * The map fills the budget greedily and stops.
  */
 import { SqliteStore } from "./sqlite-store";
@@ -37,6 +37,7 @@ const KIND_LABEL: Record<string, string> = {
   enum: "enum",
   struct: "struct",
   trait: "trait",
+  variable: "const",
 };
 
 /** Build the map text. Returns "" when the index is empty. */
@@ -74,7 +75,8 @@ export function isTestPath(p: string): boolean {
 
 function collectFiles(store: SqliteStore, pathPrefix?: string): RepoMapFile[] {
   const paths = store.getIndexedPaths().filter(p => !pathPrefix || p.startsWith(pathPrefix));
-  const out: RepoMapFile[] = [];
+  const out: (RepoMapFile & { weight: number })[] = [];
+  const isConstant = (s: { kind?: string }) => s.kind === "variable";
   for (const p of paths) {
     const chunks: Chunk[] = store.getChunksByPath(p, 400);
     // Declaration symbols only: chunks the chunker named (class headers,
@@ -87,13 +89,14 @@ function collectFiles(store: SqliteStore, pathPrefix?: string): RepoMapFile[] {
       seen.add(c.symbolName);
       symbols.push({ name: c.symbolName, kind: c.symbolKind, startLine: c.startLine, endLine: c.endLine });
     }
-    if (symbols.length) out.push({ path: p, symbols });
+    const constants = symbols.filter(isConstant);
+    if (symbols.length) out.push({ path: p, symbols: [...symbols.filter(s => !isConstant(s)), ...constants], weight: symbols.length - 0.8 * constants.length });
   }
   // Structure density ranks files first, with a demotion for test files —
   // tests declare many tiny functions and would otherwise crowd out the
   // source they cover (aider does the same). Alphabetical tiebreak keeps the
   // map stable across identical re-indexes.
-  const rank = (f: RepoMapFile) => f.symbols.length * (isTestPath(f.path) ? 0.2 : 1);
+  const rank = (f: { path: string; weight: number }) => f.weight * (isTestPath(f.path) ? 0.2 : 1);
   out.sort((a, b) => rank(b) - rank(a) || a.path.localeCompare(b.path));
   return out;
 }

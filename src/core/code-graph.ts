@@ -67,12 +67,19 @@ export function moduleResolver(files: Iterable<string>): (target: string, import
       return exact.has(typed) ? typed : (names.get(target) ?? names.get(target.replace(/\.[cm]?jsx?$/, "")))?.file;
     }
     if (target.startsWith("./")) return names.get(path.posix.normalize(target.slice(2)))?.file;
-    const name = target;
-    // Python looks beside a script first, but not beside a module of a package.
-    // Projects that keep their code in src/ import it without saying so.
-    const folder = path.posix.dirname(importer);
-    const beside = exact.has(path.posix.join(folder, "__init__.py")) ? undefined : names.get(path.posix.join(folder, name));
-    return (beside ?? names.get(name) ?? names.get(path.posix.join("src", name)))?.file;
+    // Python looks beside a script, but not beside a module of a package, and in
+    // the folder the program is started from. No file says which one that is, so
+    // take the nearest above. Projects that keep their code in src/ import it
+    // without saying so.
+    for (let folder = path.posix.dirname(importer); ; ) {
+      const up = path.posix.dirname(folder);
+      if (up === folder || !exact.has(path.posix.join(folder, "__init__.py"))) {
+        const found = names.get(path.posix.join(folder, target)) ?? names.get(path.posix.join(folder, "src", target));
+        if (found) return found.file;
+      }
+      if (up === folder) return undefined;
+      folder = up;
+    }
   };
 }
 
