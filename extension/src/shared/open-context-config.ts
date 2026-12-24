@@ -51,8 +51,19 @@ export interface ConfigMessageHandlers {
   onConfigSent?: () => Promise<void>;
 }
 
-/** Handle config-related webview messages. Returns true if handled. */
-export async function handleConfigMessage(msg: { type?: string; [k: string]: unknown }, handlers?: ConfigMessageHandlers): Promise<boolean> {
+interface ConfigMessage { type?: string; [k: string]: unknown }
+
+let previous: Promise<unknown> = Promise.resolve();
+
+/** Handle config-related webview messages. Returns true if handled. A save
+ *  posts several at once; each waits for the one before. */
+export function handleConfigMessage(msg: ConfigMessage, handlers?: ConfigMessageHandlers): Promise<boolean> {
+  const handled = previous.then(() => handle(msg, handlers));
+  previous = handled.catch(() => {});
+  return handled;
+}
+
+async function handle(msg: ConfigMessage, handlers?: ConfigMessageHandlers): Promise<boolean> {
   const svc = ContextService.getInstance();
   switch (msg.type) {
     case "setLLMSelection":
@@ -60,16 +71,16 @@ export async function handleConfigMessage(msg: { type?: string; [k: string]: unk
         await svc.setLLMSelection(String(msg.provider), String(msg.model));
         handlers?.onModelChange?.();
       }
+      // Last. With the old provider still selected, the user would be asked
+      // whether that one's key may go to the new address.
+      if (typeof msg.baseUrl === "string") {
+        await svc.setLLMBaseUrl(msg.baseUrl);
+        await handlers?.onConfigSent?.();
+      }
       return true;
     case "saveLLMKey":
       if (typeof msg.apiKey === "string" && msg.provider) {
         await svc.setLLMApiKey(msg.apiKey, String(msg.provider));
-        await handlers?.onConfigSent?.();
-      }
-      return true;
-    case "setLLMBaseUrl":
-      if (typeof msg.baseUrl === "string") {
-        await svc.setLLMBaseUrl(String(msg.baseUrl));
         await handlers?.onConfigSent?.();
       }
       return true;

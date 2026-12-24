@@ -58,6 +58,10 @@ export const window: any = {
   showInformationMessage: async (message: string, ...actions: any[]) => { window._messages.push({ level: "info", message, actions: actions.filter(a => typeof a === "string") }); return window._pick; },
   withProgress: async (_options: any, task: (...args: any[]) => any) => task({ report() {} }, { isCancellationRequested: false }),
   state: { focused: true },
+  _stateListeners: [] as ((s: { focused: boolean }) => void)[],
+  onDidChangeWindowState: (fn: (s: { focused: boolean }) => void) => { window._stateListeners.push(fn); return { dispose() {} }; },
+  /** Test helper: the user goes to this window, or leaves it. */
+  _focus: (focused: boolean) => { window.state.focused = focused; for (const fn of window._stateListeners) fn({ focused }); },
   onDidChangeActiveTextEditor: () => ({ dispose() {} }),
   onDidChangeTextEditorSelection: () => ({ dispose() {} }),
 };

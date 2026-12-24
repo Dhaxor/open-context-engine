@@ -122,6 +122,9 @@ try {
       OCE_E2E_MCP_FIXTURE: path.resolve(extensionRoot, "..", "src", "agent", "__fixtures__", "mcp-echo-server.cjs"),
       // A clean CLI config dir, so a developer's own ~/.open-context servers stay out.
       OCE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-cfg-")),
+      // The scripted model stands in for Ollama. Any other server on this
+      // machine gets nothing before the user is asked.
+      OLLAMA_BASE_URL: `http://127.0.0.1:${port}`,
       // Keyword-only indexing must not be upgraded by a developer's own key.
       VOYAGE_API_KEY: "",
       OPENAI_API_KEY: "",

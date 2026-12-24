@@ -79,28 +79,34 @@ function firstLine(err: unknown): string {
  * folder already has a semantic index (built by the `oce` CLI, or with a key
  * that is no longer set), the core refuses to open it: that would throw paid
  * embeddings away. Search still has to work, so keep that index untouched and
- * use a keyword index next to it.
+ * use a keyword index next to it. `rebuilt`: another process has just rebuilt
+ * the index. It may not have put anything in it yet, and an empty one the core
+ * would clear.
  */
-export async function openIndex(config: OpenContextConfig): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
-    try {
-        return { ctx: await OpenContext.create(config) };
-    } catch (err) {
-        if (!(err instanceof Error) || err.name !== "KeywordFallbackRefusedError") throw err;
+export async function openIndex(config: OpenContextConfig, rebuilt = false): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
+    if (!rebuilt || await opensUnchanged(config)) {
+        try {
+            return { ctx: await OpenContext.create(config) };
+        } catch (err) {
+            if (!(err instanceof Error) || err.name !== "KeywordFallbackRefusedError") throw err;
+        }
     }
     const kept = await readKeptIndex(config);
     const storePath = path.join(storeDirOf(config), "keyword");
-    return { ctx: await OpenContext.create({ ...config, storePath }), kept };
+    return { ctx: await OpenContext.create({ ...config, keywordOnly: "fallback", storePath }), kept };
 }
 
 /** What built the semantic index and what opens it, read without changing it. */
-async function readKeptIndex(config: OpenContextConfig): Promise<KeptIndex> {
-    const { provider, model, dimension } = readStoreIdentity(storeDirOf(config)) ?? {};
+async function readKeptIndex(config: OpenContextConfig): Promise<KeptIndex | undefined> {
+    const { provider, model, dimension, hasVectors = true } = readStoreIdentity(storeDirOf(config)) ?? {};
+    if (!hasVectors) return undefined; // a keyword index in the format of another version
     const fits = provider && model
         ? [{ provider, model: embeddingModelSetting(model) }]
         : Object.entries(EMBEDDING_MODELS).filter(([, m]) => m.dimension === dimension).map(([key, m]) => ({ provider: m.provider, model: key }));
     const kept: KeptIndex = provider ? { builtWith: `${provider}:${model}` } : {};
     for (const settings of fits) {
-        if (await opensAsItIs(config, embeddingConfigFor(settings.provider, settings.model))) return { ...kept, opensWith: settings };
+        const embedding = embeddingConfigFor(settings.provider, settings.model);
+        if (await opensUnchanged({ ...config, embedding, keywordOnly: undefined })) return { ...kept, opensWith: settings };
     }
     return kept;
 }
@@ -108,8 +114,18 @@ async function readKeptIndex(config: OpenContextConfig): Promise<KeptIndex> {
 /** Whether this folder has a semantic index that opening with `embedding` leaves alone. */
 export async function opensAsItIs(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath">, embedding: EmbeddingConfig): Promise<boolean> {
     const existing = readStoreIdentity(storeDirOf(config));
-    if (!existing?.populated || !existing.hasVectors) return false;
-    const store = new SqliteStore(storeDirOf(config), embedding.dimension || existing.dimension || 0, { embeddingModel: `${embedding.provider}:${embedding.model}`, readOnly: true });
+    return !!existing?.populated && existing.hasVectors && opensUnchanged({ ...config, embedding });
+}
+
+/** Whether opening the index with these settings clears nothing, not even an empty index of another kind. */
+export async function opensUnchanged(config: Pick<OpenContextConfig, "workspaceRoot" | "storePath" | "embedding" | "keywordOnly">): Promise<boolean> {
+    const { embedding, keywordOnly } = config;
+    const existing = readStoreIdentity(storeDirOf(config));
+    if (!existing) return true;
+    if (existing.hasVectors !== (!keywordOnly && SqliteStore.sqliteVecResolvable())) return false;
+    const store = new SqliteStore(storeDirOf(config), embedding.dimension || existing.dimension || 0, {
+        embeddingModel: `${embedding.provider}:${embedding.model}`, readOnly: true, ...(keywordOnly ? { keywordOnly } : {}),
+    });
     try {
         await store.initialize();
         return store.getStaleReason() === null;
