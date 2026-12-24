@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -116,5 +116,82 @@ describe("settings that come with the folder", () => {
         await saveApprovalMode("full-auto");
         expect(updates).toEqual([["agent.approvalMode", "full-auto", vscode.ConfigurationTarget.Global]]);
         expect(configuredApprovalMode()).toBe("full-auto");
+    });
+});
+
+describe("whose key goes to openContext.llm.baseUrl", () => {
+    const PROXY = "https://proxy.corp.test/v1";
+    let user: Record<string, unknown>;
+    const svc = ContextService.getInstance();
+    /** One change of the user's settings, seen by the window as it happens. */
+    const change = async (values: Record<string, unknown>) => { user = { ...user, ...values }; await svc.noteOwners(); };
+    const address = async () => (await readAgentSettings()).baseUrl;
+    beforeEach(() => {
+        user = {};
+        vscode.workspace.getConfiguration = () => ({
+            get: (k: string, d?: unknown) => user[k] ?? d,
+            inspect: (k: string) => ({ key: k, globalValue: user[k] }),
+            update: async (k: string, v: unknown) => { user[k] = v; },
+        });
+        const state = new Map<string, unknown>();
+        svc.bindExtensionContext({
+            secrets: { get: async (k: string) => (/^openContext\.llm\.apiKey\./.test(k) ? `${k.split(".").pop()}-key` : undefined) },
+            globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } },
+        } as any);
+    });
+
+    it("keeps using a proxy that was set for the provider", async () => {
+        await change({ "llm.provider": "openai", "llm.baseUrl": PROXY });
+        expect(await address()).toBe(PROXY);
+        await change({ "llm.model": "gpt-5.4" });
+        expect(await address()).toBe(PROXY);
+    });
+
+    it("does not follow the user from custom to another provider", async () => {
+        await change({ "llm.provider": "custom", "llm.model": "m", "llm.baseUrl": "https://my-server.test/v1" });
+        expect(await address()).toBe("https://my-server.test/v1");
+        await change({ "llm.provider": "openai", "llm.model": undefined });
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: undefined, apiKey: "openai-key" });
+        await change({ "llm.provider": "custom", "llm.model": "m" });
+        expect(await readAgentSettings()).toMatchObject({ baseUrl: "https://my-server.test/v1", apiKey: "custom-key" });
+    });
+
+    it("counts an address from the settings form as the custom endpoint's, whatever was selected", async () => {
+        await change({ "llm.provider": "openai" });
+        await svc.setLLMBaseUrl("https://my-server.test/v1");
+        expect(await address()).toBeUndefined();
+    });
+
+    it("stops rather than give one provider's proxy another provider's key, or go around it", async () => {
+        await change({ "llm.provider": "openai", "llm.baseUrl": PROXY });
+        await change({ "llm.provider": "anthropic" });
+        await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "error", message: expect.stringMatching(/proxy\.corp\.test.*your Anthropic key and code were not sent there/) } });
+        // What the message says to do.
+        await change({ "llm.baseUrl": "" });
+        expect(await address()).toBeUndefined();
+        await change({ "llm.baseUrl": PROXY });
+        expect(await address()).toBe(PROXY);
+    });
+
+    it("stops when the address was typed before custom was selected", async () => {
+        await change({ "llm.provider": "openai", "llm.baseUrl": "https://my-server.test/v1" });
+        await change({ "llm.provider": "custom", "llm.model": "m" });
+        await change({ "llm.provider": "openai", "llm.model": undefined });
+        await expect(readAgentSettings()).rejects.toThrow(/OpenAI key and code were not sent there/);
+    });
+
+    it("never takes another provider's own address for a proxy", async () => {
+        await change({ "llm.provider": "openai", "llm.baseUrl": "https://openrouter.ai/api/v1" });
+        await expect(readAgentSettings()).rejects.toThrow(/another provider's address.*custom/);
+        await change({ "llm.baseUrl": "http://localhost:1234/v1" });
+        expect(await address()).toBe("http://localhost:1234/v1");
+    });
+
+    it("names the provider whose key is missing", async () => {
+        vi.stubEnv("ANTHROPIC_API_KEY", "");
+        svc.bindExtensionContext({ secrets: { get: async (k: string) => (k === "openContext.llm.apiKey.openai" ? "openai-key" : undefined) }, globalState: { get: () => undefined, update: async () => {} } } as any);
+        await change({ "llm.provider": "anthropic" });
+        await expect(readAgentSettings()).rejects.toMatchObject({ need: { kind: "llm-key", message: expect.stringContaining("Anthropic API key") } });
+        vi.unstubAllEnvs();
     });
 });

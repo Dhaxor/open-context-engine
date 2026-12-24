@@ -493,7 +493,7 @@
         "openContext.llm.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "Base URL for OpenAI-compatible custom LLM endpoints (e.g. https://openrouter.ai/api/v1). Used when llm.provider is custom. User settings only: your API key and code go there, so a folder cannot choose it.",
+          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom uses (e.g. https://openrouter.ai/api/v1). To send another provider through a proxy, select that provider first, then set the address here: it is only used for the provider it was set for, and for custom. User settings only: your API key and code go there, so a folder cannot choose it.",
           "order": 5.5
         },
         "openContext.llm.apiKey": {

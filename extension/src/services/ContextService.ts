@@ -419,17 +419,30 @@ export class ContextService implements vscode.Disposable {
 
     public async setLLMBaseUrl(url: string): Promise<void> {
         const cfg = vscode.workspace.getConfiguration("openContext");
+        // The form asks for it as the custom endpoint's, whatever is selected by now.
+        this.setOwner("llm.baseUrl", url, "custom");
         await cfg.update("llm.baseUrl", url, vscode.ConfigurationTarget.Global);
+    }
+
+    /** The provider openContext.llm.baseUrl was set for, or "" when that is unclear. */
+    public llmBaseUrlOwner(): string {
+        const url = userSetting(vscode.workspace.getConfiguration("openContext"), "llm.baseUrl") ?? "";
+        const owner = this.ownerOf("llm.baseUrl", url, "llm");
+        // `custom` always uses the address, so it may be the custom server's
+        // after all: set first, before the provider was changed to custom.
+        if (url && owner !== "custom" && this.selectedProvider("llm") === "custom") this.setOwner("llm.baseUrl", url, "");
+        return owner;
     }
 
     // --- Whose key is it ---
     // Each provider has a key of its own. Up to 0.9 there was one for all of
     // them, in SecretStorage or in the settings, and it went to whichever was
-    // selected. Such a key belongs to the provider that was selected when it
-    // was first seen.
+    // selected. Such a key, like the one llm.baseUrl, belongs to the provider
+    // that was selected when it was first seen.
 
     /** Settles that for everything stored now, before the selection can change. */
     public async noteOwners(): Promise<void> {
+        this.llmBaseUrlOwner();
         await this.sharedKey("llm", "");
         await this.sharedKey("embedding", "");
     }

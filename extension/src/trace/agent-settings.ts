@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import type { ApprovalMode } from "../../../src/agent/permissions";
 import type { LLMProvider } from "../../../src/agent/types";
 import type { McpServerConfig } from "../../../src/agent/mcp-client";
-import { canonicalUrl, ownAddress, printable } from "../../../src/cli/base-url";
+import { canonicalUrl, isBuiltIn, ownAddress, printable } from "../../../src/cli/base-url";
 import { loadUserMcpServers } from "../../../src/cli/config-file";
 import { ContextService } from "../services/ContextService";
 import { defaultModelFor, explicitSetting, folderSetting, llmProviderLabel, resolveLLMModel, userSetting } from "../shared/model-settings";
@@ -56,7 +56,7 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     // another provider, would follow the user into a provider picked in
     // settings.json.
     const model = resolveLLMModel(cfg, provider, svc.getLLMSelection()) || defaultModelFor("openai");
-    const baseUrl = userSetting(cfg, "llm.baseUrl") || undefined;
+    const baseUrl = addressFor(provider, userSetting(cfg, "llm.baseUrl"));
     // Going on without the folder's address could send a team's code around
     // the proxy it chose, so stop unless it is where requests go anyway.
     const folderUrl = folderSetting<unknown>(cfg, "llm.baseUrl");
@@ -159,6 +159,29 @@ export async function saveApprovalMode(mode: ApprovalMode): Promise<void> {
     const cfg = vscode.workspace.getConfiguration("openContext");
     if (folderSetting(cfg, "agent.approvalMode") !== undefined) await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Workspace);
     await cfg.update("agent.approvalMode", mode, vscode.ConfigurationTarget.Global);
+}
+
+/**
+ * openContext.llm.baseUrl, if `provider` is to use it. The one setting serves
+ * the custom endpoint, and has always worked for a proxy in front of any other
+ * provider too, so what counts is which provider it was set for. When that is
+ * not this one, going there would hand it this provider's key, and going
+ * around it could bypass a proxy, so stop.
+ */
+function addressFor(provider: LLMProvider, url: string | undefined): string | undefined {
+    if (!url) return undefined;
+    const address = canonicalUrl(url);
+    if (provider === "custom" || address === ownAddress(provider)) return url;
+    const owner = ContextService.getInstance().llmBaseUrlOwner();
+    if (owner === "custom") return undefined;
+    const label = llmProviderLabel(provider);
+    const stop = (why: string, instead: string) => new SetupError({
+        kind: "error",
+        message: `openContext.llm.baseUrl is ${printable(address ?? url)}, ${why}, so your ${label} key and code were not sent there. To use ${label} directly, clear that setting. ${instead}`,
+    });
+    if (address?.startsWith("https:") && isBuiltIn(address)) throw stop("which is another provider's address", "To use that address, set openContext.llm.provider to custom and save its own key.");
+    if (owner !== provider) throw stop("which was set or used for another provider", `If it is a proxy for ${label} too, clear the setting, then set it again with ${provider} selected.`);
+    return url;
 }
 
 function envKey(provider: LLMProvider): string {
