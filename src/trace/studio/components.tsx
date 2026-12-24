@@ -268,7 +268,7 @@ export function RetrievalReadout({ trace }: { trace: RetrievalTrace }) {
       <span className="glyph" aria-hidden="true">⟐</span>
       <span>{retrievalSummary(trace.chunks, trace.graphAdded, trace.durationMs)}</span>
       {trace.searchMode === "keyword-only" && (
-        <span className="degraded" title="sqlite-vec is unavailable, so ranking is BM25 only">
+        <span className="degraded" title="Matched by keyword only. Semantic ranking needs an embedding provider.">
           keyword-only
         </span>
       )}
@@ -690,7 +690,7 @@ export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
         <b>{tokens(state.usage.inputTokens)}</b> in · <b>{tokens(state.usage.outputTokens)}</b> out
       </span>
       {meta && (
-        <span title={meta.searchMode === "hybrid" ? "Semantic + keyword ranking" : "sqlite-vec unavailable — BM25 only"}>
+        <span title={meta.searchMode === "hybrid" ? "Semantic + keyword ranking" : "Matched by keyword only. Semantic ranking needs an embedding provider."}>
           <b>{meta.indexedChunks.toLocaleString()}</b> chunks · {meta.searchMode}
         </span>
       )}
