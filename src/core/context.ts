@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { OpenContextConfig, EmbeddingConfig, SearchConfig, File, Chunk, IndexingResult, SearchResult, FreshnessReport, DEFAULT_EMBEDDING_CONFIG, DEFAULT_SEARCH_CONFIG, EMBEDDING_MODELS } from "./types";
 import { EmbeddingProvider, createEmbeddingProvider, testEmbedding, isAuthError } from "./embedder";
-import { IndexBusyError, IndexedFile, SqliteStore, readStoreIdentity } from "./sqlite-store";
+import { IndexBusyError, IndexedFile, SqliteStore, isLocked, lockedError, readStoreIdentity } from "./sqlite-store";
 import { CodeChunker } from "./chunker";
 import { AstChunker } from "./ast-chunker";
 import { resolveServerCommand } from "./lsp/servers";
@@ -35,6 +35,9 @@ const CONCURRENT_EMBED_BATCHES = 2;
 const RUN_POLL_MS = 300;
 /** How long an open that nobody has told to wait does so. */
 const OPEN_PATIENCE_MS = 5_000;
+/** How long to wait for whoever keeps the database locked. oce itself does so
+ *  for moments; another program may never let go. */
+const LOCK_PATIENCE_MS = 15_000;
 
 /** Tells whoever reads the results, person or model, what they are missing. */
 export function keywordOnlyNote(reason: string): string {
@@ -82,6 +85,8 @@ export class OpenContext {
   private _indexingMutex: Promise<void> = Promise.resolve();
   /** Files that the run going on now could not index, with the reason. */
   private failedFiles = new Map<string, string>();
+  /** The index could not be told about them. */
+  private unrecorded = false;
   /** The run going on now, and the files it still has to store. */
   private runProgress: { done: number; total: number } | null = null;
   private pendingFiles = new Set<string>();
@@ -212,16 +217,23 @@ export class OpenContext {
   }
 
   /** Do `op`, and as long as it says that another process has a run going on in
-   *  the index, do it again. That ends: a run is over when its process is gone
-   *  or has not been heard of for a while. `mayWait` is asked every time. */
-  private async afterOtherRuns<T>(op: () => Promise<T>, mayWait: () => boolean): Promise<T> {
-    for (let told = false; ; ) {
+   *  the index, or is writing to it, do it again. That ends: a run is over when
+   *  its process is gone or has not been heard of for a while, and a lock is
+   *  only waited for so long. `mayWait` is asked every time. */
+  private async afterOtherRuns<T>(op: () => T | Promise<T>, mayWait: () => boolean = () => true): Promise<T> {
+    for (let told = false, lockedSince = 0; ; ) {
       try {
         return await op();
       } catch (err) {
-        if (!(err instanceof IndexBusyError) || !mayWait()) throw err;
-        if (!told) this.onWait?.(err.run);
-        told = true;
+        if (isLocked(err)) {
+          lockedSince ||= Date.now();
+          if (!mayWait() || Date.now() - lockedSince > LOCK_PATIENCE_MS) throw lockedError(err, this.storePath);
+        } else {
+          if (!(err instanceof IndexBusyError) || !mayWait()) throw err;
+          if (!told) this.onWait?.(err.run);
+          told = true;
+          lockedSince = 0;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, RUN_POLL_MS));
     }
@@ -235,12 +247,15 @@ export class OpenContext {
    */
   private async indexRun(scope: "workspace" | "files", onProgress: ProgressCb | undefined, op: (onProgress: ProgressCb) => Promise<IndexingResult>): Promise<IndexingResult> {
     const whole = scope === "workspace";
+    let started = false; // what is done by then is not done again
     // Not inside the lock: while another process runs, saved files go in.
     return this.afterOtherRuns(() => this.withLock(async () => {
       if (whole) {
         this.store.assertInPlace();
         this.store.startRun();
       }
+      started = true;
+      this.unrecorded = false;
       this.failedFiles.clear();
       this.runProgress = { done: 0, total: 0 };
       try {
@@ -250,11 +265,11 @@ export class OpenContext {
           onProgress?.(status, done, total);
         });
         if (whole) this.store.assertInPlace();
-        this.recordFailures(() => (whole ? this.store.setFailures(this.failedFiles) : this.store.updateFailures(this.failedFiles, result.newlyIndexed)));
+        this.recordFailures(() => (whole ? this.store.setFailures(this.failedFiles) : this.store.updateFailures(this.failedFiles, [...result.newlyIndexed, ...result.alreadyIndexed])));
         return result;
       } catch (err) {
         for (const p of this.pendingFiles) this.failedFiles.set(p, errText(err));
-        this.recordFailures(() => (whole ? this.store.setFailures(this.failedFiles, errText(err)) : this.store.updateFailures(this.failedFiles, [])));
+        this.unrecorded = !this.recordFailures(() => (whole ? this.store.setFailures(this.failedFiles, errText(err)) : this.store.updateFailures(this.failedFiles, [])));
         throw err;
       } finally {
         if (whole) {
@@ -264,18 +279,19 @@ export class OpenContext {
         this.runProgress = null;
         this.pendingFiles.clear();
       }
-    }), () => { onProgress?.("waiting", 0, 0); return true; });
+    }), () => { if (!started) onProgress?.("waiting", 0, 0); return !started; });
   }
 
   /** What a run leaves in the index about itself must not decide how it ends:
    *  the index can be closed or replaced under it. */
-  private recordFailures(record: () => void): void {
-    try { record(); } catch (err) { log.debug("could not record how the run ended", { error: errText(err) }); }
+  private recordFailures(record: () => void): boolean {
+    try { record(); return true; }
+    catch (err) { log.debug("could not record how the run ended", { error: errText(err) }); return false; }
   }
 
   /** Whether the index covers the workspace, and why not when it does not. */
   getIndexHealth(): IndexHealth {
-    const failures = this.store.getFailures();
+    const failures = this.store.getFailures() ?? (this.unrecorded ? { count: this.failedFiles.size, reason: [...this.failedFiles.values()][0] } : null);
     const other = this.store.otherRun();
     return {
       state: this.runProgress || (other && !other.opening) ? "indexing"
@@ -303,6 +319,7 @@ export class OpenContext {
       this.failedFiles.clear();
       const files = await this.fileFilter.collectFiles(this.workspaceRoot, (n) => onProgress?.("collecting", n, 0));
       this.forgetOthers(new Set(files.map(f => f.path)));
+      this.store.expectFiles(files.map(f => f.path));
       const { failed, failedReason } = await this.embedAndStoreFiles(files, onProgress);
       if (!failed.length) { // a file that failed may keep what an older version read
         this.store.setGraphCurrent();
@@ -338,6 +355,7 @@ export class OpenContext {
       }
       const alreadyIndexed = unchanged.map(f => f.path);
       const removed = this.forgetOthers(new Set(files.map(f => f.path)));
+      this.store.expectFiles(files.map(f => f.path));
       if (!this.store.isGraphCurrent()) await this.readGraphAgain(unchanged, onProgress);
       const { failed, failedReason } = await this.embedAndStoreFiles(toIndex, onProgress);
       if (again) this.store.setChunksCurrent();
@@ -355,25 +373,29 @@ export class OpenContext {
     });
   }
 
-  async addFiles(files: File[]): Promise<IndexingResult> {
+  /** `again`: some of them can be in the index already, because the last try
+   *  ended before it had stored them all. */
+  async addFiles(all: File[], again = false): Promise<IndexingResult> {
     return this.indexRun("files", undefined, async () => {
       const start = Date.now();
+      const stored = again ? this.store.getFileHashes() : null;
+      const files = stored ? all.filter(f => stored.get(f.path) !== computeBlobName(f.path, f.contents)) : all;
       const { failed, failedReason } = await this.embedAndStoreFiles(files);
       const failedSet = new Set(failed);
       return {
         newlyIndexed: files.map(f => f.path).filter(p => !failedSet.has(p)),
-        alreadyIndexed: [], removed: [], duration: Date.now() - start,
+        alreadyIndexed: all.filter(f => !files.includes(f)).map(f => f.path), removed: [], duration: Date.now() - start,
         ...(failed.length ? { failed, failedReason } : {}),
       };
     });
   }
 
   async removeFromIndex(paths: string[]): Promise<void> {
-    return this.withLock(async () => {
+    return this.withLock(() => this.afterOtherRuns(() => {
       for (const p of paths) this.store.removeByPath(p);
       this.store.updateFailures(new Map(), paths);
       this.store.resolveGraphTargets();
-    });
+    }));
   }
 
   /** Drops the files that are gone. A file whose embedding failed has chunks but
@@ -387,7 +409,7 @@ export class OpenContext {
   /** Brings the graph of an index made by an older version up to date: the
    *  files are parsed again, but nothing is embedded. */
   private async readGraphAgain(files: File[], onProgress?: ProgressCb): Promise<void> {
-    this.store.dropOldGraph();
+    this.store.forgetGraphVersion();
     const pool = this.poolFor(files);
     for (let i = 0; i < files.length; i += FILE_BATCH) {
       onProgress?.("linking", i, files.length);
@@ -430,10 +452,10 @@ export class OpenContext {
       const fileBatch = files.slice(fb, fb + FILE_BATCH);
       const contents = new Map(fileBatch.map(f => [f.path, f.contents]));
       let waiting: IndexedFile[] = (await this.chunkFileBatch(fileBatch, pool)).map(f => ({ ...f, hash: computeBlobName(f.path, contents.get(f.path)!) }));
-      const storeFinished = (): void => {
+      const storeFinished = async (): Promise<void> => {
         const finished = waiting.filter(f => f.chunks.every(c => c.vector));
         waiting = waiting.filter(f => !finished.includes(f));
-        this.store.replaceFiles(finished);
+        await this.afterOtherRuns(() => this.store.replaceFiles(finished));
         for (const f of finished) this.pendingFiles.delete(f.path);
       };
       const chunks = waiting.flatMap(f => f.chunks);
@@ -442,7 +464,7 @@ export class OpenContext {
       // they're local DB trouble, not retryable provider blips, so the
       // failed[]/circuit-breaker machinery below doesn't apply.
       if (!this.store.isVectorAvailable()) {
-        this.store.replaceFiles(waiting);
+        await this.afterOtherRuns(() => this.store.replaceFiles(waiting));
         for (const f of waiting) this.pendingFiles.delete(f.path);
         filesDone += fileBatch.length;
         onProgress?.("indexing", filesDone, files.length);
@@ -460,12 +482,12 @@ export class OpenContext {
           embedErr = err;
           break;
         }
-        storeFinished();
+        await storeFinished();
       }
-      if (!embedErr) storeFinished(); // files without chunks
+      if (!embedErr) await storeFinished(); // files without chunks
       if (embedErr) {
         if (isAuthError(embedErr)) {
-          this.store.resolveGraphTargets(); // for the files that were read or stored until now
+          await this.afterOtherRuns(() => this.store.resolveGraphTargets()); // for the files that were read or stored until now
           throw new Error(`Embedding provider rejected the API key (${embedErr?.message ?? embedErr}). Fix the key and re-run the index.`);
         }
         failed.push(...waiting.map(f => f.path));
@@ -489,7 +511,7 @@ export class OpenContext {
       onProgress?.("indexing", filesDone, files.length);
     }
     for (const p of failed) this.failedFiles.set(p, failedReason ?? "embedding failed");
-    this.store.resolveGraphTargets();
+    await this.afterOtherRuns(() => this.store.resolveGraphTargets());
     return { failed, failedReason };
   }
 

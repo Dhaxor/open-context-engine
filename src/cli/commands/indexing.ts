@@ -70,6 +70,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
       const ctx = await OpenContext.create(config);
       try {
         const status = ctx.getStatus();
+        const { state, failedFiles, reason } = ctx.getIndexHealth();
         const policy = ctx.getPolicy();
         const { getLicense } = await import("../../core/license");
         const license = getLicense();
@@ -80,6 +81,9 @@ export function registerIndexingCommands(program: import("commander").Command, i
           store: { dir: storeDir, dbSizeBytes },
           index: {
             chunks: ctx.getChunkCount(),
+            state,
+            failedFiles,
+            ...(reason ? { failedReason: reason } : {}),
             searchMode: status.searchMode,
             ...(status.degradedReason ? { degradedReason: status.degradedReason } : {}),
             ...(status.staleReason ? { staleReason: status.staleReason } : {}),
@@ -98,6 +102,10 @@ export function registerIndexingCommands(program: import("commander").Command, i
             ? `keyword search${config.keywordOnly === "fallback" ? " — no embedding provider ('oce setup' lists them)" : ""}`
             : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
+        if (state !== "ready") {
+          const what = { indexing: "a run is going on, so files can still be missing", incomplete: failedFiles ? `${failedFiles} file(s) could not be indexed` : "files can be missing", empty: "run 'oce index' to build it" }[state];
+          text(`⚠ ${state} — ${what}${reason ? `. Reason: ${reason}` : ""}`);
+        }
         if (status.staleReason) {
           text(`⚠ stale    ${status.staleReason} — run 'oce index --provider ${report.embedding.provider}' to rebuild.`);
         }

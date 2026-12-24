@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import * as http from "http";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { OpenContext } from "./context";
+import { SqliteStore } from "./sqlite-store";
 
 const DIM = 16;
 
@@ -76,6 +77,24 @@ describe("OpenContext end-to-end (fake embeddings)", () => {
       const out = await ctx.search("authenticate user token");
       expect(out).toContain("src/auth.ts");
     } finally {
+      ctx.close();
+    }
+  });
+
+  it("stores import links that point at files already, also before those are stored", async () => {
+    const root = workspace({ "src/a.ts": 'import { b } from "./b";\nexport const a = () => b();\n', "src/b.ts": "export function b() { return 1; }\n" });
+    const ctx = await makeContext(root);
+    const correct = vi.spyOn(SqliteStore.prototype, "resolveGraphTargets").mockImplementation(() => {});
+    try {
+      const targets = () => ctx.getStore().getGraphEdgesFrom("src/a.ts", undefined, ["imports"]).map(e => e.targetPath);
+      await ctx.indexWorkspace();
+      expect(targets()).toEqual(["src/b.ts"]);
+      fs.renameSync(path.join(root, "src/b.ts"), path.join(root, "src/b.js"));
+      fs.appendFileSync(path.join(root, "src/a.ts"), "\n");
+      await ctx.incrementalIndex();
+      expect(targets()).toEqual(["src/b.js"]);
+    } finally {
+      correct.mockRestore();
       ctx.close();
     }
   });

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -124,6 +124,8 @@ interface FakeCalls {
   errors: Error[];
   reports: IndexingResult[];
   failNextAdd?: Error;
+  /** Files that went in before the add failed. */
+  indexed?: string[];
   /** Holds each addFiles call open until released; entries are the resolvers. */
   gates?: Array<() => void>;
 }
@@ -131,7 +133,8 @@ interface FakeCalls {
 function fakeContext(calls: FakeCalls): OpenContext {
   const EMPTY: IndexingResult = { newlyIndexed: [], alreadyIndexed: [], removed: [], duration: 0 };
   return {
-    addFiles: async (files: File[]) => {
+    addFiles: async (all: File[], again?: boolean) => {
+      const files = all.filter(f => !(again && calls.indexed?.includes(f.path)));
       if (calls.failNextAdd) { const e = calls.failNextAdd; calls.failNextAdd = undefined; throw e; }
       calls.added.push(files);
       if (calls.gates) await new Promise<void>(resolve => calls.gates!.push(resolve));
@@ -181,9 +184,65 @@ describe("FileWatcher batching and failure behaviour", () => {
       fs.writeFileSync(path.join(root, "two.ts"), "two\n");
       await waitFor(() => calls.added.flat().some(f => f.path === "two.ts"), "watcher still works after the error");
       expect(calls.errors).toHaveLength(1);
+      expect(calls.added.flat().map(f => f.path).sort()).toEqual(["one.ts", "two.ts"]); // the file that failed goes in too
     } finally {
       await watcher.stop();
     }
+  });
+
+  describe("when the index is locked", () => {
+    const locked = () => Object.assign(new Error("locked"), { code: "SQLITE_BUSY" });
+    /** A watcher whose changes and flushes the test makes itself, and the pauses it plans. */
+    function byHand(calls: FakeCalls, debounceMs = 1500) {
+      const root = makeWorkspace();
+      for (const f of ["one.ts", "two.ts"]) fs.writeFileSync(path.join(root, f), `${f}\n`);
+      const watcher = new FileWatcher(fakeContext(calls), fakeConfig(root), debounceMs) as any;
+      watcher.watcher = { close: async () => {} };
+      watcher.events = { onError: (e: Error) => calls.errors.push(e) };
+      const pauses: number[] = [];
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((_: unknown, ms: number) => { pauses.push(ms); return 0; }) as any);
+      return { watcher, pauses, root };
+    }
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it("tries again by itself, and only the files that are not in yet", async () => {
+      const calls: FakeCalls = { added: [], removed: [], errors: [], reports: [], failNextAdd: locked(), indexed: ["one.ts"] };
+      const { watcher, pauses } = byHand(calls);
+      watcher.changedPaths.add("one.ts").add("two.ts");
+      watcher.removedPaths.add("gone.ts");
+      await watcher.flush();
+      expect(calls.errors).toHaveLength(1);
+      expect(pauses).toEqual([3000]);
+      await watcher.flush();
+      expect(calls.added.map(files => files.map(f => f.path))).toEqual([["two.ts"]]);
+      expect(calls.removed).toEqual([["gone.ts"], ["gone.ts"]]);
+      expect(pauses).toHaveLength(1);
+      watcher.changedPaths.add("one.ts"); // saved again: it goes in, whatever the index has
+      await watcher.flush();
+      expect(calls.added[1].map(f => f.path)).toEqual(["one.ts"]);
+    });
+
+    it("waits longer every time, and not at all after it was stopped", async () => {
+      const calls: FakeCalls = { added: [], removed: [], errors: [], reports: [] };
+      const { watcher, pauses } = byHand(calls);
+      watcher.changedPaths.add("one.ts");
+      for (let i = 0; i < 10; i++) { calls.failNextAdd = locked(); await watcher.flush(); }
+      expect(pauses.slice(0, 4)).toEqual([3000, 6000, 12_000, 24_000]);
+      expect(pauses.slice(-2)).toEqual([300_000, 300_000]);
+      calls.failNextAdd = locked();
+      await watcher.stop();
+      await watcher.flush();
+      expect(pauses).toHaveLength(10);
+    });
+
+    it("forgets a file that has changed again meanwhile", async () => {
+      const calls: FakeCalls = { added: [], removed: [], errors: [], reports: [] };
+      const { watcher, root } = byHand(calls);
+      watcher.changedPaths.add("one.ts");
+      watcher.context.addFiles = async () => { watcher.queueUnlink(root, path.join(root, "one.ts")); throw locked(); };
+      await watcher.flush();
+      expect([[...watcher.changedPaths], [...watcher.removedPaths]]).toEqual([[], ["one.ts"]]);
+    });
   });
 
   it("queues a change that lands while a flush is running, then flushes it", async () => {

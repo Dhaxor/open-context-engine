@@ -7,6 +7,9 @@ import { FileFilter } from "./file-filter";
 
 const SKIP_SEGMENTS = new Set([".git", "node_modules", "__pycache__", ".venv", "venv", ".hg", ".svn", "dist", "build", ".next", ".nuxt", "target", "bin", "obj", ".cache", ".parcel-cache", ".turbo", ".vercel", ".terraform", ".open-context"]);
 
+/** The longest pause before saved files that could not be stored are tried again. */
+const MAX_RETRY_MS = 5 * 60_000;
+
 export interface FileWatcherEvents {
   onReindex?: (result: IndexingResult) => void;
   onError?: (err: Error) => void;
@@ -20,6 +23,8 @@ export class FileWatcher {
   private filter: FileFilter;
   private processing = false;
   private queued = false;
+  /** How often in a row the changed files could not be stored. */
+  private failures = 0;
   private events: FileWatcherEvents = {};
 
   constructor(
@@ -60,8 +65,9 @@ export class FileWatcher {
 
   async stop(): Promise<void> {
     if (this.debounceTimer) { clearTimeout(this.debounceTimer); this.debounceTimer = null; }
-    await this.watcher?.close();
-    this.watcher = null;
+    const watcher = this.watcher;
+    this.watcher = null; // so that a flush going on now plans no other
+    await watcher?.close();
   }
 
   private shouldIgnore(root: string, absPath: string, stats?: fs.Stats): boolean {
@@ -90,9 +96,10 @@ export class FileWatcher {
     this.scheduleFlush();
   }
 
-  private scheduleFlush(): void {
+  private scheduleFlush(delayMs = this.debounceMs): void {
+    if (!this.watcher) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    this.debounceTimer = setTimeout(() => { void this.flush(); }, this.debounceMs);
+    this.debounceTimer = setTimeout(() => { void this.flush(); }, delayMs);
   }
 
   private async flush(): Promise<void> {
@@ -119,14 +126,21 @@ export class FileWatcher {
       try {
         if (removed.length) await this.context.removeFromIndex(removed);
         if (files.length) {
-          const result = await this.context.addFiles(files);
+          const result = await this.context.addFiles(files, this.failures > 0);
           // addFiles reports only its own files; fold the removals from this
           // window in so "[reindex] +1 new, 0 removed" doesn't lie.
           events.onReindex?.(removed.length ? { ...result, removed: [...result.removed, ...removed] } : result);
         } else if (removed.length) {
           events.onReindex?.({ newlyIndexed: [], alreadyIndexed: [], removed, duration: 0 });
         }
+        this.failures = 0;
       } catch (err) {
+        // They go in with the next change, unless they have changed again since.
+        for (const rel of removed) if (!this.changedPaths.has(rel)) this.removedPaths.add(rel);
+        for (const f of files) if (!this.removedPaths.has(f.path)) this.changedPaths.add(f.path);
+        this.failures++;
+        // Where the store could not write, that can work later without one.
+        if (String((err as { code?: unknown } | null)?.code).startsWith("SQLITE_")) this.scheduleFlush(Math.min(this.debounceMs * 2 ** this.failures, MAX_RETRY_MS));
         events.onError?.(err instanceof Error ? err : new Error(String(err)));
       }
       // Paths parked in removedPaths by the read loop above have no timer

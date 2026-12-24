@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
@@ -152,6 +152,16 @@ export class IndexBusyError extends Error {
   }
 }
 
+/** Whether another program was writing to the index for longer than SQLite waits. */
+export function isLocked(err: unknown): boolean { return codeOf(err).startsWith("SQLITE_BUSY"); }
+
+/** The error to stop with when it does not come to an end. */
+export function lockedError(err: unknown, storeDir: string): Error {
+  return Object.assign(new Error(`Another program is writing to the index in ${storeDir} and does not finish. Close it, or try again later.`, { cause: err }), { code: codeOf(err) });
+}
+
+function codeOf(err: unknown): string { return String((err as { code?: unknown } | null)?.code ?? ""); }
+
 /** What a store on disk was built with. */
 export interface StoreIdentity {
   /** Whether anything is indexed in it. */
@@ -248,6 +258,13 @@ const GRAPH_VERSION = "1";
 /** Raise it when files are cut into chunks in another way. */
 const CHUNK_VERSION = "1";
 
+/** Meta key: the files that import edges point at, and the last edge that does. */
+const LINKS_KEY = "graph_links";
+/** Raise it when moduleResolver finds other files for the same imports. */
+const LINKS_VERSION = "1";
+/** Like CHUNKS_PER_TRANSACTION. */
+const EDGES_PER_TRANSACTION = 2000;
+
 /** Why an index is stale that has fewer vectors than chunks. */
 export const LOST_VECTORS = "index has lost its vectors";
 
@@ -302,9 +319,8 @@ export class SqliteStore {
   private _vectorDiagnosis?: NativeBindingDiagnosis;
   /** Set when a read-only open declined to rebuild a mismatched store. */
   private staleReason: string | null = null;
-  /** The files that edges were last pointed at, and the files whose edges came after that. */
-  private resolver: { files: Set<string>; resolve: ReturnType<typeof moduleResolver> } | null = null;
-  private unresolved = new Set<string>();
+  /** What finds the file of an import, and among which files. */
+  private resolver: ReturnType<typeof linkResolver> | null = null;
   /** The file and the kind of index this store opened: see wasReplaced(). */
   private opened: { file: bigint | null; kind: string; stamped: boolean } = { file: null, kind: "", stamped: false };
   /** The name of this store's runs in the index, and the one going on now. */
@@ -549,6 +565,13 @@ export class SqliteStore {
     return run && run.id !== this.runId ? run : null;
   }
 
+  /** Whether the last run over the whole workspace was killed: its note is still there. */
+  private wasCutOff(): boolean {
+    const note = this.getMeta(RUN_KEY);
+    const run = parseMeta(note) as Partial<IndexRun> | null;
+    return !!run?.id && !run.opening && run.id !== this.runId && !liveRun(note);
+  }
+
   private note(opening: boolean): void {
     this.setMeta(RUN_KEY, noteRun(this.runId, opening));
     this.noted = true;
@@ -612,6 +635,10 @@ export class SqliteStore {
       // instant SQLITE_BUSY throw.
       this.db.pragma("busy_timeout = 5000");
     } catch (err) {
+      if (isLocked(err)) throw err;
+      if (/^SQLITE_(CANTOPEN|READONLY)/.test(codeOf(err))) {
+        throw new Error(`Cannot open the index in ${this.storeDir}. oce has to write to this folder and the files in it, also for a search. Reason: ${errText(err)}`, { cause: err });
+      }
       // better-sqlite3 itself failed — nothing can work. Stay fatal.
       throw nativeBindingError(err);
     }
@@ -915,7 +942,9 @@ export class SqliteStore {
   }
 
   /** What is missing from the index, whichever process tried to put it in. */
-  getFailures(): IndexFailures | null { return parseMeta(this.getMeta(FAILED_KEY)) as IndexFailures | null; }
+  getFailures(): IndexFailures | null {
+    return parseMeta(this.getMeta(FAILED_KEY)) as IndexFailures | null ?? (this.wasCutOff() ? { count: 0, reason: CUT_OFF, stopped: true } : null);
+  }
 
   /** After a run over the whole workspace. `stopped`: why it did not finish. */
   setFailures(failed: Map<string, string>, stopped?: string): void {
@@ -1226,14 +1255,15 @@ export class SqliteStore {
     this.addImportColumns();
     const stmt = this.db.prepare(`
       INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol, import_within)
-      VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol, @within)
+      VALUES (@source, @sourceSymbol, @file, @symbol, @kind, @confidence, @name, @member, @within)
     `);
     for (const e of edges) {
+      const name = e.targetPath, member = e.targetSymbol ?? null;
+      const target = this.resolver && name !== e.sourcePath ? linkTarget(name, member, e.sourcePath, this.resolver.resolve) : { file: name, symbol: member };
       stmt.run({
-        source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, target: e.targetPath, targetSymbol: e.targetSymbol ?? null,
-        kind: e.kind, confidence: e.confidence, within: e.within?.join("-") ?? null,
+        source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, ...target, kind: e.kind, confidence: e.confidence,
+        name, member, within: e.within?.join("-") ?? null,
       });
-      this.unresolved.add(e.sourcePath);
     }
   }
 
@@ -1258,15 +1288,18 @@ export class SqliteStore {
   }
 
   /** Before the files are read again for their edges. */
-  dropOldGraph(): void {
-    this.write(() => {
-      this.db.prepare("DELETE FROM meta WHERE key = 'graph_version'").run();
-      this.addImportColumns();
-      this.db.prepare("DELETE FROM graph_edges WHERE import_path IS NULL").run();
-    });
+  forgetGraphVersion(): void {
+    this.write(() => this.db.prepare("DELETE FROM meta WHERE key = 'graph_version'").run());
   }
 
-  setGraphCurrent(): void { this.write(() => this.setMeta("graph_version", GRAPH_VERSION)); }
+  /** After that. Hardly any old edge is left then: dropping them all at once takes seconds in a big index. */
+  setGraphCurrent(): void {
+    this.write(() => {
+      this.addImportColumns();
+      this.db.prepare("DELETE FROM graph_edges WHERE import_path IS NULL").run();
+      this.setMeta("graph_version", GRAPH_VERSION);
+    });
+  }
 
   /** Whether every file was cut by this version. 0.9.0 left some code out. */
   areChunksCurrent(): boolean { return this.getMeta("chunk_version") === CHUNK_VERSION; }
@@ -1278,47 +1311,62 @@ export class SqliteStore {
     this.write(() => this.db.prepare("DELETE FROM graph_edges WHERE source_path = ?").run(filePath));
   }
 
+  /** What the index will have at the end of a run. Edges that are stored in it
+   *  point at the right files at once, and are not written a second time. */
+  expectFiles(paths: string[]): void { this.resolver = linkResolver(paths.sort()); }
+
   /**
    * Points import edges at the files they mean. Extraction sees one file at a
    * time, so it can only record `./b` as "src/b", which no lookup by path finds.
    * That name is kept: when files come, go or are renamed, the edge has to
-   * follow, and the file that has the import is not read again for it. While
-   * the files are the same ones, only new edges are looked at.
+   * follow, and the file that has the import is not read again for it.
+   *
+   * The index says for which files this was done, and up to which edge. New
+   * edges have higher ids, so whoever comes next, in any process, goes on from
+   * there. Many edges take seconds: where they point is worked out while others
+   * can write, and stored in small parts.
    */
   resolveGraphTargets(): void {
     type Edge = { id: number; source: string; target: string; symbol: string | null; name: string; member: string | null };
-    // The files are looked up in the transaction too: another process that
-    // stores one has pointed the edges at it before or does so afterwards.
-    this.resolver = this.write(() => {
-      const files = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
-      const known = this.resolver;
-      const sameFiles = known !== null && known.files.size === files.size && [...files].every(f => known.files.has(f));
-      const resolver = sameFiles ? known : { files, resolve: moduleResolver(files) };
-      this.addImportColumns();
-      const select = `
-        SELECT id, source_path AS source, target_path AS target, target_symbol AS symbol, import_path AS name, import_symbol AS member
-        FROM graph_edges WHERE import_path != source_path`;
-      const moved: { id: number; file: string; symbol: string | null }[] = [];
-      const look = (edges: Iterable<Edge>) => {
-        for (const e of edges) {
-          // Python: `from pkg import b` is the module pkg/b.py, if there is one.
-          const module = e.member && e.source.endsWith(".py") ? resolver.resolve(`${e.name.replace(/\/$/, "")}/${e.member}`, e.source) : undefined;
-          const file = module ?? resolver.resolve(e.name, e.source) ?? e.name.replace(/^\.\/(?=.)|(?<=.)\/$/g, "");
-          const symbol = module ? null : e.member;
-          if (file !== e.target || symbol !== e.symbol) moved.push({ id: e.id, file, symbol });
-        }
-      };
-      if (sameFiles) {
-        const ofFile = this.db.prepare(`${select} AND source_path = ?`);
-        for (const source of this.unresolved) look(ofFile.iterate(source) as Iterable<Edge>);
-      } else {
-        look(this.db.prepare(select).iterate() as Iterable<Edge>);
+    if (this.missingImportColumns().length) this.write(() => this.addImportColumns());
+    const next = this.db.prepare(`
+      SELECT id, source_path AS source, target_path AS target, target_symbol AS symbol, import_path AS name, import_symbol AS member
+      FROM graph_edges WHERE id > ? AND import_path != source_path ORDER BY id LIMIT ${EDGES_PER_TRANSACTION}`);
+    const move = this.db.prepare("UPDATE graph_edges SET target_path = @file, target_symbol = @symbol WHERE id = @id");
+    /** Changes when another connection has written. */
+    const version = () => this.db.pragma("data_version", { simple: true }) as number;
+    let seen: number | undefined, files = "", upTo = 0;
+    let moved: ({ id: number } & ReturnType<typeof linkTarget>)[] = [];
+    /** Works out the next part. False when none is left, or not for these files. */
+    const look = (): boolean => {
+      const now = version();
+      if (now !== seen) {
+        const paths = (this.db.prepare("SELECT path FROM files WHERE hash != ? UNION SELECT path FROM chunks").all(REMOVED) as { path: string }[]).map(r => r.path);
+        // Whoever has changed them comes here as well, and that is for every edge.
+        if (seen !== undefined && filesKey(paths) !== files) return false;
+        [seen, files] = [now, filesKey(paths)];
+        if (this.resolver?.files !== files) this.resolver = linkResolver(paths);
+        const done = parseMeta(this.getMeta(LINKS_KEY)) as { files: string; upTo: number } | null;
+        upTo = done?.files === files ? done.upTo : 0;
       }
-      const move = this.db.prepare("UPDATE graph_edges SET target_path = @file, target_symbol = @symbol WHERE id = @id");
-      for (const edge of moved) move.run(edge);
-      return resolver;
-    });
-    this.unresolved.clear();
+      const edges = next.all(upTo) as Edge[];
+      moved = [];
+      for (const e of edges) {
+        const target = linkTarget(e.name, e.member, e.source, this.resolver!.resolve);
+        if (target.file !== e.target || target.symbol !== e.symbol) moved.push({ id: e.id, ...target });
+      }
+      upTo = edges.at(-1)?.id ?? upTo;
+      return edges.length > 0;
+    };
+    while (look()) {
+      const stored = this.write(() => {
+        if (version() !== seen && !look()) return false;
+        for (const edge of moved) move.run(edge);
+        this.setMeta(LINKS_KEY, JSON.stringify({ files, upTo }));
+        return true;
+      });
+      if (!stored) return;
+    }
   }
 
   // "+kind": there are few kinds, so SQLite must not use their index to find one file's edges.
@@ -1347,6 +1395,7 @@ export class SqliteStore {
   }
 
   close(): void {
+    try { if (this.run) this.setFailures(new Map(), CUT_OFF); } catch {}
     try { this.endRun(); } catch {} // the database can be closed or locked; the note goes stale by itself
     try { this.db?.close(); } catch {}
   }
@@ -1358,6 +1407,25 @@ const UNSTAMPED = JSON.stringify([null, null, null]);
 /** The hash of a file that was deleted while another process had a run going
  *  on: it keeps that run from putting the file back, and goes when it ends. */
 const REMOVED = "";
+
+/** Why files are missing after a run that could not say so itself. */
+const CUT_OFF = "the last index run was stopped before its end. The next one does the rest";
+
+/** Says which files these are. */
+function filesKey(sortedPaths: string[]): string {
+  return createHash("sha256").update([LINKS_VERSION, ...sortedPaths].join("\n")).digest("hex");
+}
+
+function linkResolver(sortedPaths: string[]): { files: string; resolve: ReturnType<typeof moduleResolver> } {
+  return { files: filesKey(sortedPaths), resolve: moduleResolver(sortedPaths) };
+}
+
+/** Where an import points: at a file and a name in it, or at what it says when that is no file here. */
+function linkTarget(name: string, member: string | null, source: string, resolve: ReturnType<typeof moduleResolver>): { file: string; symbol: string | null } {
+  // Python: `from pkg import b` is the module pkg/b.py, if there is one.
+  const module = member && source.endsWith(".py") ? resolve(`${name.replace(/\/$/, "")}/${member}`, source) : undefined;
+  return { file: module ?? resolve(name, source) ?? name.replace(/^\.\/(?=.)|(?<=.)\/$/g, ""), symbol: module ? null : member };
+}
 
 function otherVersion(schema: string): string {
   return `it was written by a different version of oce (index format v${schema}, this version reads v${SCHEMA_VERSION})`;

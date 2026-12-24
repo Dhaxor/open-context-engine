@@ -1,4 +1,5 @@
 import { OpenContext, keywordOnlyNote } from "../../core/context";
+import { indexGap } from "../../core/index-gap";
 import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { requireWorkspace } from "../workspace";
@@ -12,6 +13,7 @@ export function registerSearchCommands(program: import("commander").Command, io:
     const query = words.join(" ");
     const ctx = await OpenContext.create(resolveConfig(opts, io));
     try {
+      const gap = indexGap(ctx);
       if (opts.json) {
         const { finalResults, keywordOnlyReason } = await ctx.searchDebug(query, opts.topK ? Number(opts.topK) : undefined);
         if (keywordOnlyReason) io.diagnosticsFor(opts).warn(keywordOnlyNote(keywordOnlyReason));
@@ -28,6 +30,7 @@ export function registerSearchCommands(program: import("commander").Command, io:
       } else {
         text(await ctx.search(query));
       }
+      if (gap) io.diagnosticsFor(opts).warn(gap);
     } finally {
       ctx.close();
     }
@@ -79,9 +82,11 @@ export function registerSearchCommands(program: import("commander").Command, io:
           await ctx.incrementalIndex((s, c, t) => t > 0 && io.progress(`[${s}] ${c}/${t}   `));
           io.progress("\n");
         }
+        const gap = indexGap(ctx);
         const { buildRepoMap } = await import("../../core/repo-map");
         const map = buildRepoMap(ctx.getStore(), { maxChars: Number(opts.chars) || 4000, pathPrefix: opts.prefix || undefined });
         io.text(map || "Index is empty — run 'oce index' first.");
+        if (gap) io.warn(gap);
       } finally {
         ctx.close();
       }

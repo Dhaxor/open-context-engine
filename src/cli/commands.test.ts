@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as http from "http";
+import { createRequire } from "module";
 import * as os from "os";
 import * as path from "path";
 import { buildProgram } from "./index";
@@ -64,6 +65,36 @@ describe("oce commands, end to end", () => {
     out = "";
     await run("index", "-w", dir, "-p", "none", "--incremental");
     expect(out).toMatch(/New: 0 \| Existing: 2/);
+  });
+
+  it("search, map and status say when files can be missing", async () => {
+    await run("index", "-w", dir, "-p", "none");
+    const db = new (createRequire(__filename)("better-sqlite3"))(path.join(dir, ".open-context", "context.db"));
+    const note = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('index_run', ?)");
+    const run_ = { id: "x", pid: process.ppid, host: `${os.hostname()} (${process.platform})` };
+    for (const [at, state, says] of [[Date.now(), "indexing", /being updated/], [0, "incomplete", /index is incomplete.*stopped before its end/]] as const) {
+      note.run(JSON.stringify({ ...run_, at }));
+      for (const command of [["search", "kappaCounter"], ["search", "kappaCounter", "--json"], ["map", "--no-index"]]) {
+        out = err = "";
+        await run(...command, "-w", dir);
+        expect(out).toContain("kappaCounter");
+        if (command.includes("--json")) JSON.parse(out);
+        expect(err).toMatch(says);
+      }
+      out = "";
+      await run("status", "-w", dir);
+      expect(out).toContain(`⚠ ${state} `);
+      out = "";
+      await run("status", "-w", dir, "--json");
+      expect(JSON.parse(out).index).toMatchObject({ state, failedFiles: 0 });
+    }
+    db.exec("DELETE FROM meta WHERE key = 'index_run'");
+    db.close();
+    out = err = "";
+    await run("search", "kappaCounter", "-w", dir);
+    await run("status", "-w", dir);
+    expect(err).not.toMatch(/index is/);
+    expect(out).not.toContain("⚠");
   });
 
   it("status never rebuilds or destroys the store it was asked about", async () => {
