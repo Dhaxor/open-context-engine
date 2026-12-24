@@ -47,7 +47,7 @@ Whether you're building a coding assistant, automating PR reviews, or just want 
 ### 1. Install
 
 ```bash
-npm install -g @dhaxor/open-context     # Node 22+
+npm install -g @dhaxor/open-context     # Node 22.12+
 ```
 
 ### 2. Pick a model — free options included
@@ -602,7 +602,7 @@ Keep your eval sets out of the index by listing their directory in `.contextigno
 
 ## 📦 Requirements
 
-- Node.js 22 or newer (22 and 24 LTS install without a compiler; Node 20 is end-of-life and the SQLite binding no longer ships prebuilt binaries for it)
+- Node.js 22.12 or newer (22 and 24 LTS install without a compiler; Node 20 is end-of-life and the SQLite binding no longer ships prebuilt binaries for it)
 - A chat model — `oce setup` lists free options (Ollama locally, or a free-tier key from Google, Groq, Cerebras, or OpenRouter)
 - Embeddings are optional: without them, search runs keyword-only (BM25). For semantic ranking use [Ollama](https://ollama.com) (`nomic-embed-text`, free and local), the optional `@huggingface/transformers` package (`--provider local`), or a Voyage / OpenAI key
 - Platforms without a [sqlite-vec](https://github.com/asg017/sqlite-vec) build (e.g. win32-arm64, Alpine) also run keyword-only

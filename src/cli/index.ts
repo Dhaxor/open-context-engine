@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./require-node"; // first: explains an unsupported Node before a dependency crashes on it
 import { Command } from "commander";
 import { packageVersion } from "../version";
 import { createCliIo, CliFatalError, CliIo } from "./io";
