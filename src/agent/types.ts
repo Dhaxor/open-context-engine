@@ -113,6 +113,9 @@ export interface AgentConfig {
   maxSteps?: number;
   /** Output cap per model call. Default: defaultMaxTokens(model). */
   maxTokens?: number;
+  /** How to pick another model on this surface, one sentence. Shown when the
+   *  provider no longer serves the configured one. */
+  changeModelHint?: string;
   tools: ToolDefinition[];
   historyTokenBudget?: number;
   maxToolResultChars?: number;

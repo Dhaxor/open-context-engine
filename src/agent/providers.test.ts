@@ -131,6 +131,12 @@ describe("provider construction matrix", () => {
     }
     expect(urls).toEqual(Array(4).fill("http://box:11434/v1/chat/completions"));
   });
+
+  it("explains a missing model instead of passing the raw 404 on", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: 404, message: "models/gemini-old is not found for API version v1beta" } }), { status: 404 }));
+    const agent = new ContextAgent({ provider: "google", model: "gemini-old", apiKey: "gk", tools: [], changeModelHint: "Pick another here." });
+    await expect(agent.run("q")).rejects.toThrow(/Google Gemini does not offer the model "gemini-old"[\s\S]*Pick another here\.[\s\S]*aistudio\.google\.com\/docs\/models/);
+  });
 });
 
 describe("defaultMaxTokens", () => {

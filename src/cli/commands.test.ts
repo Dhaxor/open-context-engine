@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
+import * as http from "http";
 import * as os from "os";
 import * as path from "path";
 import { buildProgram } from "./index";
@@ -106,5 +107,40 @@ describe("oce commands, end to end", () => {
   it("policy prints the effective policy for a workspace", async () => {
     await run("policy", "-w", dir);
     expect(out).toMatch(/policy|disabled|locked/i);
+  });
+});
+
+describe("oce agent when the provider has no such model", () => {
+  let server: http.Server;
+  let origin: string;
+  const paths: string[] = [];
+
+  beforeEach(async () => {
+    paths.length = 0;
+    server = http.createServer((req, res) => {
+      paths.push(req.url ?? "");
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: 'model "gone:7b" not found, try pulling it first' } }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+  afterEach(() => new Promise(resolve => server.close(resolve)));
+
+  const ask = (llm: object, ...flags: string[]) => {
+    fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".open-context", "config.json"), JSON.stringify({ llm }));
+    return run("agent", "--print", "hi", "-w", dir, "--embedding-provider", "none", "--no-mcp", ...flags);
+  };
+
+  it("names the model and both ways to change it", async () => {
+    await expect(ask({ provider: "custom", model: "gone:7b", baseUrl: `${origin}/v1` }, "--api-key", "k"))
+      .rejects.toThrow(/does not offer the model "gone:7b"[\s\S]*--llm-model <name>, or oce setup\./);
+  });
+
+  it("asks once, at the /v1 address, for the Ollama config `oce setup` writes", async () => {
+    await expect(ask({ provider: "ollama", model: "gone:7b", baseUrl: origin }))
+      .rejects.toThrow(/ollama pull gone:7b[\s\S]*oce setup -p ollama \(/);
+    expect(paths).toEqual(["/v1/chat/completions"]);
   });
 });

@@ -2,7 +2,8 @@ import { OpenContext } from "../core/context";
 import { RetrieveOptions } from "../core/retriever";
 import { buildRepoMap } from "../core/repo-map";
 import { AgentConfig, AgentHooks, AgentMessage, AgentRunOptions, LLMProvider, RunStats, TokenUsage, ToolCall, ToolDefinition } from "./types";
-import { AnthropicCaller, GoogleCaller, LLMCaller, OpenAICaller, contextWindowFor, defaultMaxTokens } from "./providers";
+import { AnthropicCaller, GoogleCaller, LLMCaller, LLMResponse, OpenAICaller, contextWindowFor, defaultMaxTokens } from "./providers";
+import { ModelRequest, explainModelError } from "./model-errors";
 import { compactHistory, renderTranscript, splitForCompaction, totalTokens, truncateToolResult, withRetry } from "./utils";
 import { editTools, EditApplier, FsEditApplier } from "./edit-tools";
 import { shellTool, webSearchTool, ShellToolOptions, WebSearchOptions } from "./extra-tools";
@@ -291,6 +292,8 @@ export class ContextAgent {
   private hooks?: AgentHooks;
   private maxParallelTools: number;
   private compaction: "summarize" | "drop";
+  private modelRequest: ModelRequest;
+  private changeModelHint?: string;
   private environmentProvider?: () => string;
   private lastRunStats: RunStats | null = null;
   private totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -307,6 +310,8 @@ export class ContextAgent {
     this.maxRetries = config.maxRetries ?? 3;
     this.maxParallelTools = Math.max(1, config.maxParallelTools ?? 4);
     this.compaction = config.compaction ?? "summarize";
+    this.modelRequest = { provider: config.provider, model: config.model, baseUrl: config.baseUrl };
+    this.changeModelHint = config.changeModelHint;
     this.guidelinesProvider = config.guidelinesProvider;
     this.environmentProvider = config.environmentProvider;
     this.hooks = config.hooks;
@@ -369,9 +374,11 @@ export class ContextAgent {
     // is configured, the fixed caller otherwise. Routing happens BEFORE the
     // user message is appended so conversation depth reflects prior turns.
     let caller: LLMCaller;
+    let request = this.modelRequest;
     if (this.router) {
       const routed = this.router.getCallerForQuery(query, this.messages);
       caller = routed.caller;
+      request = routed.tier;
       options.onStream?.({ type: "model_selected", tier: { name: routed.tier.name, provider: routed.tier.provider, model: routed.tier.model } });
     } else {
       caller = this.caller!;
@@ -405,17 +412,22 @@ export class ContextAgent {
       options.onStream?.({ type: "step_start", step });
       await this.compactIfNeeded(caller, options);
       const systemWithGuidelines = await this.buildSystemPrompt(query, options);
-      const resp = await withRetry(
-        () => {
-          stats.llmCalls++;
-          return caller.call(this.messages, [...this.tools.values()], systemWithGuidelines, options.onStream, options.signal);
-        },
-        {
-          maxRetries: this.maxRetries,
-          signal: options.signal,
-          onRetry: (attempt, delayMs, reason) => options.onStream?.({ type: "retry", retryAttempt: attempt, retryDelayMs: delayMs, retryReason: reason }),
-        },
-      );
+      let resp: LLMResponse;
+      try {
+        resp = await withRetry(
+          () => {
+            stats.llmCalls++;
+            return caller.call(this.messages, [...this.tools.values()], systemWithGuidelines, options.onStream, options.signal);
+          },
+          {
+            maxRetries: this.maxRetries,
+            signal: options.signal,
+            onRetry: (attempt, delayMs, reason) => options.onStream?.({ type: "retry", retryAttempt: attempt, retryDelayMs: delayMs, retryReason: reason }),
+          },
+        );
+      } catch (err) {
+        throw explainModelError(err, request, this.changeModelHint);
+      }
       if (resp.usage) {
         stats.usage.inputTokens += resp.usage.inputTokens;
         stats.usage.outputTokens += resp.usage.outputTokens;

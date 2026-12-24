@@ -224,6 +224,10 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
       delegate: opts.delegate !== false,
       env: opts.env !== false,
       traced,
+      agent: {
+        changeModelHint: "To use another: --llm-model <name>, or "
+          + (preset && preset.model !== model ? `oce setup -p ${preset.id} (${preset.model}).` : "oce setup."),
+      },
       onEdit: (e) => editLog.push(e),
       onPolicyBlock: (cap, reason) => policyBlocks.push(`${cap}: ${reason}`),
       ...(mcpHub ? { extraTools: { tools: mcpHub.tools(), alwaysAsk: mcpHub.alwaysAsk() } } : {}),

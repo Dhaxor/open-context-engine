@@ -65,7 +65,7 @@ export interface AgentStackInput {
   /** Build the ledger, checkpoints, and TraceSession. The classic REPL has
    *  nothing to render them with, and the untraced search path is cheaper. */
   traced: boolean;
-  agent?: Pick<import("../agent/types").AgentConfig, "maxSteps" | "maxTokens" | "historyTokenBudget" | "maxToolResultChars" | "maxRetries">;
+  agent?: Pick<import("../agent/types").AgentConfig, "maxSteps" | "maxTokens" | "historyTokenBudget" | "maxToolResultChars" | "maxRetries" | "changeModelHint">;
   onEdit?: (edit: EditProposal) => void;
   onPolicyBlock?: (capability: "edits" | "shell" | "web-search", reason: string) => void;
   /** Re-index a file a rewind restored (or remove it, when contents is null). */
@@ -165,6 +165,7 @@ export function assembleAgentStack(input: AgentStackInput): AgentStack {
         provider, model, apiKey: input.apiKey, baseUrl: input.baseUrl, router: input.router,
         tools: defaultCodebaseTools(ctx, input.retrieveOptions),
         maxSteps: 8, compaction: "drop",
+        ...(input.agent?.changeModelHint ? { changeModelHint: input.agent.changeModelHint } : {}),
         systemPrompt: "You are a codebase research sub-agent. Investigate the brief thoroughly with your tools, then reply with a single, complete report (file paths + line ranges + key excerpts). Your reply goes to another agent, not a human.",
       }),
     } : undefined,
