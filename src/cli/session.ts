@@ -32,13 +32,6 @@ import type { CheckpointStore } from "../trace/checkpoints";
 import type { TraceSession } from "../trace/session";
 import { assembleAgentStack, type AgentStack } from "../trace/stack";
 
-const FALLBACK_MODEL: Record<string, string> = {
-  openai: "gpt-4o",
-  anthropic: "claude-sonnet-4-6",
-  google: "gemini-3-flash",
-  ollama: "llama3.1",
-};
-
 /** Named providers `-p` accepts beyond the four built-in ones. */
 export { PROVIDER_PRESETS, freePresets } from "../agent/presets";
 
@@ -95,7 +88,6 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   const providerName = opts.provider || fileCfg.llm?.provider || "openai";
   // The file's model/baseUrl only apply when the file's provider is in effect.
   const fileLlmApplies = !opts.provider || opts.provider === fileCfg.llm?.provider;
-  opts.llmModel = opts.llmModel || (fileLlmApplies ? fileCfg.llm?.model : undefined);
   opts.llmBaseUrl = opts.llmBaseUrl || (fileLlmApplies ? fileCfg.llm?.baseUrl : undefined);
 
   // A preset supplies the endpoint, default model, and key env var for
@@ -104,7 +96,8 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // the original four provider names behave exactly as before.
   const resolved = resolveProvider({
     provider: providerName,
-    model: opts.llmModel,
+    model: opts.llmModel || undefined,
+    savedModel: (fileLlmApplies && fileCfg.llm?.model) || undefined,
     apiKey: opts.apiKey,
     baseUrl: opts.llmBaseUrl,
   });
@@ -115,6 +108,10 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
 
   const readiness = checkReady(resolved);
   if (!readiness.ok) fatal(readiness.message);
+  const { preset, model } = resolved;
+  if (resolved.replaced) {
+    diag.warn(`⚠ ${preset!.label} has shut down ${resolved.replaced}, the model in your config. Using ${model} instead. To save that: oce setup -p ${preset!.id}`);
+  }
 
   // Routing is validated up front — before the (potentially long) index run —
   // so a bad `--route` fails in milliseconds, not minutes.
@@ -156,8 +153,6 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
     const pathMod = await import("path");
     memory = new SessionMemory({ storePath: config.storePath || pathMod.join(config.workspaceRoot, ".open-context") });
   }
-
-  const model = opts.llmModel || FALLBACK_MODEL[provider] || "gpt-4o";
 
   const editLog: EditProposal[] = [];
 

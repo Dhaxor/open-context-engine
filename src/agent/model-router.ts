@@ -1,5 +1,6 @@
 import { LLMProvider, AgentMessage } from "./types";
-import { LLMCaller, OpenAICaller, AnthropicCaller } from "./providers";
+import { LLMCaller, OpenAICaller, AnthropicCaller, defaultMaxTokens } from "./providers";
+import { DEFAULT_TIER_MODELS } from "./presets";
 
 export interface ModelTier {
   name: string;
@@ -93,11 +94,6 @@ function envKey(provider: LLMProvider): string {
   return "";
 }
 
-const DEFAULT_TIER_MODELS: Record<string, { fast: string; standard: string; reasoning: string }> = {
-  openai: { fast: "gpt-5.4-mini", standard: "gpt-5.4", reasoning: "gpt-5.4" },
-  anthropic: { fast: "claude-haiku-4-5", standard: "claude-sonnet-4-6", reasoning: "claude-opus-4-7" },
-};
-
 export interface DefaultRoutingOptions {
   apiKey?: string;
   baseUrl?: string;
@@ -117,8 +113,10 @@ export interface DefaultRoutingOptions {
 export function defaultRoutingConfig(provider: LLMProvider, opts: DefaultRoutingOptions = {}): RoutingConfig {
   const models = DEFAULT_TIER_MODELS[provider];
   if (!models) throw new Error(`No default routing tiers for provider ${provider}`);
-  const maxTokens = opts.maxTokens ?? 4096;
-  const mk = (name: string, model: string): ModelTier => ({ name, provider, model, apiKey: opts.apiKey, baseUrl: opts.baseUrl, maxTokens });
+  const mk = (name: string, model: string): ModelTier => ({
+    name, provider, model, apiKey: opts.apiKey, baseUrl: opts.baseUrl,
+    maxTokens: opts.maxTokens ?? defaultMaxTokens(model),
+  });
   return {
     fast: mk("fast", opts.fastModel ?? models.fast),
     standard: mk("standard", opts.standardModel ?? models.standard),

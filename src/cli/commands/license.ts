@@ -143,6 +143,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       text("\nPaid:");
       for (const preset of PROVIDER_PRESETS.filter(p => p.cost === "paid")) {
         text(`  ${keyFor(preset) ? "✓" : " "} ${preset.id.padEnd(11)} ${preset.label}`);
+        text(`      ${preset.note}`);
       }
 
       // Retrieval has its own provider, separate from the chat model. Without

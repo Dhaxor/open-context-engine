@@ -5,6 +5,7 @@ import * as path from "path";
 import type { EditApplier } from "../agent/edit-tools";
 import type { AgentMessage, EditProposal, ToolDefinition } from "../agent/types";
 import type { LLMCaller, LLMResponse } from "../agent/providers";
+import { DEFAULT_TIER_MODELS } from "../agent/presets";
 import { ModelRouter, defaultRoutingConfig } from "../agent/model-router";
 import { SessionMemory } from "../agent/session-memory";
 import { SessionStore } from "../agent/session-store";
@@ -21,7 +22,7 @@ function scriptedRouter(systems: string[]): ModelRouter {
     },
   };
   const router = new ModelRouter(defaultRoutingConfig("anthropic", { apiKey: "k" }));
-  for (const m of ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-7"]) router.registerCaller("anthropic", m, caller);
+  for (const m of Object.values(DEFAULT_TIER_MODELS.anthropic)) router.registerCaller("anthropic", m, caller);
   return router;
 }
 
