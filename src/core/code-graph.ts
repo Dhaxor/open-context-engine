@@ -10,6 +10,8 @@ export interface GraphEdge {
   targetSymbol?: string;
   kind: EdgeKind;
   confidence: number;
+  /** First and last line of the function that an import stands in. */
+  within?: [number, number];
 }
 
 /** Languages whose imports name files: their extensions, likeliest first, and

@@ -19,6 +19,8 @@ export interface Ctx {
   exports: string[];
   importAliases: Map<string, ImportTarget>;
   anyImports: boolean;
+  /** Lines of the function the walk is in. */
+  within?: [number, number];
 }
 
 export interface LanguageGraphSpec {
@@ -26,9 +28,14 @@ export interface LanguageGraphSpec {
   visit(node: TsNode, ctx: Ctx): void;
 }
 
+const FUNCTIONS = new Set(["function_definition", "function_declaration", "function_expression", "function", "generator_function", "generator_function_declaration", "arrow_function", "method_definition", "function_item"]);
+
 export function walk(node: TsNode, spec: LanguageGraphSpec, ctx: Ctx): void {
+  const outside = ctx.within;
+  if (FUNCTIONS.has(node.type)) ctx.within = [node.startPosition.row + 1, node.endPosition.row + 1];
   spec.visit(node, ctx);
   for (const child of node.namedChildren) if (child) walk(child, spec, ctx);
+  ctx.within = outside;
 }
 
 /** "./b" in src/a.ts is "src/b". "./lib/", "." and ".." mean a folder, which
@@ -55,7 +62,7 @@ export function resolvePythonModule(fromPath: string, module: string): string {
 
 export function pushImport(ctx: Ctx, targetPath: string, opts: { sourceSymbol?: string; targetSymbol?: string; confidence?: number; isTypeOnly?: boolean } = {}): void {
   const sourceSymbol = opts.sourceSymbol;
-  ctx.edges.push({ sourcePath: ctx.filePath, sourceSymbol, targetPath, targetSymbol: opts.targetSymbol, kind: "imports", confidence: opts.confidence ?? 1.0 });
+  ctx.edges.push({ sourcePath: ctx.filePath, sourceSymbol, targetPath, targetSymbol: opts.targetSymbol, kind: "imports", confidence: opts.confidence ?? 1.0, ...(ctx.within ? { within: ctx.within } : {}) });
   ctx.anyImports = true;
   if (sourceSymbol && !opts.isTypeOnly) ctx.importAliases.set(sourceSymbol, { targetPath, targetSymbol: opts.targetSymbol, isTypeOnly: false });
 }
