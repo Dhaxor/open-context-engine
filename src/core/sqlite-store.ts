@@ -380,11 +380,14 @@ export class SqliteStore {
     const model = this.opts.embeddingModel;
     const modelChanged = this._vectorAvailable && storedModel != null && model != null && storedModel !== model;
     const needsReindex = dimChanged || schemaChanged || modelChanged;
-    if (needsReindex) {
+    if (needsReindex && !this.opts.readOnly) {
       // The vector/FTS layout or embedding space changed — drop the derived
       // indexes so they can be recreated with the new definition. chunks_vec
       // only when vec0 is loaded: SQLite cannot DROP a virtual table whose
       // module isn't registered (and keyword-only DBs never created one).
+      // Never on a read-only open: chunk rows and file hashes would outlive
+      // the vectors, so the index would match nothing and an incremental run
+      // would find every file up to date.
       if (this._vectorAvailable) this.db.exec("DROP TABLE IF EXISTS chunks_vec");
       this.db.exec("DROP TABLE IF EXISTS chunks_fts");
     }

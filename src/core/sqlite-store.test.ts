@@ -302,6 +302,31 @@ describe("SqliteStore read-only opens never destroy the index", () => {
     original.close();
   });
 
+  it.each([
+    ["dimension", 8, "voyage:a"],
+    ["model", 4, "voyage:b"],
+  ])("keeps vectors and full-text rows when the %s no longer matches", async (_what, dim, embeddingModel) => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sqlite-store-ro-"));
+    dirs.push(dir);
+    const store = new SqliteStore(dir, 4, { embeddingModel: "voyage:a" });
+    await store.initialize();
+    store.add(makeChunk("alpha", { vector: makeVec(1, 4) }));
+    store.close();
+
+    const reader = new SqliteStore(dir, dim, { embeddingModel, readOnly: true });
+    await reader.initialize();
+    expect(reader.getStaleReason()).toContain("embedding");
+    reader.close();
+
+    // Counting chunks is not enough: they survived while both search indexes
+    // were dropped, which left a store that looked full and matched nothing.
+    const original = new SqliteStore(dir, 4, { embeddingModel: "voyage:a" });
+    await original.initialize();
+    expect(original.vectorSearch(makeVec(1, 4), 5)).toHaveLength(1);
+    expect(original.bm25Search("alpha", 5)).toHaveLength(1);
+    original.close();
+  });
+
   it("still rebuilds on a normal (writable) open", async () => {
     const dir = await seeded(4);
     const writer = new SqliteStore(dir, 8);
