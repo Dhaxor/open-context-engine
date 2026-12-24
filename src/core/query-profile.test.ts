@@ -13,6 +13,7 @@ describe("classifyQueryShape", () => {
     "the code in src/core/retriever.ts",          // file path
     'the "create_table" function',                // quoted symbol
     "handle2fa verification",                     // embedded digit identifier
+    "sha256 function",                            // names a thing, asks nothing
   ];
   it.each(definition)("classifies as definition: %s", q => {
     expect(classifyQueryShape(q)).toBe("definition");
@@ -24,6 +25,9 @@ describe("classifyQueryShape", () => {
     "why is indexing slow on large repos?",
     "How to add a new language chunker",
     "overview of the streaming pipeline",
+    "how are sha256 digests compared",            // a technology name, not a symbol
+    "where does the oauth2 middleware refresh a token?",
+    "streaming results stage by stage, bm25 then fused",
   ];
   it.each(intent)("classifies as intent: %s", q => {
     expect(classifyQueryShape(q)).toBe("intent");
