@@ -4,6 +4,7 @@ import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
 import type { GraphEdge, EdgeKind } from "./code-graph";
+import { ensureStoreDir } from "./store-dir";
 import { classifyNativeBindingError, type NativeBindingDiagnosis } from "./native-binding-error";
 
 /**
@@ -175,7 +176,7 @@ export class SqliteStore {
   }
 
   async initialize(): Promise<void> {
-    await fs.promises.mkdir(this.storeDir, { recursive: true });
+    ensureStoreDir(this.storeDir);
     const Database = await loadBetterSqlite3();
     this.maybeMigrateLegacy();
     this.openDatabase(Database);
