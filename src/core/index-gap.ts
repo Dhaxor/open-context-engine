@@ -8,17 +8,19 @@ import type { OpenContext } from "./context";
  */
 export function indexGap(context: Pick<OpenContext, "getIndexHealth" | "getChunkCount" | "getWorkspaceRoot">, willIndex = false): string | null {
   const { state, reason, failedFiles, progress, ran } = context.getIndexHealth();
-  if (state === "ready") return null;
+  // A server that has just opened the index goes through the files first.
+  const aboutTo = willIndex && !ran && !reason;
+  if (state === "ready" && !aboutTo) return null;
   const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
   const soFar = progress?.total ? ` (${progress.done} of ${files(progress.total)} done)` : "";
   const why = reason ? ` Reason: ${reason}` : "";
   if (context.getChunkCount()) {
-    return state === "indexing"
+    return state === "indexing" || aboutTo
       ? `Note: the index is being updated${soFar}, so something missing here may still exist.`
       : `Note: the index is incomplete${failedFiles ? `, ${files(failedFiles)} could not be indexed` : ""}, so something missing here may still exist.${why}`;
   }
   const instead = "This does not mean the code does not exist: read or search the files directly.";
-  if (state === "indexing" || (willIndex && !ran && !reason)) return `The index is still being built${soFar}. Try again shortly. ${instead}`;
+  if (state === "indexing" || aboutTo) return `The index is still being built${soFar}. Try again shortly. ${instead}`;
   if (reason) return `The index is empty because indexing failed${failedFiles ? ` for ${files(failedFiles)}` : ""}.${why}\n${instead}`;
   if (ran) return `The index is empty: no files to index were found in ${context.getWorkspaceRoot()}.`;
   return `The index is empty: ${context.getWorkspaceRoot()} has not been indexed yet. Run 'oce index' there. ${instead}`;

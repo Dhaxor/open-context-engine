@@ -1,6 +1,7 @@
 import { OpenContextConfig, EMBEDDING_MODELS, DEFAULT_MODEL_FOR_PROVIDER } from "../core/types";
 import { SqliteStore, StoreIdentity, readStoreIdentity } from "../core/sqlite-store";
 import { defaultStorePath } from "../core/context";
+import { describeRun } from "../core/index-run";
 import { localEmbeddingsInstalled, semanticSearchHint, transformersInstall, transformersInstallSize } from "../core/embedder";
 import { getLicense, isEntitled } from "../core/license";
 import { launch } from "../core/program";
@@ -75,7 +76,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const chosen: string | undefined = named
     || (modelKey && (recorded?.model === modelKey ? recorded.provider : findModel(modelKey)?.provider ?? "local"));
 
-  const kept = chosen || !recorded ? null : recordedChoice(recorded, !!o.mayRebuild);
+  const kept = chosen || !recorded ? null : recordedChoice(recorded, opts, o);
   if (!chosen && !kept && o.requireCreds !== false && recorded?.populated && recorded.hasVectors && recorded.dimension !== findModel(DEFAULT_MODEL_FOR_PROVIDER.local)?.dimension) {
     // Written before stores recorded their provider. Guessing would either
     // compare vectors of two models or throw paid embeddings away.
@@ -94,9 +95,12 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   // The registry may map a short key to a fully-qualified model id (e.g.
   // "all-MiniLM-L6-v2" → "Xenova/all-MiniLM-L6-v2"); unknown keys pass through.
   const model = modelInfo?.model ?? modelKey;
-  const recordedDimension = recorded?.provider === provider && recorded.model === model ? recorded.dimension : undefined;
-  // A model the registry does not list: `local` and `ollama` find out by running it.
-  const canAsk = !!o.mayRebuild && (provider === "local" || provider === "ollama");
+  // An index with nothing in it says what somebody expected: oce 0.9.0 wrote
+  // down a guess before it had asked the model.
+  const recordedDimension = recorded?.populated && recorded.provider === provider && recorded.model === model ? recorded.dimension : undefined;
+  // A model the registry does not list: `local` and `ollama` find out by
+  // running it. A command that only reads has no vectors to compare with then.
+  const canAsk = (provider === "local" || provider === "ollama") && (!!o.mayRebuild || (o.requireCreds !== false && !recorded?.populated));
   const dimension = modelInfo?.dimension ?? recordedDimension ?? (canAsk ? 0 : 1024);
   let apiKey: string | undefined, baseUrl: string | undefined;
   const batchSize = modelInfo?.batchSize ?? 32;
@@ -120,6 +124,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
     embedding: { provider, model, apiKey, baseUrl, dimension, batchSize },
     storePath,
     onMismatch: o.mayRebuild ? "verify" : "refuse",
+    onWait: (run) => io.diagnosticsFor(opts).warn(`Waiting for ${describeRun(run)}, which is indexing this folder.`),
     maxFileSize: num(opts.maxFileSize) ?? file.maxFileSize,
     chunkSize: num(opts.chunkSize) ?? file.chunkSize,
     chunkOverlap: num(opts.chunkOverlap) ?? file.chunkOverlap,
@@ -180,21 +185,31 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
 
 /** What the index on disk says to use when the user has not said anything, or
  *  null when it has no say. */
-function recordedChoice(recorded: StoreIdentity, mayRebuild: boolean): StoreIdentity | null {
+function recordedChoice(recorded: StoreIdentity, opts: any, o: ResolveOptions): StoreIdentity | null {
   if (recorded.keywordOnly) {
     // Keyword search chosen by the user stays. As a fallback it is only kept
     // by commands that read: an index run looks again for something better.
-    return recorded.keywordOnly === "explicit" || (recorded.populated && !mayRebuild) ? { ...recorded, provider: "none", model: "none" } : null;
+    return recorded.keywordOnly === "explicit" || !o.mayRebuild ? { ...recorded, provider: "none", model: "none" } : null;
   }
+  if (!recorded.provider) return null;
   // The mode is stamped when a store is opened, so a first index that failed
-  // leaves a semantic store with nothing in it.
-  return recorded.populated && recorded.provider ? recorded : null;
+  // leaves a semantic store with nothing in it. An index run starts afresh
+  // then. A command that reads may not replace it, so it goes along, if it can.
+  const usable = (): boolean => {
+    switch (recorded.provider) {
+      case "local": return localEmbeddingsInstalled();
+      case "voyage": return !!(opts.apiKey || process.env.VOYAGE_API_KEY);
+      case "openai": return !!(opts.apiKey || process.env.OPENAI_API_KEY);
+      default: return true;
+    }
+  };
+  return recorded.populated || recorded.run || (!o.mayRebuild && (o.requireCreds === false || usable())) ? recorded : null;
 }
 
 /** The index needs a provider that does not work here. */
 function cannotServe(recorded: StoreIdentity, why: string): Error {
   return new Error(
-    `This workspace's index was built with ${recorded.provider}:${recorded.model} embeddings, which cannot be used right now. ${why}\n` +
+    `This workspace's index ${recorded.run ? `is being built by ${describeRun(recorded.run)}` : "was built"} with ${recorded.provider}:${recorded.model} embeddings, which cannot be used right now. ${why}\n` +
     "The index was not changed. To replace it with a keyword search index: oce index --provider none",
   );
 }

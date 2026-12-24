@@ -3,6 +3,7 @@ import { OpenContext, defaultStorePath } from "../../core/context";
 import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { keywordOnlyWarning } from "../session";
+import type { LiveIndexHandle } from "../../core/live-index";
 
 export function registerIndexingCommands(program: import("commander").Command, io: CliIo): void {
   const { text, json, progress, error } = io;
@@ -31,15 +32,22 @@ export function registerIndexingCommands(program: import("commander").Command, i
     const config = resolveConfig(opts, io, { mayRebuild: true });
     const { createLiveContext } = await import("../../core/live-index");
     text(`Indexing ${config.workspaceRoot} ...`);
-    const handle = await createLiveContext(config, {
+    // Files that are saved go in while the first run still waits for another
+    // process, so the callback cannot count on the handle.
+    let handle: LiveIndexHandle | undefined;
+    handle = await createLiveContext(config, {
       onProgress: (s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `),
-      onReindex: (r) => text(`\n[reindex] +${r.newlyIndexed.length} new, ${r.removed.length} removed (${r.duration}ms) | ${handle.context.getChunkCount()} chunks${r.failed?.length ? ` | ⚠ ${r.failed.length} failed (will retry)` : ""}`),
+      onReindex: (r) => {
+        text(`\n[reindex] +${r.newlyIndexed.length} new, ${r.removed.length} removed (${r.duration}ms)${handle ? ` | ${handle.context.getChunkCount()} chunks` : ""}${r.failed?.length ? ` | ⚠ ${r.failed.length} failed (will retry)` : ""}`);
+        if (handle?.context.getStore().wasReplaced()) error("[watch] The index was rebuilt by another process, such as oce index. Restart this command to keep the new one up to date.");
+      },
       onError: (e) => error(`\n[watch error] ${e.message}`),
     });
     const degraded = keywordOnlyWarning(handle.context.getStatus());
     if (degraded) error(degraded);
     text(`\nWatching for changes — ${handle.context.getChunkCount()} chunks indexed. Press Ctrl+C to stop.`);
-    const stop = async () => { await handle.stop(); process.exit(0); };
+    const { stop: close } = handle;
+    const stop = async () => { await close(); process.exit(0); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
   });

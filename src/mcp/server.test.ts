@@ -499,6 +499,133 @@ describe("an index that does not cover the workspace", () => {
       expect(await call("repo-map")).toContain("VOYAGE_API_KEY is required");
     });
 
+    /** An embedder that answers once it is let go, and says when it was asked.
+     *  Texts without `about` do not wait. */
+    function gated(about = ""): { embedder: EmbeddingProvider; asked: Promise<string[]>; release: () => void } {
+      let release = () => {}, ask: (texts: string[]) => void = () => {};
+      const open = new Promise<void>((resolve) => { release = resolve; });
+      const asked = new Promise<string[]>((resolve) => { ask = resolve; });
+      return { embedder: { ...embedder, embed: async (texts) => { if (texts.some(t => t.includes(about))) { ask(texts); await open; } return embedder.embed(texts); } }, asked, release };
+    }
+    const semantic = (model: string, more: Partial<OpenContextConfig> = {}): OpenContextConfig =>
+      ({ workspaceRoot: ws, embedding: { provider: "ollama", model, dimension: DIM, batchSize: 32 }, policy: false, embedCache: false, ...more, embedder: { ...(more.embedder ?? embedder), getModel: () => model } });
+    const status = async (call: (name: string) => Promise<string>) => JSON.parse(await call("index-status"));
+
+    it("keeps its index until another process has finished the new one, and takes nothing away", async () => {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      const first = await OpenContext.create(semantic("mock"));
+      await first.incrementalIndex();
+      first.close();
+      const call = await serve({}, { reload: () => semantic("other", { onMismatch: "refuse" }) });
+      await vi.waitFor(() => expect(said.join("")).toContain("index ready"), { timeout: 30000 });
+
+      // As `oce index` with another model does it.
+      const slow = gated("validateToken");
+      const other = await OpenContext.create(semantic("other", { embedder: slow.embedder, onMismatch: "verify" }));
+      for (const step of ["opened", "running"]) {
+        const run = step === "running" ? other.indexWorkspace() : null;
+        if (run) await slow.asked;
+        for (let i = 0; i < 3; i++) expect(await call("find-symbol-definition", { symbol: "validateToken" }), step).toContain("src/auth.ts");
+        expect(said.join("")).not.toContain("rebuilt by another process");
+        expect(readStoreIdentity(storeDir()), step).toMatchObject({ populated: false, model: "other" });
+        if (!run) continue;
+        slow.release();
+        expect((await run).failed).toBeUndefined();
+      }
+      other.close();
+      expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, model: "other" });
+
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(said.join("")).toContain("rebuilt by another process");
+      await vi.waitFor(async () => expect(await status(call)).toMatchObject({ state: "ready", failedFiles: 0 }), { timeout: 30000, interval: 50 });
+      expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, model: "other" });
+    });
+
+    it("goes on with a new index whose builder is gone, and finishes it", async () => {
+      await keywordIndex("fallback");
+      const call = await serve({ embedding: { provider: "none", model: "none", dimension: DIM, batchSize: 32 }, embedder: undefined, keywordOnly: "fallback" }, { reload: () => semantic("other", { onMismatch: "refuse" }) });
+      await vi.waitFor(() => expect(said.join("")).toContain("index ready"), { timeout: 30000 });
+      const other = await OpenContext.create(semantic("other", { embedder: broken, onMismatch: "rebuild" }));
+      await other.indexWorkspace();
+      other.close();
+      await vi.waitFor(async () => expect(await status(call)).toMatchObject({ searchMode: "hybrid", state: "ready", failedFiles: 0 }), { timeout: 30000, interval: 50 });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+    });
+
+    it("starts while another process builds the index for something else, and says so", async () => {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      const slow = gated();
+      const other = await OpenContext.create(semantic("other", { embedder: slow.embedder }));
+      const run = other.indexWorkspace();
+      await slow.asked;
+      const waitedFor: number[] = [];
+      const call = await serve({ onWait: (r) => waitedFor.push(r.pid) });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toMatch(/still being built by process \d+[^]*read or search the files directly/);
+      expect(waitedFor).toEqual([process.pid]);
+      slow.release();
+      await run;
+      other.close();
+      await vi.waitFor(async () => expect(await status(call)).toMatchObject({ state: "ready", failedFiles: 0 }), { timeout: 30000, interval: 50 });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(readStoreIdentity(storeDir())).toMatchObject({ populated: true, model: "mock" });
+    });
+
+    it.each(["another semantic index", "another semantic index that is in use already", "a keyword index that was asked for"])("does not move up over %s, built while it tried the provider", async (what) => {
+      await keywordIndex("fallback");
+      const slow = gated(); // the first use of a local model downloads it
+      const call = await serve({ embedder: slow.embedder }, { reload: () => semantic("other", { onMismatch: "refuse" }) });
+      await slow.asked;
+      if (what.startsWith("another")) {
+        const other = await OpenContext.create(semantic("other"));
+        await other.indexWorkspace();
+        other.close();
+      } else {
+        await keywordIndex("explicit");
+      }
+      const built = readStoreIdentity(storeDir());
+      if (what.endsWith("already")) {
+        await call("repo-map");
+        expect(said.join("")).toContain("rebuilt by another process");
+      }
+      slow.release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(readStoreIdentity(storeDir())).toEqual(built);
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(readStoreIdentity(storeDir())).toMatchObject(built!);
+    });
+
+    it("answers a search that was waiting for its query when the index changed", async () => {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      const slow = gated("which one");
+      const call = await serve({ embedder: slow.embedder }, { reload: () => semantic("other", { onMismatch: "refuse" }) });
+      await vi.waitFor(() => expect(said.join("")).toContain("index ready"), { timeout: 30000 });
+      const answer = call("codebase-retrieval", { information_request: "which one checks the token" });
+      await slow.asked;
+
+      const other = await OpenContext.create(semantic("other"));
+      await other.indexWorkspace();
+      other.close();
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("src/auth.ts");
+      expect(said.join("")).toContain("rebuilt by another process");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      slow.release();
+      expect(await answer).toContain("src/auth.ts");
+    });
+
+    it("puts in what was saved while it brought the index up to date", async () => {
+      write("src/auth.ts", "export function validateToken() {}\n");
+      const slow = gated();
+      const call = await serve({ embedder: slow.embedder }, { watch: true });
+      await slow.asked; // the file has been read
+      write("src/auth.ts", "export function checkToken() {}\n");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      slow.release();
+      await vi.waitFor(async () => {
+        expect(await call("find-symbol-definition", { symbol: "checkToken" })).toContain("src/auth.ts:");
+      }, { timeout: 10000, interval: 100 });
+      expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("No definition found");
+    });
+
     it("does not start with a provider the policy forbids, and keeps the index", async () => {
       await keywordIndex("fallback");
       await expect(serve({

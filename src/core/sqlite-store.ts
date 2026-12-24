@@ -1,11 +1,16 @@
 import * as fs from "fs";
 import * as path from "path";
+import { randomUUID } from "crypto";
 import { createRequire } from "module";
 import type { Database as BetterSqlite3Database, Statement } from "better-sqlite3";
 import { Chunk, SearchResult, OpenContextState, SymbolKind, GitState } from "./types";
 import { moduleResolver, type GraphEdge, type EdgeKind } from "./code-graph";
 import { ensureStoreDir } from "./store-dir";
 import { classifyNativeBindingError, type NativeBindingDiagnosis } from "./native-binding-error";
+import { IndexRun, RUN_KEY, RUN_REFRESH_MS, describeRun, forgetRun, isInTheWay, liveRun, noteRun } from "./index-run";
+import { createLogger, errText } from "./log";
+
+const log = createLogger("store");
 
 /**
  * Error thrown when the native SQLite binding fails to load or initialize.
@@ -98,7 +103,7 @@ export interface SqliteStoreOptions {
    */
   keywordOnly?: "explicit" | "fallback";
   /** See OpenContextConfig.onMismatch. */
-  onMismatch?: "rebuild" | "verify" | "refuse";
+  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade";
   /**
    * Which embedding model builds the vectors, e.g. "ollama:nomic-embed-text".
    * Vectors from two models live in different spaces even at the same
@@ -111,10 +116,11 @@ export interface SqliteStoreOptions {
 /** A keyword-only fallback would have wiped a vector index; refused instead. */
 export class KeywordFallbackRefusedError extends Error {
   /** `builtWith` is the recorded "provider:model", when the store has one.
-   *  `why` says what forced the fallback, when it was not a missing provider. */
-  constructor(builtWith?: string | null, why?: string) {
+   *  `why` says what forced the fallback, when it was not a missing provider.
+   *  `run` is the process that is still building it. */
+  constructor(builtWith?: string | null, why?: string, run?: IndexRun | null) {
     super(
-      `This workspace's index was built with ${builtWith ?? "semantic"} embeddings, but ` +
+      `This workspace's index ${run ? "is being" : "was"} built with ${builtWith ?? "semantic"} embeddings${run ? ` by ${describeRun(run)}` : ""}, but ` +
       `${why ?? "no embedding provider is configured now"}. The index was not changed.\n` +
       (why ? "" : "Name the provider it was built with (--provider, and its API key if it needs one), or run 'oce setup'.\n") +
       "To deliberately switch to keyword-only search instead: oce index --provider none",
@@ -132,6 +138,16 @@ export class IndexMismatchError extends Error {
   }
 }
 
+/** Another process is at work on the index, and what was asked for has to wait
+ *  until it is done. */
+export class IndexBusyError extends Error {
+  /** `builtWith` is the recorded "provider:model", when there is one. */
+  constructor(readonly run: IndexRun, builtWith?: string | null) {
+    super(`This workspace's index is being built${builtWith ? ` with ${builtWith} embeddings` : ""} by ${describeRun(run)} right now. It was not changed. Try again when that has finished.`);
+    this.name = "IndexBusyError";
+  }
+}
+
 /** What a store on disk was built with. */
 export interface StoreIdentity {
   /** Whether anything is indexed in it. */
@@ -145,6 +161,8 @@ export interface StoreIdentity {
   provider?: string;
   model?: string;
   dimension?: number;
+  /** The run that is building it, or is about to. */
+  run?: IndexRun;
 }
 
 /**
@@ -164,13 +182,14 @@ export function readStoreIdentity(storeDir: string): StoreIdentity | null {
     const state = meta.get("vector_state") ?? (meta.has("schema_version") ? "vec" : null);
     if (state === null) return null;
     const populated = db.prepare("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
+    const run = liveRun(meta.get(RUN_KEY));
     if (state !== "vec") {
-      return { populated, hasVectors: false, keywordOnly: meta.get(KEYWORD_ONLY_KEY) === "fallback" ? "fallback" : "explicit" };
+      return { populated, hasVectors: false, keywordOnly: meta.get(KEYWORD_ONLY_KEY) === "fallback" ? "fallback" : "explicit", ...(run ? { run } : {}) };
     }
     // "provider:model"; an Ollama model has colons of its own.
     const [, provider, model] = /^([^:]+):(.+)$/.exec(meta.get("embedding_model") ?? "") ?? [];
     const dimension = Number(meta.get("embedding_dimension")) || undefined;
-    return { populated, hasVectors: true, ...(provider ? { provider, model } : {}), ...(dimension ? { dimension } : {}) };
+    return { populated, hasVectors: true, ...(provider ? { provider, model } : {}), ...(dimension ? { dimension } : {}), ...(run ? { run } : {}) };
   } catch {
     return null;
   } finally {
@@ -208,6 +227,14 @@ const SCHEMA_VERSION = "3";
 /** Meta key holding why a keyword-only store has no vectors. */
 const KEYWORD_ONLY_KEY = "keyword_only";
 
+/** Meta keys for the files that are missing from the index: how many and why,
+ *  which is read for every answer, and which ones, which can be a long list. */
+const FAILED_KEY = "failed_files";
+const FAILED_PATHS_KEY = "failed_paths";
+
+/** Another process may want to write as well, and waits five seconds at most. */
+const CHUNKS_PER_TRANSACTION = 500;
+
 /** Raise it when edge extraction finds more: every file is then read again, without embedding anything. */
 const GRAPH_VERSION = "1";
 
@@ -218,6 +245,39 @@ const GRAPH_VERSION = "1";
  * about chunking — a real eval miss. A file whose PATH or SYMBOLS match the
  * query is a far stronger signal than one whose body repeats the word. */
 const BM25_WEIGHTS = "5.0, 6.0, 1.0";
+
+/** What the index has for a file: all of it, or it is not stored. */
+export interface IndexedFile {
+  path: string;
+  hash: string;
+  chunks: Chunk[];
+  edges: GraphEdge[];
+}
+
+/** Files that are missing from the index, or not up to date in it. */
+export interface IndexFailures {
+  count: number;
+  /** Why the first of them failed, or what stopped the run. */
+  reason: string;
+  /** The last run over the whole workspace did not get to its end. */
+  stopped?: boolean;
+}
+
+/** What is in the file, and what of it does not fit this runtime. */
+interface Found {
+  /** Whether it says what kind of index it is. */
+  stamped: boolean;
+  kind: string;
+  populated: boolean;
+  /** Built with vectors where this runtime has none, or the other way round. */
+  modeChanged: boolean;
+  /** Any other reason to build it again. */
+  reason: string | null;
+  /** Set when no configuration could use it. */
+  damage?: string;
+  /** Another process at work on it. */
+  run: IndexRun | null;
+}
 
 export class SqliteStore {
   private db!: BetterSqlite3Database;
@@ -233,7 +293,11 @@ export class SqliteStore {
   private resolver: { files: Set<string>; resolve: ReturnType<typeof moduleResolver> } | null = null;
   private unresolved = new Set<string>();
   /** The file and the kind of index this store opened: see wasReplaced(). */
-  private opened = { file: 0n, builtAs: "" };
+  private opened: { file: bigint | null; kind: string; stamped: boolean } = { file: null, kind: "", stamped: false };
+  /** The name of this store's runs in the index, and the one going on now. */
+  private readonly runId = randomUUID();
+  private noted = false;
+  private run: { since: number; before: Map<string, number>; timer: ReturnType<typeof setInterval> } | null = null;
   private insertChunkStmt!: Statement<any[]>;
   private insertVecStmt?: Statement<any[]>;
   private insertFtsStmt!: Statement<any[]>;
@@ -255,80 +319,166 @@ export class SqliteStore {
     const Database = await loadBetterSqlite3();
     this.maybeMigrateLegacy();
     this.openDatabase(Database);
-    // The index is a rebuildable cache. When its persisted mode (vector vs
-    // keyword-only) doesn't match this runtime, recreating the file is the
-    // cleanest path: SQLite can't even DROP a vec0 virtual table while the
-    // module is unloaded, and file hashes from a keyword-only run would make
-    // incremental indexing skip embedding forever once vectors come back.
-    if (this.vectorStateChanged()) {
-      const mode = this._vectorAvailable ? "vector" : "keyword-only";
-      const populated = this.hasIndexedChunks();
-      // A fallback to keyword-only must not cost someone their embeddings. A
-      // vector-stamped store with no chunks has none to lose: the stamp lands
-      // on open, so a first index that failed without a key leaves exactly
-      // that behind, and refusing it would lock the user out of keyword search.
-      // A sqlite-vec that will not load is a fallback too, just not one the
-      // configuration knew about; callers that set onMismatch are protected.
-      const fellBack = !this._vectorAvailable && (this.opts.keywordOnly === "fallback"
-        || (!this.opts.keywordOnly && (this.opts.onMismatch ?? "rebuild") !== "rebuild"));
-      if (fellBack && populated && !this.opts.readOnly) {
-        const builtWith = this.getMeta("embedding_model");
-        this.db.close();
-        const vecMissing = !this.opts.keywordOnly || !SqliteStore.sqliteVecResolvable();
-        throw new KeywordFallbackRefusedError(builtWith, vecMissing ? "sqlite-vec cannot be loaded on this machine" : undefined);
-      }
-      if (populated) this.refuseMismatch();
-      if (this.opts.readOnly) {
-        // A reporting command must never destroy what it was asked to describe.
-        this.staleReason = `index was built in a different search mode than this runtime supports (now: ${mode})`;
-        this.ensureSchema();
-        this.prepareStatements();
-        return;
-      }
-      if (populated) {
-        console.warn(this.opts.onMismatch === "verify"
-          ? `Rebuilding the index, which was built for ${this._vectorAvailable ? "keyword search only" : "semantic search"}.`
-          : `Index was built in a different search mode than this runtime supports (now: ${mode}). Recreating the store — a re-index is required.`);
-      }
+    try {
+      const { readOnly, onMismatch } = this.opts;
+      if (readOnly || onMismatch === "refuse") this.openAsItIs();
+      else this.openToBuild(Database);
+      this.prepareStatements();
+    } catch (err) {
+      this.close();
+      throw err;
+    }
+  }
+
+  /** For a command that reads. It says nothing about the index that is not
+   *  there yet either: what it was asked for may be a guess, such as the vector
+   *  length of a model that oce does not list. addBatch() makes up for it. */
+  private openAsItIs(): void {
+    let found = this.db.transaction(() => this.inspect())();
+    this.assertFits(found);
+    if (this.opts.readOnly && (found.modeChanged || found.reason)) {
+      this.staleReason = found.reason ?? `index was built in a different search mode than this runtime supports (now: ${this._vectorAvailable ? "vector" : "keyword-only"})`;
+    }
+    if (this.opts.readOnly || found.stamped) {
+      this.createTables();
+    } else {
+      this.db.transaction(() => {
+        found = this.inspect();
+        this.assertFits(found);
+        // The table of another reader that had nothing to put in it.
+        if (found.reason) this.db.exec("DROP TABLE IF EXISTS chunks_vec");
+        this.createTables();
+      }).immediate();
+    }
+    this.opened = { file: this.fileId(), kind: found.kind, stamped: found.stamped };
+  }
+
+  /**
+   * For a command that builds the index. The index is a rebuildable cache, and
+   * one that does not match is replaced with a new file. SQLite can't even DROP
+   * a vec0 virtual table while the module is unloaded. And a process that has
+   * the old file open, such as an MCP server, keeps its answers until the new
+   * index is finished.
+   */
+  private openToBuild(Database: typeof import("better-sqlite3")): void {
+    if (this.db.transaction(() => this.setUp()).immediate()) {
       this.db.close();
       for (const suffix of ["", "-wal", "-shm"]) {
+        // The database is still there, or another process has made a new one in
+        // this moment: the log beside it is in use.
+        if (suffix && fs.existsSync(this.dbPath)) break;
         try { fs.unlinkSync(this.dbPath + suffix); } catch {}
       }
+      this.openDatabase(Database);
       // The unlink can fail — Windows denies deletion while any sibling
       // process (extension host + CLI share the default store path) has the
-      // DB open; AV/backup handles do the same. Verify before trusting it:
-      // ensureSchema() stamps the NEW vector_state below, and stamping it
-      // over a non-wiped DB would cement stale hashes next to an empty (or
-      // orphaned) vector table with no signal that anything is wrong.
-      const survived = fs.existsSync(this.dbPath);
-      this.openDatabase(Database);
-      if (survived) {
-        console.warn("Could not delete the index database (held open by another process?). Falling back to an in-place wipe.");
-        // Logical wipe: clear every derived row so the mode-change invariant
-        // holds — file hashes never outlive a transition. chunks_vec can only
-        // be dropped when the vec module is loaded; in the vec->keyword
-        // direction it stays behind untouched (keyword mode never reads it)
-        // and the next vector-mode open drops it here or via recreation.
-        try { this.db.exec("DROP TABLE IF EXISTS chunks_fts"); } catch {}
-        if (this._vectorAvailable) {
-          try { this.db.exec("DROP TABLE IF EXISTS chunks_vec"); } catch {}
-        }
-        for (const table of ["chunks", "files", "graph_edges"]) {
-          try { this.db.exec(`DELETE FROM ${table}`); } catch {}
-        }
-      }
+      // DB open; AV/backup handles do the same. Then it is wiped in place.
+      this.db.transaction(() => this.setUp(true)).immediate();
     }
-    this.ensureSchema();
-    this.prepareStatements();
-    this.opened = { file: this.fileId(), builtAs: this.builtAs() };
+    this.opened = { file: this.fileId(), kind: this.kind(), stamped: true };
   }
 
-  private fileId(): bigint {
-    try { return fs.statSync(this.dbPath, { bigint: true }).ino; } catch { return 0n; }
+  /** Make the index in the file one of ours, all in one transaction: another
+   *  process sees either what was there or an index of the new kind with a note
+   *  that it is being built. True when the file has to be replaced first. */
+  private setUp(inPlace = false): boolean {
+    const found = this.inspect();
+    this.assertFits(found);
+    const verify = this.opts.onMismatch !== undefined && this.opts.onMismatch !== "rebuild";
+    const wipe = found.modeChanged || found.reason !== null;
+    if (wipe && !inPlace && (found.modeChanged || found.populated)) {
+      if (found.populated && found.modeChanged) {
+        console.warn(verify
+          ? `Rebuilding the index, which was built for ${this._vectorAvailable ? "keyword search only" : "semantic search"}.`
+          : `Index was built in a different search mode than this runtime supports (now: ${this._vectorAvailable ? "vector" : "keyword-only"}). Recreating the store — a re-index is required.`);
+      } else if (found.populated) {
+        console.warn(`${capitalize(found.reason!)}. ${verify ? "Rebuilding the index." : "Clearing existing index — a re-index is required."}`);
+      }
+      this.note(true); // so that only one process replaces it
+      return true;
+    }
+    if (wipe && inPlace) log.debug("could not delete the index database (held open by another process?); wiping it in place");
+    this.createTables(wipe);
+    this.stamp(found.populated && !wipe);
+    // The run that fills it comes in a moment, unless it is going on already.
+    if ((!found.populated || wipe) && !isInTheWay(found.run)) this.note(true);
+    return false;
   }
 
-  private builtAs(): string {
-    return JSON.stringify(["vector_state", "embedding_model", "embedding_dimension"].map(key => this.getMeta(key)));
+  private inspect(): Found {
+    const has = (table: string) => this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table) !== undefined;
+    if (!has("meta")) return { stamped: false, kind: UNSTAMPED, populated: false, modeChanged: false, reason: null, run: null };
+    const schema = this.getMeta("schema_version");
+    // Pre-feature DBs have no vector_state key — they were necessarily
+    // vector-built, so default them to "vec".
+    const state = this.getMeta("vector_state") ?? (schema ? "vec" : null);
+    const modeChanged = state !== null && state !== (this._vectorAvailable ? "vec" : "fts-only");
+    const found = { stamped: state !== null, kind: this.kind(), populated: this.hasIndexedChunks(), modeChanged, run: this.otherRun() };
+    const schemaChanged = schema !== null && schema !== SCHEMA_VERSION;
+    // The embedding dimension is meaningless without vectors — comparing it
+    // in keyword-only mode would force spurious wipes on provider changes.
+    const vectors = this._vectorAvailable && state !== "fts-only";
+    const dimension = vectors ? this.getMeta("embedding_dimension") : null;
+    if (dimension !== null && Number(dimension) !== this.expectedDim) {
+      return { ...found, reason: `embedding dimension changed from ${Number(dimension)} to ${this.expectedDim}`, ...(schemaChanged ? { damage: otherVersion(schema) } : {}) };
+    }
+    // Same dimension, different model: comparing the new model's query vectors
+    // with the old model's document vectors ranks at random, silently.
+    const model = vectors ? this.getMeta("embedding_model") : null;
+    if (model !== null && this.opts.embeddingModel != null && model !== this.opts.embeddingModel) {
+      return { ...found, reason: `embedding model changed from ${model} to ${this.opts.embeddingModel}`, ...(schemaChanged ? { damage: otherVersion(schema) } : {}) };
+    }
+    if (schemaChanged) return { ...found, reason: `store schema upgraded from v${schema} to v${SCHEMA_VERSION}`, damage: otherVersion(schema) };
+    if (vectors && this.hasLostVectors()) return { ...found, reason: "index has lost its vectors", damage: "it has lost its embeddings" };
+    return { ...found, reason: null };
+  }
+
+  /** Throws when what was found does not fit, and is not this open's to replace. */
+  private assertFits(found: Found): void {
+    const { readOnly, keywordOnly, onMismatch = "rebuild" } = this.opts;
+    if (readOnly) return; // A reporting command must never destroy what it was asked to describe.
+    const busy = isInTheWay(found.run);
+    // Another process has begun to fill it, and it does not say yet with what.
+    if (!found.stamped && busy && (found.reason || onMismatch !== "refuse")) throw new IndexBusyError(found.run!);
+    if (!found.stamped || !(found.modeChanged || found.reason)) return;
+    const builtWith = this.getMeta("vector_state") === "fts-only" ? null : this.getMeta("embedding_model") ?? `${this.getMeta("embedding_dimension")}-dimension`;
+    // A fallback to keyword-only must not cost someone their embeddings. A
+    // vector-stamped store with no chunks has none to lose: the stamp lands
+    // on open, so a first index that failed without a key leaves exactly
+    // that behind, and refusing it would lock the user out of keyword search.
+    // Unless somebody is just now filling it.
+    // A sqlite-vec that will not load is a fallback too, just not one the
+    // configuration knew about; callers that set onMismatch are protected.
+    const fellBack = found.modeChanged && !this._vectorAvailable && (keywordOnly === "fallback" || (!keywordOnly && onMismatch !== "rebuild"));
+    if (fellBack && (found.populated || busy)) {
+      const vecMissing = !keywordOnly || !SqliteStore.sqliteVecResolvable();
+      throw new KeywordFallbackRefusedError(this.getMeta("embedding_model"), vecMissing ? "sqlite-vec cannot be loaded on this machine" : undefined, found.run);
+    }
+    if (onMismatch === "refuse" || (onMismatch === "upgrade" && builtWith !== null)) throw this.mismatch(found, builtWith);
+    if (busy) throw new IndexBusyError(found.run!, builtWith);
+  }
+
+  /** null when there is no file. */
+  private fileId(): bigint | null {
+    try { return fs.statSync(this.dbPath, { bigint: true }).ino; } catch { return null; }
+  }
+
+  /** What kind of index is in the file. */
+  private kind(): string {
+    const state = this.getMeta("vector_state");
+    // Wiped in place, a keyword index still has what its vectors were built with.
+    return state === "fts-only" ? state : JSON.stringify([state, this.getMeta("embedding_model"), this.getMeta("embedding_dimension")]);
+  }
+
+  private kindChanged(): boolean {
+    const kind = this.kind();
+    if (kind === this.opened.kind) return false;
+    if (this.opened.stamped) return true;
+    // It was nothing yet. Now another process has made it what we would have.
+    const ours = this._vectorAvailable ? JSON.stringify(["vec", this.opts.embeddingModel ?? null, String(this.expectedDim)]) : "fts-only";
+    if (kind !== ours) return true;
+    this.opened = { ...this.opened, kind, stamped: true };
+    return false;
   }
 
   /**
@@ -338,15 +488,104 @@ export class SqliteStore {
    */
   wasReplaced(): boolean {
     const file = this.fileId();
-    return (file !== 0n && this.opened.file !== 0n && file !== this.opened.file) || this.builtAs() !== this.opened.builtAs;
+    return (!!file && !!this.opened.file && file !== this.opened.file) || this.kindChanged();
+  }
+
+  /** After wasReplaced(): whether the other index is still being built while
+   *  this one, whose file is open but no longer in the folder, has answers. */
+  isReplacementUnfinished(): boolean {
+    if (this.kindChanged()) return false; // in this very file, so ours is gone
+    const next = readStoreIdentity(this.storeDir);
+    if (next) return next.run !== undefined;
+    // Not even set up: somebody creates it in this moment, or left it like that.
+    try { return Date.now() - fs.statSync(this.dbPath).mtimeMs < 10_000; } catch { return true; }
+  }
+
+  /** For a run, which would go on in a file that nobody will ever open again. */
+  assertInPlace(): void {
+    const file = this.fileId();
+    // Some network drives number a file anew now and then, so ask the file itself.
+    if (file !== null && (file === this.opened.file || runIn(this.dbPath)?.id === this.runId)) return;
+    throw new Error("Another process has deleted or replaced the index in the meantime. Index again.");
   }
 
   /** Rows of the old kind would look indexed to every later run: a chunk
-   *  without a vector next to its file's hash is never repaired. */
-  private assertNotRebuilt(): void {
-    if (this.opened.builtAs && this.builtAs() !== this.opened.builtAs) {
-      throw new Error("The index was rebuilt by another process, such as oce index. Nothing was written. Restart this one to use the new index.");
+   *  without a vector next to its file's hash is never repaired. And vectors
+   *  of two models do not compare. */
+  private assertNotRebuilt(what = "Nothing was written. Restart this one"): void {
+    if (this.kindChanged()) {
+      throw new Error(`The index was rebuilt by another process, such as oce index. ${what} to use the new index.`);
     }
+  }
+
+  /** Every change to an open index. Immediate: a transaction that begins by
+   *  reading fails at once when another process writes, instead of waiting. */
+  private write<T>(change: () => T): T {
+    const opened = this.opened;
+    try {
+      return this.db.transaction(() => { this.assertNotRebuilt(); return change(); }).immediate();
+    } catch (err) {
+      this.opened = opened;
+      throw err;
+    }
+  }
+
+  /** The run of another process on this index, if there is one. */
+  otherRun(): IndexRun | null {
+    const run = liveRun(this.getMeta(RUN_KEY));
+    return run && run.id !== this.runId ? run : null;
+  }
+
+  private note(opening: boolean): void {
+    this.setMeta(RUN_KEY, noteRun(this.runId, opening));
+    this.noted = true;
+  }
+
+  /** Begin a run over the whole workspace. Throws IndexBusyError while another
+   *  one is going on. Until endRun(), files that other processes store are
+   *  taken to be newer than what the run has read. */
+  startRun(): void {
+    const claim = () => {
+      const other = this.otherRun();
+      if (other && !other.opening) throw new IndexBusyError(other);
+    };
+    claim(); // who waits for a run asks often, and need not lock the index for it
+    const since = Date.now();
+    const before = this.write(() => {
+      claim();
+      this.note(false);
+      return new Map((this.db.prepare("SELECT path, last_indexed FROM files").all() as { path: string; last_indexed: number }[]).map(r => [r.path, r.last_indexed]));
+    });
+    const timer = setInterval(() => {
+      // Also when the note is gone: pull-index has put another index in place.
+      try { this.write(() => { if (!this.otherRun()) this.note(false); }); }
+      catch (err) { log.debug("could not note that the run goes on", { error: errText(err) }); }
+    }, RUN_REFRESH_MS);
+    timer.unref();
+    this.run = { since, before, timer };
+  }
+
+  endRun(): void {
+    if (this.run) clearInterval(this.run.timer);
+    this.run = null;
+    if (!this.noted) return;
+    this.noted = false;
+    forgetRun(this.runId);
+    this.db.transaction(() => {
+      if ((parseMeta(this.getMeta(RUN_KEY)) as IndexRun | null)?.id !== this.runId) return;
+      this.db.prepare("DELETE FROM meta WHERE key = ?").run(RUN_KEY);
+      this.db.prepare("DELETE FROM files WHERE hash = ?").run(REMOVED);
+    }).immediate();
+  }
+
+  /** Whether another process has stored or removed this file since our run
+   *  began. It has seen the file later than the run, which read it at its start.
+   *  The time alone does not say so: an index that oce pull-index installed has
+   *  the times of the machine it was built on. */
+  private isNewer(filePath: string): boolean {
+    if (!this.run) return false;
+    const row = this.db.prepare("SELECT last_indexed FROM files WHERE path = ?").get(filePath) as { last_indexed: number } | undefined;
+    return row !== undefined && row.last_indexed >= this.run.since && row.last_indexed !== this.run.before.get(filePath);
   }
 
   private openDatabase(Database: typeof import("better-sqlite3")): void {
@@ -417,21 +656,31 @@ export class SqliteStore {
     try { sqliteVecExtensionPath(); return true; } catch { return false; }
   }
 
-  /** Under onMismatch "refuse": close the store and explain, instead of going on
-   *  to the rebuild. `damage` is a reason no configuration could use the index. */
-  private refuseMismatch(damage?: string): void {
-    if (this.opts.onMismatch !== "refuse" || this.opts.readOnly) return;
-    const recorded = this.getMeta("embedding_model");
-    const builtWith = this.getMeta("vector_state") === "fts-only" ? null : recorded ?? `${this.getMeta("embedding_dimension")}-dimension`;
-    this.db.close();
-    if (damage) throw new IndexMismatchError(`This workspace's index cannot be used: ${damage}. It was not changed.\nRebuild it with: oce index`);
+  /** What to say when the index is left alone. */
+  private mismatch(found: Found, builtWith: string | null): IndexMismatchError {
+    if (found.damage) return new IndexMismatchError(`This workspace's index cannot be used: ${found.damage}. It was not changed.\nRebuild it with: oce index`);
     const wanted = this._vectorAvailable ? this.opts.embeddingModel ?? `${this.expectedDim}-dimension` : null;
-    const describe = (id: string | null) => (id ? `${id} embeddings` : "keyword search only");
+    const describe = (id: string | null, dimension: string | number | null) => (id ? `${id} embeddings${builtWith === wanted ? ` with ${dimension} numbers each` : ""}` : "keyword search only");
+    const built = describe(builtWith, this.getMeta("embedding_dimension")), asked = describe(wanted, this.expectedDim);
     const [, provider, model] = /^([^:]+):(.+)$/.exec(wanted ?? "none:none") ?? [];
-    throw new IndexMismatchError(
-      `This workspace's index was built for ${describe(builtWith)}, but the current settings ask for ${describe(wanted)}. The index was not changed.\n` +
-      (builtWith && !recorded ? "To search it as it is, name the provider it was built with (--provider).\n" : "To search it as it is, leave out the provider and model settings.\n") +
-      `To rebuild it: oce index${provider ? ` --provider ${provider}${provider === "none" ? "" : ` --model ${model}`}` : ""}`,
+    const rebuild = `oce index${provider ? ` --provider ${provider}${provider === "none" ? "" : ` --model ${model}`}` : ""}`;
+    if (found.run) {
+      return new IndexMismatchError(
+        `This workspace's index is being built for ${built} by ${describeRun(found.run)} right now, but the current settings ask for ${asked}. The index was not changed.\n` +
+        "To search it, leave out the provider and model settings, or name the ones it is built with.",
+      );
+    }
+    if (!found.populated) {
+      return new IndexMismatchError(
+        `This workspace's index has nothing in it yet. It was set up for ${built}, but the current settings ask for ${asked}. The index was not changed.\n` +
+        // For want of a provider, not by choice: an index run looks for the best it can do.
+        `To build it: ${this.opts.keywordOnly === "fallback" ? "oce index" : rebuild}`,
+      );
+    }
+    return new IndexMismatchError(
+      `This workspace's index was built for ${built}, but the current settings ask for ${asked}. The index was not changed.\n` +
+      (builtWith && !this.getMeta("embedding_model") ? "To search it as it is, name the provider it was built with (--provider).\n" : "To search it as it is, leave out the provider and model settings.\n") +
+      `To rebuild it: ${rebuild}`,
     );
   }
 
@@ -468,7 +717,6 @@ export class SqliteStore {
    * edited after the damage did get vectors, so the table is not always empty.
    */
   private hasLostVectors(): boolean {
-    if (!this._vectorAvailable || this.getMeta("vector_state") === "fts-only") return false;
     const table = this.db.prepare("SELECT sql FROM sqlite_master WHERE name = 'chunks_vec'").get() as { sql: string } | undefined;
     const dim = table && /float\[(\d+)\]/i.exec(table.sql)?.[1];
     if (dim && Number(dim) !== this.expectedDim) return true;
@@ -481,25 +729,6 @@ export class SqliteStore {
     // vec0 keeps its row ids in a plain table. Counting that takes well under a
     // millisecond on 60,000 vectors, where the virtual table takes over 100.
     try { return count("chunks_vec_rowids"); } catch { return count("chunks_vec"); }
-  }
-
-  /** True when the persisted index was built in a different vector/keyword
-   *  mode than this runtime provides. Pre-feature DBs have no vector_state
-   *  key — they were necessarily vector-built, so default them to "vec". */
-  private vectorStateChanged(): boolean {
-    let stored: string | null;
-    try {
-      const row = this.db.prepare("SELECT value FROM meta WHERE key = 'vector_state'").get() as { value: string } | undefined;
-      stored = row?.value ?? null;
-      if (stored == null) {
-        const schema = this.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | undefined;
-        stored = schema ? "vec" : null;
-      }
-    } catch {
-      return false; // no meta table — fresh database, nothing to transition
-    }
-    if (stored == null) return false;
-    return stored !== (this._vectorAvailable ? "vec" : "fts-only");
   }
 
   /**
@@ -517,7 +746,9 @@ export class SqliteStore {
     }
   }
 
-  private ensureSchema(): void {
+  /** `wipe`: the vector/FTS layout or embedding space changed, so nothing
+   *  derived from the files may stay. */
+  private createTables(wipe = false): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS files (
@@ -540,46 +771,6 @@ export class SqliteStore {
       );
       CREATE INDEX IF NOT EXISTS idx_chunks_path ON chunks(path);
       CREATE INDEX IF NOT EXISTS idx_chunks_symbol ON chunks(symbol_name) WHERE symbol_name IS NOT NULL;
-    `);
-    const storedDim = this.getMeta("embedding_dimension");
-    const storedSchema = this.getMeta("schema_version");
-    // The embedding dimension is meaningless without vectors — comparing it
-    // in keyword-only mode would force spurious wipes on provider changes.
-    const dimChanged = this._vectorAvailable && storedDim != null && Number(storedDim) !== this.expectedDim;
-    const schemaChanged = storedSchema != null && storedSchema !== SCHEMA_VERSION;
-    // Same dimension, different model: comparing the new model's query vectors
-    // with the old model's document vectors ranks at random, silently.
-    const storedModel = this.getMeta("embedding_model");
-    const model = this.opts.embeddingModel;
-    const modelChanged = this._vectorAvailable && storedModel != null && model != null && storedModel !== model;
-    const vectorsLost = this.hasLostVectors();
-    const needsReindex = dimChanged || schemaChanged || modelChanged || vectorsLost;
-    const populated = this.hasIndexedChunks();
-    if (needsReindex && populated) {
-      this.refuseMismatch(
-        schemaChanged ? `it was written by a different version of oce (index format v${storedSchema}, this version reads v${SCHEMA_VERSION})`
-          : vectorsLost && !dimChanged && !modelChanged ? "it has lost its embeddings"
-            : undefined,
-      );
-    }
-    if (needsReindex && !this.opts.readOnly) {
-      // The vector/FTS layout or embedding space changed — drop the derived
-      // indexes so they can be recreated with the new definition. chunks_vec
-      // only when vec0 is loaded: SQLite cannot DROP a virtual table whose
-      // module isn't registered (and keyword-only DBs never created one).
-      // Never on a read-only open: chunk rows and file hashes would outlive
-      // the vectors, so the index would match nothing and an incremental run
-      // would find every file up to date.
-      if (this._vectorAvailable) this.db.exec("DROP TABLE IF EXISTS chunks_vec");
-      this.db.exec("DROP TABLE IF EXISTS chunks_fts");
-    }
-    if (this._vectorAvailable) {
-      this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0(embedding float[${this.expectedDim}] distance_metric=cosine)`);
-    }
-    // Porter stemming folds "chunk/chunks/chunker/chunking" into one stem so
-    // natural-language queries match code identifiers and paths lexically.
-    this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(path, symbol, content, tokenize='porter unicode61 remove_diacritics 0')`);
-    this.db.exec(`
       CREATE TABLE IF NOT EXISTS graph_edges (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         source_path TEXT NOT NULL,
@@ -593,41 +784,40 @@ export class SqliteStore {
       CREATE INDEX IF NOT EXISTS idx_edges_target ON graph_edges(target_path, target_symbol);
       CREATE INDEX IF NOT EXISTS idx_edges_kind ON graph_edges(kind);
     `);
-    if (needsReindex) {
+    if (wipe) {
+      // chunks_vec only when vec0 is loaded: SQLite cannot DROP a virtual table
+      // whose module isn't registered. It stays behind then; keyword mode never
+      // reads it and the next vector-mode open drops it.
+      if (this._vectorAvailable) this.db.exec("DROP TABLE IF EXISTS chunks_vec");
+      this.db.exec("DROP TABLE IF EXISTS chunks_fts");
       // Source rows would otherwise survive with no matching vectors (and file
       // hashes would make an incremental index skip them), leaving a store that
-      // returns nothing. Clear them so the next index run repopulates cleanly.
-      const reason = dimChanged
-        ? `embedding dimension changed from ${Number(storedDim)} to ${this.expectedDim}`
-        : modelChanged
-          ? `embedding model changed from ${storedModel} to ${model}`
-          : schemaChanged
-            ? `store schema upgraded from v${storedSchema} to v${SCHEMA_VERSION}`
-            : "index has lost its vectors";
-      if (this.opts.readOnly) {
-        // Report the mismatch and leave the data alone. Stamping the new meta
-        // here would be worse than the wipe: it would claim the store matches
-        // a runtime it does not, and the next indexing run would trust it.
-        this.staleReason = reason;
-        return;
-      }
-      if (populated) console.warn(`${capitalize(reason)}. ${this.opts.onMismatch === "verify" ? "Rebuilding the index." : "Clearing existing index — a re-index is required."}`);
+      // returns nothing.
       this.db.exec("DELETE FROM chunks; DELETE FROM files; DELETE FROM graph_edges;");
+      this.putFailures([]);
     }
-    if (this.opts.readOnly) return;
-    // An index this open may only read keeps the record of how it was built.
-    if (this.opts.onMismatch === "refuse" && populated) return;
+    if (this._vectorAvailable) {
+      this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING vec0(embedding float[${this.expectedDim}] distance_metric=cosine)`);
+    }
+    // Porter stemming folds "chunk/chunks/chunker/chunking" into one stem so
+    // natural-language queries match code identifiers and paths lexically.
+    this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(path, symbol, content, tokenize='porter unicode61 remove_diacritics 0')`);
+  }
+
+  /** Say in the index what kind it is. */
+  private stamp(populated: boolean): void {
     this.stampKeywordOnly(populated);
     this.setMeta("schema_version", SCHEMA_VERSION);
     this.setMeta("vector_state", this._vectorAvailable ? "vec" : "fts-only");
     if (this._vectorAvailable) this.setMeta("embedding_dimension", String(this.expectedDim));
-    if (this._vectorAvailable && model != null) this.setMeta("embedding_model", model);
+    if (this._vectorAvailable && this.opts.embeddingModel != null) this.setMeta("embedding_model", this.opts.embeddingModel);
   }
 
   private prepareStatements(): void {
     this.insertChunkStmt = this.db.prepare(`
       INSERT INTO chunks (id, path, start_line, end_line, hash, symbol_name, symbol_kind, parent_symbol, language, contents)
       VALUES (@id, @path, @start_line, @end_line, @hash, @symbol_name, @symbol_kind, @parent_symbol, @language, @contents)
+      ON CONFLICT(id) DO NOTHING
     `);
     if (this._vectorAvailable) {
       // better-sqlite3 compiles at prepare time — these would throw with
@@ -684,8 +874,40 @@ export class SqliteStore {
 
   /** Record the git branch/commit the index was last built against. */
   setIndexedGit(state: GitState | undefined): void {
-    this.setMeta("git_branch", state?.branch ?? "");
-    this.setMeta("git_commit", state?.commit ?? "");
+    this.write(() => {
+      this.setMeta("git_branch", state?.branch ?? "");
+      this.setMeta("git_commit", state?.commit ?? "");
+    });
+  }
+
+  /** What is missing from the index, whichever process tried to put it in. */
+  getFailures(): IndexFailures | null { return parseMeta(this.getMeta(FAILED_KEY)) as IndexFailures | null; }
+
+  /** After a run over the whole workspace. `stopped`: why it did not finish. */
+  setFailures(failed: Map<string, string>, stopped?: string): void {
+    if (!failed.size && stopped === undefined && !this.getFailures()) return;
+    this.write(() => this.putFailures([...failed.keys()], stopped ?? failed.values().next().value, stopped !== undefined));
+  }
+
+  /** After a run over some files: those that failed, and those that are fine now. */
+  updateFailures(failed: Map<string, string>, fine: string[]): void {
+    if (!failed.size && !this.getFailures()) return;
+    this.write(() => {
+      const before = this.getFailures();
+      const paths = new Set((parseMeta(this.getMeta(FAILED_PATHS_KEY)) as string[] | null) ?? []);
+      for (const p of fine) paths.delete(p);
+      for (const p of failed.keys()) paths.add(p);
+      this.putFailures([...paths], before?.reason ?? failed.values().next().value, before?.stopped);
+    });
+  }
+
+  private putFailures(paths: string[], reason = "unknown", stopped = false): void {
+    if (paths.length || stopped) {
+      this.setMeta(FAILED_KEY, JSON.stringify({ count: paths.length, reason, ...(stopped ? { stopped } : {}) } satisfies IndexFailures));
+      this.setMeta(FAILED_PATHS_KEY, JSON.stringify(paths));
+    } else {
+      this.db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(FAILED_KEY, FAILED_PATHS_KEY);
+    }
   }
 
   /** The git state stored at the last index, or undefined if none was recorded. */
@@ -696,7 +918,13 @@ export class SqliteStore {
     return { available: true, branch: branch || undefined, commit: commit || undefined };
   }
 
-  add(chunk: Chunk): void {
+  add(chunk: Chunk): void { this.addBatch([chunk]); }
+
+  addBatch(chunks: Chunk[]): void {
+    this.write(() => { for (const c of chunks) this.insert(c); });
+  }
+
+  private insert(chunk: Chunk): void {
     if (this._vectorAvailable) {
       if (!chunk.vector) throw new Error("Cannot add chunk without an embedding vector");
       if (chunk.vector.length !== this.expectedDim) {
@@ -715,6 +943,13 @@ export class SqliteStore {
       language: chunk.language ?? null,
       contents: chunk.contents,
     });
+    // The id is made of the path, the lines and the text, so whoever stored a
+    // row with this one has stored this very chunk.
+    if (!info.changes) return;
+    if (!this.opened.stamped) {
+      this.stamp(false);
+      this.opened = { ...this.opened, kind: this.kind(), stamped: true };
+    }
     const rowid = BigInt(info.lastInsertRowid as number);
     if (this._vectorAvailable) this.insertVecStmt!.run(rowid, vectorToBlob(chunk.vector!));
     // Index symbols both verbatim and camel/snake-split: unicode61 keeps
@@ -728,33 +963,54 @@ export class SqliteStore {
     this.insertFtsStmt.run(rowid, chunk.path, symbolText, chunk.contents);
   }
 
-  addBatch(chunks: Chunk[]): void {
-    const tx = this.db.transaction((items: Chunk[]) => {
-      this.assertNotRebuilt();
-      for (const c of items) this.add(c);
-    });
-    tx(chunks);
+  /**
+   * Put these files in place of what the index has for them. Each goes in as a
+   * whole, so two processes that store the same file leave it as one of them
+   * read it, never half and half.
+   */
+  replaceFiles(files: IndexedFile[]): void {
+    for (let i = 0; i < files.length; ) {
+      this.write(() => {
+        const edges: GraphEdge[] = [];
+        for (let chunks = 0; i < files.length && chunks < CHUNKS_PER_TRANSACTION; i++) {
+          const file = files[i];
+          if (this.isNewer(file.path)) continue;
+          this.remove(file.path);
+          for (const c of file.chunks) this.insert(c);
+          this.upsertFileStmt.run(file.path, file.hash, Date.now());
+          chunks += file.chunks.length;
+          edges.push(...file.edges);
+        }
+        this.insertEdges(edges);
+      });
+    }
   }
 
   removeByPath(filePath: string): number {
-    this.removeGraphEdgesByPath(filePath);
+    return this.write(() => {
+      if (this.isNewer(filePath)) return 0;
+      const removed = this.remove(filePath);
+      // A run in another process may have read the file while it was still there.
+      const run = this.otherRun();
+      if (run && !run.opening) this.upsertFileStmt.run(filePath, REMOVED, Date.now());
+      return removed;
+    });
+  }
+
+  private remove(filePath: string): number {
+    this.db.prepare("DELETE FROM graph_edges WHERE source_path = ?").run(filePath);
     this.deleteFileStmt.run(filePath); // also for a file without chunks, such as an empty one
     const rows = this.deleteByPathStmt.all(filePath) as { rowid: number }[];
-    if (!rows.length) return 0;
-    const tx = this.db.transaction((items: { rowid: number }[]) => {
-      for (const r of items) {
-        if (this._vectorAvailable) this.deleteVecStmt!.run(BigInt(r.rowid));
-        this.deleteFtsStmt.run(BigInt(r.rowid));
-      }
-      this.db.prepare("DELETE FROM chunks WHERE path = ?").run(filePath);
-    });
-    tx(rows);
+    for (const r of rows) {
+      if (this._vectorAvailable) this.deleteVecStmt!.run(BigInt(r.rowid));
+      this.deleteFtsStmt.run(BigInt(r.rowid));
+    }
+    if (rows.length) this.db.prepare("DELETE FROM chunks WHERE path = ?").run(filePath);
     return rows.length;
   }
 
   upsertFile(filePath: string, hash: string): void {
-    this.assertNotRebuilt();
-    this.upsertFileStmt.run(filePath, hash, Date.now());
+    this.write(() => this.upsertFileStmt.run(filePath, hash, Date.now()));
   }
 
   getFileHashes(): Map<string, string> {
@@ -791,6 +1047,7 @@ export class SqliteStore {
   }
 
   vectorSearch(queryVec: number[], topK: number, pathPrefix?: string): SearchResult[] {
+    this.assertNotRebuilt("Try again, or restart this one,");
     if (!this._vectorAvailable) return [];
     if (queryVec.length !== this.expectedDim) {
       throw new Error(`Query dim ${queryVec.length} != store dim ${this.expectedDim}`);
@@ -925,20 +1182,23 @@ export class SqliteStore {
   }
 
   addGraphEdges(edges: GraphEdge[]): void {
-    this.db.transaction(() => {
-      this.addImportColumns();
-      const stmt = this.db.prepare(`
-        INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol)
-        VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol)
-      `);
-      for (const e of edges) {
-        stmt.run({
-          source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, target: e.targetPath, targetSymbol: e.targetSymbol ?? null,
-          kind: e.kind, confidence: e.confidence,
-        });
-        this.unresolved.add(e.sourcePath);
-      }
-    }).immediate();
+    this.write(() => this.insertEdges(edges));
+  }
+
+  private insertEdges(edges: GraphEdge[]): void {
+    if (!edges.length) return;
+    this.addImportColumns();
+    const stmt = this.db.prepare(`
+      INSERT INTO graph_edges (source_path, source_symbol, target_path, target_symbol, kind, confidence, import_path, import_symbol)
+      VALUES (@source, @sourceSymbol, @target, @targetSymbol, @kind, @confidence, @target, @targetSymbol)
+    `);
+    for (const e of edges) {
+      stmt.run({
+        source: e.sourcePath, sourceSymbol: e.sourceSymbol ?? null, target: e.targetPath, targetSymbol: e.targetSymbol ?? null,
+        kind: e.kind, confidence: e.confidence,
+      });
+      this.unresolved.add(e.sourcePath);
+    }
   }
 
   /** What an edge said before resolveGraphTargets. 0.9.0 has no such columns, and leaves them empty. */
@@ -963,19 +1223,19 @@ export class SqliteStore {
 
   /** Before the files are read again for their edges. */
   dropOldGraph(): void {
-    this.db.transaction(() => {
+    this.write(() => {
       this.db.prepare("DELETE FROM meta WHERE key = 'graph_version'").run();
       this.addImportColumns();
       this.db.prepare("DELETE FROM graph_edges WHERE import_path IS NULL").run();
-    }).immediate();
+    });
   }
 
-  setGraphCurrent(): void { this.setMeta("graph_version", GRAPH_VERSION); }
+  setGraphCurrent(): void { this.write(() => this.setMeta("graph_version", GRAPH_VERSION)); }
 
   /** Drops what a file says about others. What others say about it stays: they
    *  are not read again when only this file changes. */
   removeGraphEdgesByPath(filePath: string): void {
-    this.db.prepare("DELETE FROM graph_edges WHERE source_path = ?").run(filePath);
+    this.write(() => this.db.prepare("DELETE FROM graph_edges WHERE source_path = ?").run(filePath));
   }
 
   /**
@@ -986,12 +1246,14 @@ export class SqliteStore {
    * the files are the same ones, only new edges are looked at.
    */
   resolveGraphTargets(): void {
-    const files = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
-    const known = this.resolver;
-    const sameFiles = known !== null && known.files.size === files.size && [...files].every(f => known.files.has(f));
-    const resolver = sameFiles ? known : { files, resolve: moduleResolver(files) };
     type Edge = { id: number; source: string; target: string; symbol: string | null; name: string; member: string | null };
-    this.db.transaction(() => {
+    // The files are looked up in the transaction too: another process that
+    // stores one has pointed the edges at it before or does so afterwards.
+    this.resolver = this.write(() => {
+      const files = new Set([...this.getFileHashes().keys(), ...this.getIndexedPaths()]);
+      const known = this.resolver;
+      const sameFiles = known !== null && known.files.size === files.size && [...files].every(f => known.files.has(f));
+      const resolver = sameFiles ? known : { files, resolve: moduleResolver(files) };
       this.addImportColumns();
       const select = `
         SELECT id, source_path AS source, target_path AS target, target_symbol AS symbol, import_path AS name, import_symbol AS member
@@ -1014,8 +1276,8 @@ export class SqliteStore {
       }
       const move = this.db.prepare("UPDATE graph_edges SET target_path = @file, target_symbol = @symbol WHERE id = @id");
       for (const edge of moved) move.run(edge);
-    }).immediate();
-    this.resolver = resolver;
+      return resolver;
+    });
     this.unresolved.clear();
   }
 
@@ -1045,7 +1307,37 @@ export class SqliteStore {
   }
 
   close(): void {
+    try { this.endRun(); } catch {} // the database can be closed or locked; the note goes stale by itself
     try { this.db?.close(); } catch {}
+  }
+}
+
+/** The kind of an index that nothing has been said about. */
+const UNSTAMPED = JSON.stringify([null, null, null]);
+
+/** The hash of a file that was deleted while another process had a run going
+ *  on: it keeps that run from putting the file back, and goes when it ends. */
+const REMOVED = "";
+
+function otherVersion(schema: string): string {
+  return `it was written by a different version of oce (index format v${schema}, this version reads v${SCHEMA_VERSION})`;
+}
+
+function parseMeta(value: string | null): unknown {
+  try { return JSON.parse(value ?? "null"); } catch { return null; }
+}
+
+/** The run noted in a database that is not open here. */
+function runIn(dbPath: string): IndexRun | null {
+  let db: BetterSqlite3Database | undefined;
+  try {
+    const mod = requireFromHere("better-sqlite3");
+    db = new (mod.default ?? mod)(dbPath, { readonly: true, fileMustExist: true, timeout: 5000 }) as BetterSqlite3Database;
+    return liveRun((db.prepare("SELECT value FROM meta WHERE key = ?").get(RUN_KEY) as { value: string } | undefined)?.value);
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch {}
   }
 }
 
