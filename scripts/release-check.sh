@@ -141,6 +141,10 @@ pass "says it uses keyword search and how to add semantic search"
 ( cd "$WS" && run_oce search parseConfigFile > "$WORK/search.txt" 2>&1 ) || { cat "$WORK/search.txt"; fail "oce search failed"; }
 grep -q "src/config.ts" "$WORK/search.txt" || { cat "$WORK/search.txt"; fail "oce search did not find the symbol"; }
 pass "search finds parseConfigFile in src/config.ts"
+# `oce ... | head` closes the pipe early, which Node reports as a crash.
+( cd "$WS" && run_oce search parseConfigFile 2>"$WORK/pipe.txt" || true ) | true
+if grep -q "EPIPE" "$WORK/pipe.txt"; then cat "$WORK/pipe.txt"; fail "oce search crashed when its reader went away"; fi
+pass "stays quiet when the program it is piped into has gone"
 
 step "an index built with -p none survives a plain search"
 ( cd "$WS" && run_oce index -p none && run_oce search parseConfigFile && run_oce status ) > "$WORK/survives.txt" 2>&1 \
