@@ -67,6 +67,14 @@ describe("packSearchResults", () => {
     expect([tight.includedChunks, tight.droppedChunks]).toEqual([1, 1]);
   });
 
+  it("shows the lines that two results have in common, whichever is better", () => {
+    for (const [one, two] of [[0.2, 0.9], [0.9, 0.2], [0.5, 0.5]]) {
+      const lines = long("row", 170).split("\n");
+      const { output } = packSearchResults([result("a.md", 1, lines.slice(0, 95).join("\n"), one), result("a.md", 81, lines.slice(80, 170).join("\n"), two)]);
+      for (let i = 80; i < 95; i++) expect(output, `${one} ${two}`).toContain(`row ${i} `);
+    }
+  });
+
   it("shows the start of a result whose first line is too long", () => {
     const { output, includedChunks, droppedChunks } = packSearchResults([result("src/a.json", 1, `{"key":"${"x".repeat(12_000)}"}\nlast`)]);
     expect(output).toContain('    1 │ {"key":"xxx');

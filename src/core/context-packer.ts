@@ -98,7 +98,8 @@ function mergeSpans(results: SearchResult[], cfg: { mergeLineGap: number; maxFil
     const near = last !== undefined && c.startLine <= last.endLine + cfg.mergeLineGap;
     // A line that was cut because of its length is in several chunks, each with another part.
     const shown = near ? last.lines[last.lines.length - 1] : undefined;
-    const lines = c.contents.split("\n").map((text, i): Line => ({ n: c.startLine + i, text })).filter(l => !near || l.n! > last.endLine || (l.n === shown!.n && l.text !== shown!.text));
+    const own = c.contents.split("\n").map((text, i): Line => ({ n: c.startLine + i, text }));
+    const lines = own.filter(l => !near || l.n! > last.endLine || (l.n === shown!.n && l.text !== shown!.text));
     const symbols = [c.symbolName, c.parentSymbol].filter(Boolean) as string[];
     if (near && (!lines.length || sizeOf(last.lines) + sizeOf(lines) < cfg.maxFileChars * 0.9)) {
       const gap = c.startLine - last.endLine - 1;
@@ -110,7 +111,9 @@ function mergeSpans(results: SearchResult[], cfg: { mergeLineGap: number; maxFil
       last.sourceCount += 1;
       decisions.push(decision(r, "merged", `nearby range ${last.startLine}-${last.endLine}`));
     } else {
-      spans.push({ path: c.path, startLine: lines[0].n!, endLine: c.endLine, lines, score: r.score, symbols: new Set(symbols), sourceCount: 1 });
+      // The better of two gets its room first, and the other can be cut before the lines that both have.
+      const kept = near && r.score > last.score ? own : lines;
+      spans.push({ path: c.path, startLine: kept[0].n!, endLine: c.endLine, lines: kept, score: r.score, symbols: new Set(symbols), sourceCount: 1 });
       decisions.push(decision(r, "included", "selected by rank"));
     }
   }
