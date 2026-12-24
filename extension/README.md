@@ -113,7 +113,8 @@ indexed, and Debug Retrieval shows why a query ranked what it did.
    extension, but needs a package the extension does not include: run `npm
    install @huggingface/transformers` in your home folder (several hundred MB)
    and reload the window. Until the provider you choose is ready, search works
-   by keyword.
+   by keyword; if Ollama is ready only later, run **Open Context: Index
+   Workspace** then.
 
 Keys are kept in VS Code's SecretStorage, one for each provider.
 
