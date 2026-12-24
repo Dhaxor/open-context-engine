@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { OpenContext } from "../../../src/core/context";
+import { isInTheWay } from "../../../src/core/index-run";
 import { readStoreIdentity, type StoreIdentity } from "../../../src/core/sqlite-store";
 import { FileFilter, FilterStats } from "../../../src/core/file-filter";
 import { FileWatcher } from "../../../src/core/file-watcher";
@@ -93,7 +94,8 @@ export class ContextService implements vscode.Disposable {
     /** Fires after a search had to build the keyword index first (searchable). */
     private _onKeywordIndexBuilt = new vscode.EventEmitter<void>();
     readonly onKeywordIndexBuilt = this._onKeywordIndexBuilt.event;
-    /** `rebuilt`: another process rebuilt the index of this folder while it was open here. */
+    /** `rebuilt`: another process has built the index of this folder, or is
+     *  building it, and the user has not asked to replace it. */
     private _onDidOpenIndex = new vscode.EventEmitter<{ rebuilt: boolean }>();
     readonly onDidOpenIndex = this._onDidOpenIndex.event;
     private _onAddressChosen = new vscode.EventEmitter<void>();
@@ -152,26 +154,42 @@ export class ContextService implements vscode.Disposable {
             const generation = this._generation;
             const opening = (async () => {
                 const { config, keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
-                const rebuilt = this.isOthersIndex(config.embedding, config.workspaceRoot);
-                const { ctx, kept } = await openIndex(config, rebuilt);
+                const theirs = this.isOthersIndex(config.embedding, config.workspaceRoot);
+                const keep = theirs && !this._mayReplace;
+                const { ctx, kept } = await openIndex(config, keep);
+                // Beside it for no reason of ours: another process is building it.
+                const reason = keywordReason ?? (isBeside(ctx) ? { kind: "rebuilt" as const } : undefined);
+                const others = !!reason && (theirs || isBeside(ctx));
                 // Disposed while opening: built from stale settings. It may have
                 // cleared the index for them all the same, so that is noted.
                 const stale = generation !== this._generation;
-                if (!stale || !rebuilt) this.noteOpened(config, rebuilt && !!(keywordReason || kept));
+                if (!stale || !others) this.noteOpened(config, others);
                 if (stale) {
                     ctx.close();
                     return null;
                 }
                 this._context = ctx;
-                this._keywordReason = keywordReason;
+                this._keywordReason = reason;
                 this._keptIndex = kept && { ...kept, ...settingsToChange(kept) };
-                this._onDidOpenIndex.fire({ rebuilt });
+                this._onDidOpenIndex.fire({ rebuilt: keep });
+                const movedOver = this._movedOver;
+                this._movedOver = false;
+                if (vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true)) {
+                    void this.startWatching().catch(err => console.error("[openContext] watcher failed:", err));
+                    // What was saved while the other process built this one is not in it.
+                    if (movedOver && !isBeside(ctx) && (this._indexIntent || this.indexesOnStartup())) {
+                        void this.indexWorkspace().then(result => this._onReindex.fire(result), () => {});
+                    }
+                }
                 return ctx;
             })();
             this._opening = opening;
             // Cleared on success and failure alike, so a failed open is retried.
             // Registered before any caller awaits, so it runs first.
-            opening.finally(() => { if (this._opening === opening) this._opening = null; }).catch(() => {});
+            opening.finally(() => {
+                if (this._opening === opening) this._opening = null;
+                if (generation === this._generation) this._mayReplace = false;
+            }).catch(() => {});
         }
         const ctx = await this._opening;
         return ctx ?? this.getContext(); // disposed mid-open: open a current one
@@ -216,7 +234,7 @@ export class ContextService implements vscode.Disposable {
     /** Runs a full index against the open store (opening it first; `onOpened`
      *  then runs) and records whether it completed against that store. */
     private async trackIndexRun<T extends IndexingResult>(run: (ctx: OpenContext) => Promise<T>, onOpened?: () => void): Promise<T> {
-        this.closeIfReplaced();
+        this.closeIfReplaced(true);
         this._indexIntent = true;
         this._indexIncomplete = true;
         const ctx = await this.getContext();
@@ -227,13 +245,13 @@ export class ContextService implements vscode.Disposable {
             result = await run(ctx);
         } catch (err) {
             // Closed or replaced under the run: what it threw is that, not a failure.
-            if (!(err instanceof vscode.CancellationError) && (this._context !== ctx || this.closeIfReplaced())) throw new IndexRunInterruptedError();
+            if (!(err instanceof vscode.CancellationError) && (this._context !== ctx || this.closeIfReplaced(true))) throw new IndexRunInterruptedError();
             throw err;
         }
         // Neither always makes the run throw: writes to such a store can fail
         // like embed failures and the run returns. Its result describes a store
         // that is gone, so it didn't complete.
-        if (this._context !== ctx || this.closeIfReplaced()) throw new IndexRunInterruptedError();
+        if (this._context !== ctx || this.closeIfReplaced(true)) throw new IndexRunInterruptedError();
         this._indexIncomplete = false;
         this._lastIndexedFiles = ctx.getStatus().indexedFiles;
         // Partial failures aren't thrown — record them so the health panel shows why.
@@ -270,8 +288,8 @@ export class ContextService implements vscode.Disposable {
      *  reopen, which callers must not mistake for an interruption. */
     public async indexDirectory(dirPath: string, onProgress?: (stage: string, current: number, total: number) => void, token?: vscode.CancellationToken, onReopened?: () => void): Promise<IndexingResult> {
         try {
-            this.lastOpened = undefined; // this run is asked for
             await this.setIndexWorkspaceRoot(dirPath);
+            this._mayReplace = true;
             // A new root starts with no index history of its own.
             this._indexIntent = false;
             this._indexIncomplete = false;
@@ -362,6 +380,11 @@ export class ContextService implements vscode.Disposable {
     public async getStatus(): Promise<ContextStatus> {
         const ctx = await this.getContext();
         const inner = ctx.getStatus();
+        let reason = this._keywordReason, kept = this._keptIndex;
+        if (reason?.kind === "rebuilt" && readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() }))?.run) {
+            reason = { ...reason, building: true };
+            kept = undefined; // not what it will be
+        }
         return {
             indexedFiles: inner.indexedFiles,
             totalChunks: inner.totalChunks,
@@ -373,8 +396,8 @@ export class ContextService implements vscode.Disposable {
             ...(inner.degradedReason ? { degradedReason: inner.degradedReason } : {}),
             ...(inner.degradedKind ? { degradedKind: inner.degradedKind } : {}),
             // The core only knows that keyword search was asked for; say why.
-            ...(this._keywordReason ? { degradedReason: describeKeywordSearch(this._keywordReason, this._keptIndex), keywordReason: this._keywordReason } : {}),
-            ...(this._keptIndex ? { keptIndex: this._keptIndex } : {}),
+            ...(reason ? { degradedReason: describeKeywordSearch(reason, kept), keywordReason: reason } : {}),
+            ...(kept ? { keptIndex: kept } : {}),
         };
     }
 
@@ -470,7 +493,7 @@ export class ContextService implements vscode.Disposable {
             if (root === mainRoot) {
                 ctx = await this.searchable();
             } else {
-                ctx = this._multiContexts.get(root) ?? (await openIndex(await this.getConfigForPath(root))).ctx;
+                ctx = this._multiContexts.get(root) ?? (await openIndex(await this.getConfigForPath(root), true)).ctx;
                 if (!this._multiContexts.has(root)) { this._multiContexts.set(root, ctx); await ctx.incrementalIndex(); }
             }
             const name = path.basename(root);
@@ -622,23 +645,19 @@ export class ContextService implements vscode.Disposable {
         if (value && indexed) { this._indexIntent = true; this._lastIndexedFiles = indexed; }
         // The key decides between keyword-only and semantic search, so an open
         // context is stale either way — from the command or the settings panel.
-        // Watch whenever autoIndex is on, not only if a watcher was running:
-        // one whose store failed to open at startup never started.
-        const autoIndex = vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true);
-        const watching = autoIndex || this._watcher !== null || this._startingWatch !== null;
-        const closing = this.dispose();
         // Saving a key asks for semantic search, whoever built the index last.
-        if (value) this.lastOpened = undefined;
-        await closing;
-        if (watching) await this.startWatching().catch(() => {});
+        if (value) this._mayReplace = true;
+        await this.dispose();
         // The store reopens empty in the new mode (or behind, if it was kept);
         // the watcher only picks up files as they change.
-        let rebuild = false;
-        if (value) {
-            try { rebuild = this.needsRebuild((await this.getStatus()).indexedFiles); } catch { /* the index run will report it */ }
-        }
+        let rebuild = false, semantic = false;
+        try {
+            const status = await this.getStatus();
+            rebuild = Boolean(value) && this.needsRebuild(status.indexedFiles);
+            semantic = !status.keywordReason;
+        } catch { /* the index run will report it */ }
         this._onEmbeddingKeyChanged.fire({ hasKey: Boolean(value), rebuild });
-        return rebuild;
+        return rebuild && semantic;
     }
 
     /** Files in the open store's index, or undefined when no store is open.
@@ -786,15 +805,23 @@ export class ContextService implements vscode.Disposable {
 
     // --- An index that another process rebuilt ---
     // `oce index` in a terminal can put another index in the place of the one
-    // this window uses. The window goes on with that one. If it is for other
-    // settings, clearing it would undo what was just asked for, may have to be
-    // paid for again, and the two processes could go on like that. So then it is
-    // left alone, until the user asks for a run, saves an embedding key or
-    // changes the settings.
+    // this window uses. The window goes on with that one, once it is finished.
+    // If it is for other settings, clearing it would undo what was just asked
+    // for, may have to be paid for again, and the two processes could go on like
+    // that. So only the user replaces it: with an index run, a new embedding key
+    // or other embedding settings. All else, such as a search, a saved file or
+    // the run at startup, leaves it alone and uses keywords beside it. So does
+    // what the user asked for while the other process is still at work.
+
+    /** The user has asked for an index with this window's settings, and the next
+     *  one to be opened may replace what is there. */
+    private _mayReplace = false;
+    /** The open index was closed for one that another process has finished. */
+    private _movedOver = false;
 
     /** The index in the folder as this window last found or made it, and the
-     *  embedding settings of then. `others`: it is another process's. VS Code
-     *  keeps this for the folder, because a reload must not clear such an index
+     *  embedding settings of then. `others`: it is not for these. VS Code keeps
+     *  this for the folder, because a reload must not clear such an index
      *  either. */
     private get lastOpened(): LastOpened | undefined {
         return this.workspaceState?.get<LastOpened>(LAST_OPENED_KEY);
@@ -804,16 +831,20 @@ export class ContextService implements vscode.Disposable {
     }
 
     private noteOpened({ workspaceRoot, embedding }: OpenContextConfig, others: boolean): void {
-        this.lastOpened = { root: workspaceRoot, settings: settingsOf(embedding), builtAs: builtAs(readStoreIdentity(storeDirOf({ workspaceRoot }))), others };
+        const { provider, model } = embedding;
+        this.lastOpened = { root: workspaceRoot, provider, model, builtAs: builtAs(readStoreIdentity(storeDirOf({ workspaceRoot }))), others };
     }
 
-    /** Whether another process has replaced the index that this window had
-     *  there with the same settings. */
+    /** Whether the index in the folder is one that only the user replaces. */
     private isOthersIndex(embedding: EmbeddingConfig, workspaceRoot: string): boolean {
         const last = this.lastOpened;
-        if (last?.root !== workspaceRoot || last.settings !== settingsOf(embedding)) return false;
         const index = readStoreIdentity(storeDirOf({ workspaceRoot }));
-        return !!index && (last.others || this.isNew(index));
+        if (!index) return false;
+        if (last?.root !== workspaceRoot) return isInTheWay(index.run);
+        // Other settings ask for another index, unless one of the two is now what
+        // built this one: the other may be the user's next step.
+        const chosen = (["provider", "model"] as const).filter(k => embedding[k] !== last[k]);
+        return chosen.length ? chosen.some(k => embedding[k] === index[k]) : last.others || this.isNew(index);
     }
 
     private isNew(index: StoreIdentity): boolean {
@@ -821,24 +852,26 @@ export class ContextService implements vscode.Disposable {
     }
 
     /** Closes the open index if another process has rebuilt it, or the one it
-     *  stands beside, so that getContext opens the new one. The watcher goes on. */
-    private closeIfReplaced(): boolean {
+     *  stands beside, so that getContext opens the new one. The watcher goes on.
+     *  Until the new one is finished, the open one has more answers. But an index
+     *  run can't go on in a file that is gone (`forRun`). */
+    private closeIfReplaced(forRun = false): boolean {
         const ctx = this._context;
         if (!ctx) return false;
         try {
+            const store = ctx.getStore();
             // One that can't be read yet is only just being made: look again next time.
-            const replaced = ctx.getStore().wasReplaced() && readStoreIdentity(ctx.getStorePath()) !== null;
-            // While the main one is empty, the keywords beside it answer more.
-            const main = !replaced && isBeside(ctx) ? readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() })) : null;
-            if (!replaced && !(main?.populated && this.isNew(main))) return false;
+            const next = store.wasReplaced() ? readStoreIdentity(ctx.getStorePath()) : null;
+            const replaced = next && (forRun || !ctx.getChunkCount() || (next.populated && !store.isReplacementUnfinished()));
+            const main = isBeside(ctx) ? readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() })) : null;
+            if (!replaced && !(main?.populated && !main.run && this.isNew(main))) return false;
         } catch {
             return false; // a broken store is for the next search to report
         }
         if (this.lastOpened) this.lastOpened = { ...this.lastOpened, others: true };
+        this._movedOver = !forRun;
         this._generation++;
         this.closeContext();
-        // A watcher that is still starting gives up when it sees the new generation.
-        if (this._startingWatch && !this._watcher) void this.startWatching().catch(() => {});
         return true;
     }
 
@@ -862,12 +895,11 @@ export class ContextService implements vscode.Disposable {
      *  check loads the model. A reopened store checks anew. */
     private _providerCheck: { key: string; reason: Promise<KeywordReason | undefined> } | undefined;
 
-    /** Why search runs on keywords, if it does. `asked`: not because the index
-     *  is another process's, which the user has asked to replace. */
-    private async findKeywordReason(embedding: EmbeddingConfig, workspaceRoot: string, asked: boolean): Promise<KeywordReason | undefined> {
+    /** Why search runs on keywords, if it does. */
+    private async findKeywordReason(embedding: EmbeddingConfig, workspaceRoot: string): Promise<KeywordReason | undefined> {
         const missing = await this.findMissing(embedding, workspaceRoot);
         if (missing) return missing;
-        if (!asked && this.isOthersIndex(embedding, workspaceRoot) && !(await opensUnchanged({ workspaceRoot, embedding }))) return { kind: "rebuilt" };
+        if (!this._mayReplace && this.isOthersIndex(embedding, workspaceRoot) && !(await opensUnchanged({ workspaceRoot, embedding }))) return { kind: "rebuilt" };
         return this.keepsKeywordIndex(workspaceRoot) ? { kind: "not-built" } : undefined;
     }
 
@@ -898,21 +930,25 @@ export class ContextService implements vscode.Disposable {
         return apiKey || embeddingEnvKey(provider) ? undefined : { kind: "no-key", provider };
     }
 
-    /** Before an index run: closes the open index and returns true if the run
-     *  belongs to another one. That is the one another process has built, or a
-     *  semantic one in place of a keyword one: Ollama has been started since, a
-     *  key was saved in another window, or only the run was missing. `asked`:
-     *  the user asked for the run, so an index left alone can go. */
+    /** Before an index run: closes the open index if the run belongs to another
+     *  one, and returns false if it does not. That is the one another process has
+     *  built, or a semantic one in place of a keyword one: Ollama has been started
+     *  since, a key was saved in another window, or only the run was missing.
+     *  `asked`: the user asked for the run, so an index left alone can go. */
     public async closeForSemanticRun(asked = true): Promise<boolean> {
-        if (this.closeIfReplaced()) return true;
+        if (asked) this._mayReplace = true;
+        if (!this._context || this.closeIfReplaced(true)) return true;
         const kind = this._keywordReason?.kind;
-        if (!this._context || !kind || kind.startsWith("local")) return false;
-        this._providerCheck = undefined;
-        this._indexIntent = true;
-        if ((await this.resolveConfig(this.requireWorkspaceRoot(), asked)).keywordReason) return false;
-        if (asked) this.lastOpened = undefined;
-        await this.dispose();
-        return true;
+        if (kind && !kind.startsWith("local")) {
+            this._providerCheck = undefined;
+            this._indexIntent = true;
+            if (!(await this.resolveConfig(this.requireWorkspaceRoot())).keywordReason) {
+                await this.dispose();
+                return true;
+            }
+        }
+        this._mayReplace = false;
+        return false;
     }
 
     private embeddingSettings(): EmbeddingConfig {
@@ -923,13 +959,13 @@ export class ContextService implements vscode.Disposable {
         return embeddingConfigFor(provider, resolveEmbeddingModel(cfg, provider));
     }
 
-    private async resolveConfig(workspaceRoot: string, asked = false): Promise<{ config: OpenContextConfig; keywordReason?: KeywordReason }> {
+    private async resolveConfig(workspaceRoot: string): Promise<{ config: OpenContextConfig; keywordReason?: KeywordReason }> {
         const cfg = vscode.workspace.getConfiguration("openContext");
         const embedding: EmbeddingConfig = { ...this.embeddingSettings(), apiKey: await this.getEmbeddingApiKey() };
         // A provider that can't embed would fail every index and search. Use
         // keyword search (BM25) instead, as the CLI does; "fallback" never wipes
         // an index that was built with vectors.
-        const keywordReason = await this.findKeywordReason(embedding, workspaceRoot, asked);
+        const keywordReason = await this.findKeywordReason(embedding, workspaceRoot);
 
         const config: OpenContextConfig = {
             workspaceRoot,
@@ -1009,15 +1045,11 @@ export class ContextService implements vscode.Disposable {
     }
 }
 
-interface LastOpened { root: string; settings: string; builtAs?: string; others: boolean }
+interface LastOpened { root: string; provider: string; model: string; builtAs?: string; others: boolean }
 
 /** What tells one index from another: not whether it has files in it yet. */
 function builtAs(index: StoreIdentity | null): string | undefined {
     return index?.hasVectors ? `${index.provider}:${index.model}:${index.dimension}` : index?.keywordOnly;
-}
-
-function settingsOf({ provider, model }: EmbeddingConfig): string {
-    return `${provider}:${model}`;
 }
 
 /** Whether this is the keyword index beside the folder's own, which was left alone (see openIndex). */

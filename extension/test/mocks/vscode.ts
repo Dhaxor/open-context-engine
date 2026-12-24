@@ -12,7 +12,7 @@ export class WorkspaceEdit {
   replace(uri: Uri, range: Range, text: string) { this.ops.push({ type: "replace", uri, range, text }); }
   deleteFile(uri: Uri, options?: any) { this.ops.push({ type: "deleteFile", uri, options }); }
 }
-export class EventEmitter<T> { listeners: ((v: T) => void)[] = []; event = (fn: (v: T) => void) => { this.listeners.push(fn); return { dispose() {} }; }; fire(v: T) { this.listeners.forEach(fn => fn(v)); } }
+export class EventEmitter<T> { listeners: ((v: T) => void)[] = []; event = (fn: (v: T) => void) => { this.listeners.push(fn); return { dispose() {} }; }; fire(v: T) { this.listeners.forEach(fn => fn(v)); } dispose() { this.listeners = []; } }
 export class CancellationError extends Error {}
 export class TreeItem { constructor(public label: string, public collapsibleState?: number) {} }
 export enum TreeItemCollapsibleState { None = 0 }

@@ -11,7 +11,10 @@ let semanticIndexOnDisk = false;
 let indexIsEmpty = false;
 /** An index that lacks the code between functions. */
 let madeByOlderVersion = false;
-vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1, ran = false; const run = async () => { indexedFiles = 1; ran = true; return { indexedFiles: 1, totalChunks: 2 }; }; const ctx = { config, incrementalIndex: vi.fn(run), indexWorkspace: vi.fn(run), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main", wasReplaced: () => false, areChunksCurrent: () => !madeByOlderVersion }), getChunkCount: () => indexedFiles * 2, getIndexHealth: () => ({ state: indexedFiles ? "ready" : "empty", failedFiles: 0, ran }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), addFiles: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 1 })), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
+/** Another process is building the index in the folder with other settings. */
+let busy = false;
+vi.mock("../../../src/core/license", async (original) => ({ ...(await original<object>()), isEntitled: () => true }));
+vi.mock("../../../src/core/context", () => ({ OpenContext: { create: vi.fn(async (config) => { if (busy && !config.storePath) throw Object.assign(new Error("being built"), { name: "IndexBusyError" }); if (semanticIndexOnDisk && config.keywordOnly === "fallback" && !config.storePath && !config.readOnly) throw Object.assign(new Error("refused"), { name: "KeywordFallbackRefusedError" }); let indexedFiles = indexIsEmpty ? 0 : 1, ran = false; const run = async () => { indexedFiles = 1; ran = true; return { indexedFiles: 1, totalChunks: 2 }; }; const ctx = { config, incrementalIndex: vi.fn(run), indexWorkspace: vi.fn(run), getStatus: () => ({ indexedFiles, totalChunks: 2, provider: config.embedding.provider, model: config.embedding.model, lastSynced: "now", ...(config.keywordOnly ? { searchMode: "keyword-only", degradedKind: "keyword_only", degradedReason: "core's words" } : { searchMode: "hybrid" }) }), getStorePath: () => config.storePath ?? path.join(config.workspaceRoot, ".open-context"), getStore: () => ({ getMetaValue: () => "main", wasReplaced: () => false, areChunksCurrent: () => !madeByOlderVersion }), getChunkCount: () => indexedFiles * 2, getIndexHealth: () => ({ state: indexedFiles ? "ready" : "empty", failedFiles: 0, ran }), getWorkspaceRoot: () => config.workspaceRoot, search: vi.fn(async () => "answer"), searchRaw: vi.fn(async () => []), searchDebug: vi.fn(async () => ({})), addFiles: vi.fn(async () => ({ indexedFiles: 1, totalChunks: 1 })), checkFreshness: vi.fn(async () => ({ stale: false })), listFiles: vi.fn(async () => []), close: vi.fn() }; created.push(ctx); return ctx; }) } }));
 vi.mock("../../../src/core/file-watcher", () => ({ FileWatcher: class { constructor(public ctx: any, public config: any) {} start = vi.fn(async () => {}); stop = vi.fn(async () => {}); } }));
 vi.mock("../../../src/core/file-filter", () => ({ FileFilter: class { constructor(public max: number) {} collectStats = vi.fn(async () => ({ includedFiles: 1 })); } }));
 // The real check imports @huggingface/transformers, which this repository has as
@@ -25,7 +28,7 @@ import { checkLocalEmbeddings, checkOllama } from "./open-index";
 
 function extCtx() { const memory = () => { const state = new Map<string, any>(); return { get: (k: string) => state.get(k), update: async (k: string, v: any) => v === undefined ? state.delete(k) : state.set(k, v) }; }; const secrets = new Map<string, string>(); return { subscriptions: [], globalState: memory(), workspaceState: memory(), secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => secrets.set(k, v), delete: async (k: string) => secrets.delete(k) } } as any; }
 
-beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexIsEmpty = false; madeByOlderVersion = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
+beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexIsEmpty = false; madeByOlderVersion = false; busy = false; vi.stubEnv("VOYAGE_API_KEY", ""); vi.stubEnv("OPENAI_API_KEY", ""); vi.mocked(checkLocalEmbeddings).mockResolvedValue(undefined); vi.mocked(checkOllama).mockReset().mockResolvedValue(undefined); vscode.workspace._config = new Map([["embedding.provider", "local"], ["embedding.model", "all-MiniLM-L6-v2"], ["search.topK", 7]]); await ContextService.getInstance().dispose(); });
 
 describe("ContextService", () => {
   it("builds workspace config from VS Code settings and secret storage", async () => {
@@ -282,7 +285,7 @@ describe("an index that another process has rebuilt", () => {
   };
   const refused = "The index was rebuilt by another process, such as oce index. Nothing was written. Restart this one to use the new index.";
   /** From now on this store is not the one on disk. */
-  const replace = (ctx: any) => { ctx.getStore = () => ({ getMetaValue: () => "main", wasReplaced: () => true }); };
+  const replace = (ctx: any) => { ctx.getStore = () => ({ getMetaValue: () => "main", wasReplaced: () => true, isReplacementUnfinished: () => false }); };
 
   it.each(["throws", "returns failed files"])("runs again on the new one when a run %s", async how => {
     const { svc } = await start();
@@ -303,7 +306,7 @@ describe("an index that another process has rebuilt", () => {
   });
 
   it("is looked for before a search and before a run", async () => {
-    const { svc } = await start();
+    const { svc } = await start([["indexOnStartup", false]]);
     replace(created[0]);
     await svc.searchRaw("a");
     expect(created[0].searchRaw).not.toHaveBeenCalled();
@@ -319,7 +322,9 @@ describe("an index that another process has rebuilt", () => {
     const { svc, root } = await start([["indexOnStartup", false]]);
     fs.rmSync(path.join(root, ".open-context"), { recursive: true });
     const words = new SqliteStore(path.join(root, ".open-context"), 8, { keywordOnly: "explicit" });
-    await words.initialize(); words.close();
+    await words.initialize();
+    words.add({ id: "a", path: "a.ts", startLine: 1, endLine: 1, contents: "const a = 1" } as any);
+    words.close();
     replace(created[0]);
     if (noticed) {
       await svc.searchRaw("a");
@@ -348,6 +353,37 @@ describe("an index that another process has rebuilt", () => {
     await expect(watcher.ctx.addFiles(change)).rejects.toThrow("disk full");
     expect(created[1].addFiles).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("an index that another process is building with other settings", () => {
+  it("does not promise semantic search for a key that is saved meanwhile", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    vscode.workspace._config = new Map<string, any>([]);
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
+    await semanticIndex(root, "ollama:nomic-embed-text", 768);
+    busy = true;
+    expect(await svc.setEmbeddingApiKey("pa-test")).toBe(false);
+    expect(await svc.getStatus()).toMatchObject({ searchMode: "keyword-only", keywordReason: { kind: "rebuilt" }, keptIndex: { builtWith: "ollama:nomic-embed-text" } });
+    await vi.waitFor(() => expect((svc as any)._watcher).not.toBeNull());
+    // Nor does anything but the user bring it about later.
+    busy = false;
+    await svc.dispose();
+    await svc.searchRaw("a");
+    expect((await svc.getStatus()).searchMode).toBe("keyword-only");
+    expect(await svc.closeForSemanticRun()).toBe(true);
+    expect((await svc.getStatus()).searchMode).toBe("hybrid");
+  });
+});
+
+it("leaves the index of another folder as it is when it searches there too", async () => {
+  const [mine, other] = ["mine", "other"].map(name => fs.mkdtempSync(path.join(os.tmpdir(), `oce-${name}-`)));
+  vscode.workspace._config = new Map<string, any>([["embedding.provider", "ollama"]]);
+  vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(mine) }];
+  const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
+  await semanticIndex(other, "ollama:another-model", 768);
+  await svc.multiRepoSearch("a", [other]);
+  expect(created.map(ctx => ctx.getStorePath())).toEqual([path.join(other, ".open-context", "keyword")]);
 });
 
 describe("a key belongs to one provider", () => {
