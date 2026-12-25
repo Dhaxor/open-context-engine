@@ -193,3 +193,28 @@ describe("indexing resilience", () => {
     } finally { ctx.close(); }
   });
 });
+
+describe("searching while the embedding provider is down", () => {
+  it("answers from keywords and says why", async () => {
+    const { embedder, behavior } = mockEmbedder();
+    const ctx = await makeContext(embedder);
+    try {
+      await ctx.addFiles([{ path: "auth.txt", contents: "the login handler checks the password" }]);
+      behavior.failWhen = () => true;
+      behavior.failWith = () => new Error("connect ECONNREFUSED 127.0.0.1:11434");
+
+      const output = await ctx.search("login handler");
+      expect(output).toMatch(/^Note: these results match keywords only\..*ECONNREFUSED/);
+      expect(output).toContain("auth.txt");
+      const traced = await ctx.searchTraced("login handler");
+      expect(traced.output).toBe(output);
+      expect(traced.report.keywordOnlyReason).toContain("ECONNREFUSED");
+      await expect(ctx.searchRaw("login handler", 5, { requireVectors: true })).rejects.toThrow("ECONNREFUSED");
+
+      behavior.failWhen = undefined;
+      expect(await ctx.search("login handler")).not.toContain("Note:");
+    } finally {
+      ctx.close();
+    }
+  });
+});

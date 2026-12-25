@@ -71,7 +71,8 @@ export interface SignedPolicyPayload {
 /** Local providers that never send code off the machine. */
 export const LOCAL_EMBEDDING_PROVIDERS = ["ollama", "local"];
 
-const LOCAL_ONLY_PROVIDERS = new Set(LOCAL_EMBEDDING_PROVIDERS);
+/** "none" is keyword search: nothing is embedded, so nothing is sent. */
+const LOCAL_ONLY_PROVIDERS = new Set([...LOCAL_EMBEDDING_PROVIDERS, "none"]);
 
 export function emptyPolicy(): EffectivePolicy {
   return { sources: [], locked: false, warnings: [] };

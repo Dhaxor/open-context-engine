@@ -1,6 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { OpenContext } from "../../../src/core/context";
+import type { OpenContext } from "../../../src/core/context";
 import { AuditLogger, defaultAuditDir } from "../../../src/core/audit";
 import { policyRequiresAudit } from "../../../src/core/policy";
 import { getLicense, isEntitled } from "../../../src/core/license";
@@ -18,9 +18,10 @@ import { SessionRegistry, type BuiltSessionHandle } from "../../../src/trace/reg
 import { WorktreeManager } from "../../../src/trace/worktree";
 import type { TraceSession } from "../../../src/trace/session";
 import { ContextService } from "../services/ContextService";
+import { openIndex } from "../services/open-index";
 import type { EditReviewService, EditScope } from "../services/EditReviewService";
 import { VSCodeEditApplier } from "../services/VSCodeEditApplier";
-import { configuredApprovalMode, readAgentSettings, saveApprovalMode, SetupError, type AgentSettings } from "./agent-settings";
+import { configuredApprovalMode, memoryEnabled, readAgentSettings, saveApprovalMode, SetupError, shellSettings, type AgentSettings } from "./agent-settings";
 import { migrateLegacyChats } from "./legacy-history";
 import type { HistoryRow, HostState, McpStatusRow, MemoryKind, MemoryList, MemoryRow, SessionRow, SetupNeed } from "./protocol";
 
@@ -103,6 +104,7 @@ export class TraceHost implements vscode.Disposable {
     private parallel = false;
     private disposables: vscode.Disposable[] = [];
     private refreshing: Promise<void> | null = null;
+    private refreshAgain = false;
     /** One memory store per repository root, shared by every session in it. */
     private memoryStores = new Map<string, SessionMemory>();
     /** Connected MCP hubs by config digest. A hub stays open while any built
@@ -135,6 +137,9 @@ export class TraceHost implements vscode.Disposable {
             this.disposables.push(extCtx.secrets.onDidChange(() => { this.stateEmitter.fire(); void this.refresh(); }));
         }
         this.disposables.push(
+            ContextService.getInstance().onAddressChosen(() => { this.stateEmitter.fire(); void this.refresh(); }),
+            // What the setup card asks for may have been done in another window.
+            vscode.window.onDidChangeWindowState(({ focused }) => { if (focused && this.setupNeed) void this.refresh(); }),
             vscode.workspace.onDidChangeConfiguration(e => {
                 if (!e.affectsConfiguration("openContext")) return;
                 // The mode is live state, not part of a stack's fingerprint:
@@ -179,6 +184,8 @@ export class TraceHost implements vscode.Disposable {
         const registry = await this.ready();
         const sessionId = id ?? registry.activeId_();
         if (!sessionId) throw new Error("No session.");
+        // The agent's tools read the index as it is; a parallel session fills its own.
+        if (this.builds.get(sessionId)?.primary) await ContextService.getInstance().searchable().catch(() => {});
         await this.rebuildIfStale(sessionId);
         const session = this.session(this.currentId(sessionId));
         if (!session) throw new Error("That session is no longer open.");
@@ -207,6 +214,7 @@ export class TraceHost implements vscode.Disposable {
         const active = this.registry?.activeId_();
         const meta = active ? this.registry?.get(active)?.meta() : undefined;
         const license = svc.getLicenseStatus() as { plan?: string; valid?: boolean };
+        const shell = shellSettings();
         return {
             setup: this.setupNeed,
             provider: meta?.provider ?? provider,
@@ -214,9 +222,9 @@ export class TraceHost implements vscode.Disposable {
             plan: license?.valid ? license.plan ?? "free" : "free",
             ...editorContext(svc.getIndexWorkspaceRoot()),
             parallel: this.parallel,
-            shellEnabled: cfg.get<boolean>("agent.shell.enabled", true),
-            shellSandbox: !cfg.get<boolean>("agent.shell.enabled", true) ? "off"
-                : !cfg.get<boolean>("agent.shell.sandbox", true) ? "none"
+            shellEnabled: shell.enabled,
+            shellSandbox: !shell.enabled ? "off"
+                : !shell.sandbox ? "none"
                 : detectSandboxKind(svc.getIndexWorkspaceRoot()),
             mcp: this.mcpStatus,
         };
@@ -533,7 +541,7 @@ export class TraceHost implements vscode.Disposable {
 
         const registry = new SessionRegistry({
             ...(this.parallel ? { worktrees } : {}),
-            build: spec => this.buildSibling(spec, settings),
+            build: spec => this.buildSibling(spec),
         });
         registry.onChange(() => this.sessionsEmitter.fire());
 
@@ -562,11 +570,10 @@ export class TraceHost implements vscode.Disposable {
     /** A parallel session: its own worktree, its own index of it. */
     private async buildSibling(
         spec: { id: string; workspace: string; branch?: string; title: string },
-        initial: AgentSettings,
     ): Promise<BuiltSessionHandle> {
-        const settings = await readAgentSettings().catch(() => initial);
+        const settings = await readAgentSettings();
         const svc = ContextService.getInstance();
-        const ctx = await OpenContext.create(await svc.getConfigForPath(spec.workspace));
+        const { ctx } = await openIndex(await svc.getConfigForPath(spec.workspace));
         try {
             // The shared embedding cache makes this mostly cache hits: a fresh
             // worktree is the same files the main index already embedded.
@@ -615,6 +622,7 @@ export class TraceHost implements vscode.Disposable {
         if (settings.routing.enabled && (settings.provider === "openai" || settings.provider === "anthropic")) {
             router = new ModelRouter(defaultRoutingConfig(settings.provider, {
                 apiKey: settings.apiKey,
+                baseUrl: settings.baseUrl,
                 standardModel: settings.model,
                 fastModel: settings.routing.fastModel || undefined,
                 reasoningModel: settings.routing.reasoningModel || undefined,
@@ -660,7 +668,7 @@ export class TraceHost implements vscode.Disposable {
             delegate: true,
             env: true,
             traced: true,
-            agent: settings.limits,
+            agent: { ...settings.limits, changeModelHint: "To use another, run \"Open Context Settings\" or set openContext.llm.model." },
             onEdit: edit => this.review.record(edit, scope),
             onPolicyBlock: (_cap, reason) => warnOnce(`Workspace policy: ${reason}.`),
             ...(input.extraTools ? { extraTools: input.extraTools } : {}),
@@ -746,8 +754,9 @@ export class TraceHost implements vscode.Disposable {
     private async rebuildIfStale(id: string): Promise<void> {
         const built = this.builds.get(id);
         if (!built || built.session.isRunning()) return;
-        let settings: AgentSettings;
-        try { settings = await readAgentSettings(); } catch { return; }
+        // Throws when a provider without a key was picked: going on would send
+        // the turn to the provider the user just left.
+        const settings = await readAgentSettings();
         const svc = ContextService.getInstance();
         const s = built.stamp;
         const stale = s.fingerprint !== settings.fingerprint
@@ -760,15 +769,21 @@ export class TraceHost implements vscode.Disposable {
     /** Settings changed: rebuild idle sessions now; a running one is rebuilt
      *  before its next turn (sessionForTurn checks). */
     private async refresh(): Promise<void> {
+        // One setup is several changes. The last can come while the one before
+        // is being looked at, and the setup card would go on without it.
+        this.refreshAgain = true;
         if (this.refreshing) return this.refreshing;
         this.refreshing = (async () => {
             try {
-                if (!this.registry) {
-                    // A key just saved may clear the setup gate.
-                    if (this.setupNeed) await this.ready().catch(() => {});
-                    return;
+                while (this.refreshAgain) {
+                    this.refreshAgain = false;
+                    if (this.registry) {
+                        for (const id of [...this.builds.keys()]) await this.rebuildIfStale(id).catch(() => {});
+                    } else if (this.setupNeed) {
+                        // A key just saved may clear the setup gate.
+                        await this.ready().catch(() => {});
+                    }
                 }
-                for (const id of [...this.builds.keys()]) await this.rebuildIfStale(id).catch(() => {});
             } finally {
                 this.refreshing = null;
             }
@@ -835,10 +850,6 @@ function shellSandboxKind(settings: AgentSettings, workspace: string): SandboxKi
 
 function detectSandboxKind(workspace: string): SandboxKind {
     try { return detectSandbox(workspace || process.cwd()).kind; } catch { return "none"; }
-}
-
-function memoryEnabled(): boolean {
-    return vscode.workspace.getConfiguration("openContext").get<boolean>("agent.memory.enabled", true);
 }
 
 function memoryKind(kind: string): MemoryKind {

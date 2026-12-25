@@ -17,6 +17,9 @@ export interface ToolCall {
   id: string;
   name: string;
   arguments: Record<string, any>;
+  /** Opaque token some providers attach to a call and require back with it
+   *  (Gemini's thoughtSignature). Saved with the conversation, never shown. */
+  signature?: string;
 }
 
 export interface AgentMessage {
@@ -108,7 +111,11 @@ export interface AgentConfig {
   baseUrl?: string;
   systemPrompt?: string;
   maxSteps?: number;
+  /** Output cap per model call. Default: defaultMaxTokens(model). */
   maxTokens?: number;
+  /** How to pick another model on this surface, one sentence. Shown when the
+   *  provider no longer serves the configured one. */
+  changeModelHint?: string;
   tools: ToolDefinition[];
   historyTokenBudget?: number;
   maxToolResultChars?: number;

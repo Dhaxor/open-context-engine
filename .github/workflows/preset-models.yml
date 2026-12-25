@@ -1,0 +1,29 @@
+# Weekly: do the model ids we ship as defaults still exist? Providers retire them
+# a few times a year, and a retired default breaks the first run of every new
+# user. Reads public pages only, so it needs no key and no secret.
+#
+# Its own workflow rather than a nightly job, so a red mark here means exactly
+# one thing.
+
+name: Preset models
+
+on:
+  schedule:
+    - cron: "41 4 * * 1" # Mondays 04:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Default model ids still exist
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+      # No npm ci: the script loads the preset tables straight from the source.
+      - run: node scripts/check-preset-models.mjs

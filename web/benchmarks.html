@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <style>
   .bench { border-collapse: collapse; width: 100%; font-size: 14px; }
   .bench th, .bench td { padding: 8px 10px; border-bottom: 1px solid var(--line, #1d2430); text-align: left; }
@@ -87,49 +87,7 @@
   </section>
 
   <section class="wrap" style="padding-top: 8px;">
-    <h2>Open Context Engine's own gold set (44 cases)</h2>
-    <div class="table-wrap">
-    <table class="bench">
-      <thead><tr><th>configuration</th><th>mode</th><th>cases</th><th class="num">recall@10</th><th class="num">MRR</th><th class="num">nDCG@10</th><th class="num">hit-rate</th><th class="num">ctx-recall</th><th class="num">latency</th><th class="dim">measured</th></tr></thead>
-      <tr>
-        <td class="lbl">keyword-only (BM25)</td>
-        <td>keyword-only</td>
-        <td>44</td>
-        <td class="num">0.886</td>
-        <td class="num">0.676</td>
-        <td class="num">0.716</td>
-        <td class="num">0.909</td>
-        <td class="num">0.864</td>
-        <td class="num">8&#8239;ms</td>
-        <td class="dim">2026-10-26</td>
-      </tr>
-      <tr>
-        <td class="lbl">hybrid — voyage-code-3, equal-weight fusion</td>
-        <td>hybrid</td>
-        <td>44</td>
-        <td class="num">0.943</td>
-        <td class="num">0.759</td>
-        <td class="num">0.792</td>
-        <td class="num">0.955</td>
-        <td class="num">0.932</td>
-        <td class="num">268&#8239;ms</td>
-        <td class="dim">2026-10-26</td>
-      </tr>
-      <tr>
-        <td class="lbl">hybrid — local MiniLM, adaptive fusion</td>
-        <td>hybrid</td>
-        <td>44</td>
-        <td class="num">0.932</td>
-        <td class="num">0.690</td>
-        <td class="num">0.738</td>
-        <td class="num">0.955</td>
-        <td class="num">0.909</td>
-        <td class="num">38&#8239;ms</td>
-        <td class="dim">2026-10-27</td>
-      </tr>
-    </table>
-    </div>
-    <h2>Flask 3.1.2 — a codebase OCE had never seen (27 cases)</h2>
+    <h2>Flask 3.1.2 (Python)</h2>
     <div class="table-wrap">
     <table class="bench">
       <thead><tr><th>configuration</th><th>mode</th><th>cases</th><th class="num">recall@10</th><th class="num">MRR</th><th class="num">nDCG@10</th><th class="num">hit-rate</th><th class="num">ctx-recall</th><th class="num">latency</th><th class="dim">measured</th></tr></thead>
@@ -137,13 +95,13 @@
         <td class="lbl">keyword-only (BM25)</td>
         <td>keyword-only</td>
         <td>27</td>
-        <td class="num">0.926</td>
-        <td class="num">0.605</td>
-        <td class="num">0.685</td>
-        <td class="num">0.926</td>
-        <td class="num">0.926</td>
-        <td class="num">6&#8239;ms</td>
-        <td class="dim">2026-10-25</td>
+        <td class="num">0.963</td>
+        <td class="num">0.901</td>
+        <td class="num">0.917</td>
+        <td class="num">0.963</td>
+        <td class="num">0.963</td>
+        <td class="num">11&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
       </tr>
       <tr>
         <td class="lbl">hybrid — voyage-code-3, equal-weight fusion</td>
@@ -161,19 +119,79 @@
         <td class="lbl">hybrid — local MiniLM, adaptive fusion</td>
         <td>hybrid</td>
         <td>27</td>
-        <td class="num">0.963</td>
-        <td class="num">0.757</td>
-        <td class="num">0.808</td>
-        <td class="num">0.963</td>
-        <td class="num">0.963</td>
-        <td class="num">55&#8239;ms</td>
-        <td class="dim">2026-10-27</td>
+        <td class="num">1.000</td>
+        <td class="num">0.907</td>
+        <td class="num">0.932</td>
+        <td class="num">1.000</td>
+        <td class="num">1.000</td>
+        <td class="num">14&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
+      </tr>
+    </table>
+    </div>
+    <h2>gin 1.10.0 (Go)</h2>
+    <div class="table-wrap">
+    <table class="bench">
+      <thead><tr><th>configuration</th><th>mode</th><th>cases</th><th class="num">recall@10</th><th class="num">MRR</th><th class="num">nDCG@10</th><th class="num">hit-rate</th><th class="num">ctx-recall</th><th class="num">latency</th><th class="dim">measured</th></tr></thead>
+      <tr>
+        <td class="lbl">keyword-only (BM25)</td>
+        <td>keyword-only</td>
+        <td>26</td>
+        <td class="num">0.962</td>
+        <td class="num">0.672</td>
+        <td class="num">0.741</td>
+        <td class="num">0.962</td>
+        <td class="num">0.923</td>
+        <td class="num">6&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
+      </tr>
+      <tr>
+        <td class="lbl">hybrid — local MiniLM, adaptive fusion</td>
+        <td>hybrid</td>
+        <td>26</td>
+        <td class="num">0.962</td>
+        <td class="num">0.697</td>
+        <td class="num">0.762</td>
+        <td class="num">0.962</td>
+        <td class="num">0.962</td>
+        <td class="num">13&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
+      </tr>
+    </table>
+    </div>
+    <h2>Open Context Engine's own code</h2>
+    <div class="table-wrap">
+    <table class="bench">
+      <thead><tr><th>configuration</th><th>mode</th><th>cases</th><th class="num">recall@10</th><th class="num">MRR</th><th class="num">nDCG@10</th><th class="num">hit-rate</th><th class="num">ctx-recall</th><th class="num">latency</th><th class="dim">measured</th></tr></thead>
+      <tr>
+        <td class="lbl">keyword-only (BM25)</td>
+        <td>keyword-only</td>
+        <td>44</td>
+        <td class="num">0.864</td>
+        <td class="num">0.668</td>
+        <td class="num">0.700</td>
+        <td class="num">0.886</td>
+        <td class="num">0.909</td>
+        <td class="num">35&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
+      </tr>
+      <tr>
+        <td class="lbl">hybrid — local MiniLM, adaptive fusion</td>
+        <td>hybrid</td>
+        <td>44</td>
+        <td class="num">0.920</td>
+        <td class="num">0.636</td>
+        <td class="num">0.692</td>
+        <td class="num">0.955</td>
+        <td class="num">0.955</td>
+        <td class="num">57&#8239;ms</td>
+        <td class="dim">2026-12-24</td>
       </tr>
     </table>
     </div>
 
     <h2>How to read this</h2>
-    <p class="note"><strong>keyword-only</strong> runs use BM25 alone (no embedding key, no vectors). <strong>hybrid</strong> fuses BM25 with vector similarity; since Oct 2026 the fusion weights adapt to query shape (definition-shaped queries lean BM25, paraphrases lean semantic) — the voyage rows above predate that change and are kept as the equal-weight reference. <strong>ctx-recall</strong> checks whether the gold file made it into the packed context an LLM actually receives. Gold sets are file-granular: a case passes when the gold file ranks in the top-10 unique files. Flask is an external, never-seen codebase — the honest test of a ranking change.</p>
+    <p class="note"><strong>keyword-only</strong> runs use BM25 alone (no embedding key, no vectors). <strong>hybrid</strong> fuses BM25 with vector similarity; since Oct 2026 the fusion weights adapt to query shape (definition-shaped queries lean BM25, paraphrases lean semantic) — the voyage row predates that change and is kept as the equal-weight reference. <strong>ctx-recall</strong> checks whether the gold file made it into the packed context an LLM actually receives. Gold sets are file-granular: a case passes when the gold file ranks in the top-10 unique files. Flask and gin are pinned releases of other people's code, so those numbers move only when the engine does; the scores on our own code also move as that code changes.</p>
   </section>
 </main>
 
@@ -181,7 +199,7 @@
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

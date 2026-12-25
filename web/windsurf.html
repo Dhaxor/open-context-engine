@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -43,7 +43,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-12-21",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og/windsurf.png",
   "author": {
     "@type": "Organization",
@@ -110,14 +110,14 @@
     <div class="chunk">setup/windsurf <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Windsurf MCP setup for codebase search</h1>
     <p class="sub">Connect Open Context Engine to Devin Local or legacy Windsurf Cascade for code search, symbol lookups and a local repository map.</p>
-    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
     <h2>Windsurf MCP server setup in brief</h2>
     <p>For legacy Windsurf Cascade, run <code>oce mcp install windsurf</code> from your repository. For Devin Local, register the server with the Devin CLI or use its <code>mcp_config.json</code> configuration as shown below. Refresh the MCP list in the client and check <code>index-status</code> to verify the repository is indexed.</p>
     <h2 id="step-1">Install Open Context Engine</h2>
-    <p>Install Node.js 22 or newer, then install the CLI. Choose the instructions for the agent you use in the editor.</p>
+    <p>Install Node.js 22.12 or newer, then install the CLI. Choose the instructions for the agent you use in the editor.</p>
     <pre>npm install -g @dhaxor/open-context
 oce --version</pre>
 
@@ -160,7 +160,7 @@ cd ~/code/web   &amp;&amp; oce mcp install windsurf --name oce-web</pre>
     <ul>
       <li><strong>The server doesn't start</strong> — run <code>oce mcp --workspace /path/to/your/repo</code> in a terminal to see the error Windsurf sees.</li>
       <li><strong><code>oce</code> not found</strong> — re-run with <code>--npx</code> to have the legacy Windsurf installer use <code>npx -y @dhaxor/open-context</code>.</li>
-      <li><strong>Search seems keyword-only</strong> — <code>oce status</code>; then <code>oce setup --embeddings local</code> for in-process semantic search.</li>
+      <li><strong>Search seems keyword-only</strong> — <code>oce status</code>; then <code>npm install -g @huggingface/transformers</code> and <code>oce index</code> for in-process semantic search.</li>
     </ul>
   </section>
 </main>
@@ -169,7 +169,7 @@ cd ~/code/web   &amp;&amp; oce mcp install windsurf --name oce-web</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

@@ -165,9 +165,10 @@
       "id": "vscode-agent-build",
       "query": "constructing the vscode chat agent with routing memory and edit tools from settings",
       "expectedPaths": [
-        "extension/src/services/AgentService.ts"
+        "extension/src/trace/TraceHost.ts",
+        "extension/src/trace/agent-settings.ts"
       ],
-      "notes": "Extension agent wiring."
+      "notes": "Multi-gold: TraceHost.buildStack wires the agent, readAgentSettings supplies the settings. Both were AgentService.ts."
     },
     {
       "id": "vscode-edit-applier",
@@ -181,23 +182,24 @@
       "id": "chat-history-store",
       "query": "persisting chat sessions with titles and message limits in workspace state",
       "expectedPaths": [
-        "extension/src/services/ChatHistoryStore.ts"
+        "src/agent/session-store.ts"
       ],
-      "notes": "Chat history persistence."
+      "notes": "Chat history persistence. The query still describes the old store: sessions are now files on disk, with no message limit."
     },
     {
       "id": "chat-webview-render",
       "query": "rendering streaming markdown chat with a committed prefix and live text tail",
       "expectedPaths": [
-        "extension/src/chat/webview/main.ts"
+        "extension/src/agent-ui/components.tsx",
+        "src/trace/markdown.ts"
       ],
-      "notes": "Streaming-render webview."
+      "notes": "Multi-gold: streaming-render webview + the parser that accepts partial input. The query still describes the old technique (committed prefix, live tail)."
     },
     {
       "id": "chatview-host",
       "query": "webview message handling for chat queries history loading and edit review actions",
       "expectedPaths": [
-        "extension/src/chat/ChatView.ts"
+        "extension/src/trace/TraceBridge.ts"
       ],
       "notes": "Webview host side."
     },
@@ -293,9 +295,9 @@
       "id": "guidelines-loading",
       "query": "loading project guideline markdown files into the agent prompt",
       "expectedPaths": [
-        "src/core/guidelines.ts"
+        "src/agent/project-instructions.ts"
       ],
-      "notes": "Guidelines."
+      "notes": "Project instruction files. core/guidelines.ts parses .context-guidelines, but nothing passes that to the prompt."
     },
     {
       "id": "regex-extraction-fallback",

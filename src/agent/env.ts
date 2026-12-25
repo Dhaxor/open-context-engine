@@ -1,5 +1,6 @@
 import * as os from "os";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
+import { launch } from "../core/program";
 
 /**
  * Environment context block for the system prompt — the harness equivalent of
@@ -26,9 +27,12 @@ export function collectEnvironment(workspaceRoot: string, index?: { chunks: numb
     ...(index ? { index } : {}),
   };
   try {
-    const run = (cmd: string) => execSync(cmd, { cwd: workspaceRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 }).trim();
-    const branch = run("git rev-parse --abbrev-ref HEAD");
-    const dirty = run("git status --porcelain").split("\n").filter(Boolean).length;
+    const run = (...args: string[]) => {
+      const git = launch("git", args);
+      return execFileSync(git.file, git.args, { ...git.options, cwd: workspaceRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2_000 }).trim();
+    };
+    const branch = run("rev-parse", "--abbrev-ref", "HEAD");
+    const dirty = run("status", "--porcelain").split("\n").filter(Boolean).length;
     info.git = { branch, dirtyFiles: dirty };
   } catch {
     // not a git repo / git missing — omit

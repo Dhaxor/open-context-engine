@@ -59,60 +59,116 @@ export function extractEdgesFromSource(filePath: string, contents: string, langu
   }
 }
 
+interface Block {
+  /** Text between the brackets. */
+  body: string;
+  /** Match of what has to follow the closing bracket. */
+  tail: RegExpMatchArray;
+  /** Offset just past the tail, where the search resumes. */
+  end: number;
+}
+
+/**
+ * Reads a bracketed list whose opening bracket a pattern has just matched: the
+ * text up to the next `close`, then `tail` (anchored with `^`).
+ *
+ * As a single regex this is `\{([^}]+)\}tail`, and in a file that repeats the
+ * opening ("import {import {import {...") every repeat scans on to the same
+ * distant, or missing, bracket. That is quadratic: a file at the default 1 MB
+ * size limit took minutes. Every opening before one closing bracket shares that
+ * bracket and what follows it, so both are looked up once and remembered.
+ * Offsets must be passed in ascending order.
+ */
+function blockReader(contents: string, close: string, tail = /^/): (from: number) => Block | null {
+  let at = contents.indexOf(close);
+  let tailAt = -1;
+  let tailMatch: RegExpMatchArray | null = null;
+  return from => {
+    if (at !== -1 && at < from) at = contents.indexOf(close, from);
+    if (at === -1) return null;
+    if (tailAt !== at) {
+      tailAt = at;
+      tailMatch = contents.slice(at + 1).match(tail);
+    }
+    return tailMatch && { body: contents.slice(from, at), tail: tailMatch, end: at + 1 + tailMatch[0].length };
+  };
+}
+
+/** Every non-empty `head ... close` block; `head` ends on the opening bracket. */
+function* matchBlocks(contents: string, head: RegExp, close: string): Generator<{ head: RegExpExecArray; body: string }> {
+  const readBlock = blockReader(contents, close);
+  let match: RegExpExecArray | null;
+  while ((match = head.exec(contents))) {
+    const block = readBlock(head.lastIndex);
+    if (!block?.body) continue;
+    head.lastIndex = block.end;
+    yield { head: match, body: block.body };
+  }
+}
+
+/**
+ * `x as y` -> ["x", "y"]; `x` -> ["x"]. The pattern takes one space before
+ * `as` and leaves the rest to trim(): with `\s+as` a long run of spaces is
+ * rescanned from every space in it.
+ */
+function splitAlias(clause: string): string[] {
+  return clause.trim().split(/\sas\s+/).map(s => s.trim());
+}
+
 function extractTypeScriptEdges(filePath: string, contents: string): ExtractionResult {
   const edges: GraphEdge[] = [];
   const exports: string[] = [];
 
-  // Import extraction
-  const importPatterns = [
-    /import\s+(?:type\s+)?(?:\{([^}]+)\}|(\w+)(?:\s*,\s*\{([^}]+)\})?)\s+from\s+["']([^"']+)["']/g,
+  // Static imports. The first alternative stops at the brace: readNames takes
+  // the names and the `from` clause.
+  const importHead = /import\s+(?:type\s+)?(?:(\w+)\s*,\s*)?\{|import\s+(?:type\s+)?(\w+)\s+from\s+["']([^"']+)["']/g;
+  const readNames = blockReader(contents, "}", /^\s+from\s+["']([^"']+)["']/);
+  let head: RegExpExecArray | null;
+  while ((head = importHead.exec(contents))) {
+    let defaultImport = head[2];
+    let namedImports = "";
+    let specifier = head[3];
+    if (!specifier) {
+      const names = readNames(importHead.lastIndex);
+      if (!names?.body) continue;
+      importHead.lastIndex = names.end;
+      defaultImport = head[1];
+      namedImports = names.body;
+      specifier = names.tail[1];
+    }
+    const targetPath = resolveSpecifier(filePath, specifier);
+    if (!targetPath) continue;
+
+    if (defaultImport) {
+      edges.push({ sourcePath: filePath, sourceSymbol: defaultImport, targetPath, targetSymbol: "default", kind: "imports", confidence: 1.0 });
+    }
+    for (const named of parseNamedImports(namedImports)) {
+      edges.push({ sourcePath: filePath, sourceSymbol: named.local, targetPath, targetSymbol: named.imported, kind: "imports", confidence: 1.0 });
+    }
+  }
+
+  // import("x") and require("x")
+  const callImportPatterns = [
     /import\s*\(\s*["']([^"']+)["']\s*\)/g,
     /require\(\s*["']([^"']+)["']\s*\)/g,
   ];
-
-  for (const pattern of importPatterns) {
+  for (const pattern of callImportPatterns) {
     for (const match of contents.matchAll(pattern)) {
-      if (pattern === importPatterns[0]) {
-        const namedImports = match[1] || match[3] || "";
-        const defaultImport = match[2] || "";
-        const specifier = match[4];
-        const targetPath = resolveSpecifier(filePath, specifier);
-        if (!targetPath) continue;
-
-        if (defaultImport) {
-          edges.push({ sourcePath: filePath, sourceSymbol: defaultImport, targetPath, targetSymbol: "default", kind: "imports", confidence: 1.0 });
-        }
-        for (const named of parseNamedImports(namedImports)) {
-          edges.push({ sourcePath: filePath, sourceSymbol: named.local, targetPath, targetSymbol: named.imported, kind: "imports", confidence: 1.0 });
-        }
-      } else {
-        const specifier = match[1];
-        const targetPath = resolveSpecifier(filePath, specifier);
-        if (targetPath) {
-          edges.push({ sourcePath: filePath, targetPath, kind: "imports", confidence: 0.9 });
-        }
+      const targetPath = resolveSpecifier(filePath, match[1]);
+      if (targetPath) {
+        edges.push({ sourcePath: filePath, targetPath, kind: "imports", confidence: 0.9 });
       }
     }
   }
 
-  // Export extraction
-  const exportPatterns = [
-    /export\s+(?:default\s+)?(?:function|class|const|let|var|interface|type|enum)\s+(\w+)/g,
-    /export\s+\{([^}]+)\}/g,
-  ];
-
-  for (const pattern of exportPatterns) {
-    for (const match of contents.matchAll(pattern)) {
-      if (match[1] && !match[1].includes(",")) {
-        exports.push(match[1]);
-        edges.push({ sourcePath: filePath, sourceSymbol: match[1], targetPath: filePath, targetSymbol: match[1], kind: "exports", confidence: 1.0 });
-      } else if (match[1]) {
-        for (const name of match[1].split(",").map(s => s.trim().split(/\s+as\s+/)[0].trim())) {
-          if (name) {
-            exports.push(name);
-            edges.push({ sourcePath: filePath, sourceSymbol: name, targetPath: filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
-          }
-        }
+  // Export extraction: declarations, then `export { a, b as c }` lists
+  const declared = contents.matchAll(/export\s+(?:default\s+)?(?:function|class|const|let|var|interface|type|enum)\s+(\w+)/g);
+  const listed = matchBlocks(contents, /export\s+\{/g, "}");
+  for (const exported of [...Array.from(declared, m => m[1]), ...Array.from(listed, b => b.body)]) {
+    for (const name of exported.split(",").map(s => splitAlias(s)[0])) {
+      if (name) {
+        exports.push(name);
+        edges.push({ sourcePath: filePath, sourceSymbol: name, targetPath: filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
       }
     }
   }
@@ -137,16 +193,20 @@ function extractTypeScriptEdges(filePath: string, contents: string): ExtractionR
     }
   }
 
-  // Function/method calls (high-confidence: known imports being called)
-  const importedSymbols = new Set(edges.filter(e => e.kind === "imports" && e.sourceSymbol).map(e => e.sourceSymbol!));
+  // Function/method calls (high-confidence: known imports being called). The
+  // first import of a name wins. Indexed by name because a search through the
+  // edges for every call is quadratic in a file with many imports.
+  const importBySymbol = new Map<string, GraphEdge>();
+  for (const edge of edges) {
+    if (edge.kind === "imports" && edge.sourceSymbol && !importBySymbol.has(edge.sourceSymbol)) {
+      importBySymbol.set(edge.sourceSymbol, edge);
+    }
+  }
   const callPattern = /\b([A-Za-z_]\w*)\s*\(/g;
   for (const match of contents.matchAll(callPattern)) {
-    const callee = match[1];
-    if (importedSymbols.has(callee)) {
-      const importEdge = edges.find(e => e.kind === "imports" && e.sourceSymbol === callee);
-      if (importEdge) {
-        edges.push({ sourcePath: filePath, sourceSymbol: undefined, targetPath: importEdge.targetPath, targetSymbol: importEdge.targetSymbol, kind: "calls", confidence: 0.7 });
-      }
+    const importEdge = importBySymbol.get(match[1]);
+    if (importEdge) {
+      edges.push({ sourcePath: filePath, sourceSymbol: undefined, targetPath: importEdge.targetPath, targetSymbol: importEdge.targetSymbol, kind: "calls", confidence: 0.7 });
     }
   }
 
@@ -161,7 +221,7 @@ function extractPythonEdges(filePath: string, contents: string): ExtractionResul
   const fromImport = /from\s+(\.+\w*(?:\.\w+)*)\s+import\s+([^#\n]+)/g;
   for (const match of contents.matchAll(fromImport)) {
     const module = match[1];
-    const names = match[2].split(",").map(s => s.trim().split(/\s+as\s+/)[0].trim());
+    const names = match[2].split(",").map(s => splitAlias(s)[0]);
     const targetPath = resolvePythonModule(filePath, module);
     if (!targetPath) continue;
     for (const name of names) {
@@ -182,16 +242,20 @@ function extractPythonEdges(filePath: string, contents: string): ExtractionResul
   }
 
   // class X(BaseClass)
-  const classPattern = /class\s+(\w+)\s*\(([^)]+)\)/g;
-  for (const match of contents.matchAll(classPattern)) {
-    const className = match[1];
+  for (const { head, body } of matchBlocks(contents, /class\s+(\w+)\s*\(/g, ")")) {
+    const className = head[1];
     exports.push(className);
-    const bases = match[2].split(",").map(s => s.trim().split("[")[0].trim());
+    const bases = body.split(",").map(s => s.trim().split("[")[0].trim());
     for (const base of bases) {
       if (base && base !== "object" && /^[A-Z]/.test(base)) {
         edges.push({ sourcePath: filePath, sourceSymbol: className, targetPath: filePath, targetSymbol: base, kind: "extends", confidence: 0.8 });
       }
     }
+  }
+
+  // class X: and class X():
+  for (const match of contents.matchAll(/^[ \t]*class[ \t]+(\w+)[ \t]*(?:\([ \t]*\)[ \t]*)?:/gm)) {
+    exports.push(match[1]);
   }
 
   // def at module level = export
@@ -208,15 +272,13 @@ function extractGoEdges(filePath: string, contents: string): ExtractionResult {
   const exports: string[] = [];
 
   // import "path" or import alias "path"
-  const importBlock = /import\s*\(([^)]+)\)/gs;
   const singleImport = /import\s+(?:(\w+)\s+)?"([^"]+)"/g;
 
-  for (const block of contents.matchAll(importBlock)) {
-    const lines = block[1].split("\n");
-    for (const line of lines) {
-      const m = line.match(/(?:(\w+)\s+)?"([^"]+)"/);
+  for (const { body } of matchBlocks(contents, /import\s*\(/g, ")")) {
+    for (const line of body.split("\n")) {
+      const m = line.match(/"([^"]+)"/);
       if (m) {
-        const targetPath = m[2];
+        const targetPath = m[1];
         edges.push({ sourcePath: filePath, targetPath, kind: "imports", confidence: 1.0 });
       }
     }
@@ -226,9 +288,18 @@ function extractGoEdges(filePath: string, contents: string): ExtractionResult {
   }
 
   // Exported functions/types (capitalized)
-  const funcPattern = /^func\s+(?:\([^)]+\)\s+)?([A-Z]\w*)/gm;
-  for (const match of contents.matchAll(funcPattern)) {
-    exports.push(match[1]);
+  const funcHead = /^func\s+(?:\(|([A-Z]\w*))/gm;
+  const readReceiver = blockReader(contents, ")", /^\s+([A-Z]\w*)/);
+  let head: RegExpExecArray | null;
+  while ((head = funcHead.exec(contents))) {
+    let name = head[1];
+    if (!name) {
+      const receiver = readReceiver(funcHead.lastIndex);
+      if (!receiver?.body) continue;
+      funcHead.lastIndex = receiver.end;
+      name = receiver.tail[1];
+    }
+    exports.push(name);
   }
 
   const typePattern = /^type\s+([A-Z]\w*)\s+(?:struct|interface)/gm;
@@ -244,10 +315,17 @@ function extractRustEdges(filePath: string, contents: string): ExtractionResult 
   const exports: string[] = [];
 
   // use crate::X or use super::X
-  const usePattern = /use\s+((?:crate|super|self)(?:::\w+)+)(?:::\{([^}]+)\})?/g;
-  for (const match of contents.matchAll(usePattern)) {
-    const basePath = match[1];
-    const names = match[2] ? match[2].split(",").map(s => s.trim()) : [basePath.split("::").pop()!];
+  const useHead = /use\s+((?:crate|super|self)(?:::\w+)+)(::\{)?/g;
+  const readNames = blockReader(contents, "}");
+  let head: RegExpExecArray | null;
+  while ((head = useHead.exec(contents))) {
+    const basePath = head[1];
+    let names = [basePath.split("::").pop()!];
+    const list = head[2] ? readNames(useHead.lastIndex) : null;
+    if (list?.body) {
+      useHead.lastIndex = list.end;
+      names = list.body.split(",").map(s => s.trim());
+    }
     const targetPath = basePath.replace(/::/g, "/");
     for (const name of names) {
       if (name && name !== "self") {
@@ -313,11 +391,20 @@ function extractCSharpEdges(filePath: string, contents: string): ExtractionResul
   }
 
   // class X : Base, IInterface
-  const classPattern = /(?:class|struct|record)\s+(\w+)(?:\s*<[^>]*>)?\s*:\s*([^{]+)/g;
-  for (const match of contents.matchAll(classPattern)) {
-    const className = match[1];
+  const classHead = /(?:class|struct|record)\s+(\w+)\s*(?:<|:\s*([^{]+))/g;
+  const readTypeParams = blockReader(contents, ">", /^\s*:\s*([^{]+)/);
+  let head: RegExpExecArray | null;
+  while ((head = classHead.exec(contents))) {
+    const className = head[1];
+    let baseList = head[2];
+    if (!baseList) {
+      const typeParams = readTypeParams(classHead.lastIndex);
+      if (!typeParams) continue;
+      classHead.lastIndex = typeParams.end;
+      baseList = typeParams.tail[1];
+    }
     exports.push(className);
-    const bases = match[2].split(",").map(s => s.trim().split("<")[0].trim());
+    const bases = baseList.split(",").map(s => s.trim().split("<")[0].trim());
     for (const base of bases) {
       if (!base) continue;
       const kind: EdgeKind = base.startsWith("I") && /^I[A-Z]/.test(base) ? "implements" : "extends";
@@ -349,7 +436,7 @@ function resolvePythonModule(fromPath: string, module: string): string | null {
 function parseNamedImports(str: string): { imported: string; local: string }[] {
   if (!str.trim()) return [];
   return str.split(",").map(s => {
-    const parts = s.trim().split(/\s+as\s+/);
+    const parts = splitAlias(s);
     const imported = parts[0].replace(/^type\s+/, "").trim();
     const local = (parts[1] ?? imported).trim();
     return { imported, local };

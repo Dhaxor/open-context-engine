@@ -1,7 +1,11 @@
+import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { createRequire } from "module";
 import OpenAI from "openai";
+import { ollamaServer } from "./ollama";
 import { EmbeddingConfig } from "./types";
+import { errText } from "./log";
 
 export type EmbeddingInputType = "document" | "query";
 
@@ -11,7 +15,7 @@ export interface EmbeddingProvider {
   getModel(): string;
 }
 
-interface RetryOptions { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; }
+interface RetryOptions { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; giveUp?: (err: unknown) => boolean; }
 const DEFAULT_RETRY: RetryOptions = { maxAttempts: 5, baseDelayMs: 500, maxDelayMs: 15000 };
 const VOYAGE_MAX_BATCH_CHARS = 100_000;
 /** Hard ceiling on any single embedding HTTP round-trip — a hung socket must
@@ -41,7 +45,7 @@ async function retry<T>(label: string, fn: () => Promise<T>, opts: RetryOptions 
     catch (err: any) {
       lastErr = err;
       const status: number | undefined = err?.status ?? err?.response?.status;
-      const retryable = status === undefined || shouldRetryStatus(status);
+      const retryable = (status === undefined || shouldRetryStatus(status)) && !opts.giveUp?.(err);
       if (!retryable || attempt === opts.maxAttempts) break;
       const jitter = Math.random() * 0.3 + 0.85;
       let delay = Math.min(opts.maxDelayMs, opts.baseDelayMs * Math.pow(2, attempt - 1)) * jitter;
@@ -197,17 +201,25 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
   getModel(): string { return this.model; }
 }
 
+/** Nothing listens at the address. fetch() hides the reason in `cause`. */
+function isRefused(err: any): boolean {
+  return (err?.cause?.code ?? err?.code) === "ECONNREFUSED";
+}
+
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private baseUrl: string; private model: string; private dimension: number; private batchSize: number;
 
   constructor(config: EmbeddingConfig) {
-    this.baseUrl = (config.baseUrl || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, "");
+    this.baseUrl = ollamaServer(config.baseUrl);
     this.model = config.model || "nomic-embed-text";
-    this.dimension = config.dimension || 768;
+    this.dimension = config.dimension ?? 768;
     this.batchSize = config.batchSize || 64;
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], inputType: EmbeddingInputType = "document"): Promise<number[][]> {
+    // An index run can wait for Ollama to restart. A search has its keyword
+    // results ready, so it should not wait for a server that is not running.
+    const retries = inputType === "query" ? { ...DEFAULT_RETRY, giveUp: isRefused } : DEFAULT_RETRY;
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += this.batchSize) {
       const batch = texts.slice(i, i + this.batchSize);
@@ -215,9 +227,14 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         `${this.baseUrl}/api/embed`,
         {},
         { model: this.model, input: batch },
-      ));
+      ), retries).catch(err => {
+        if (isRefused(err)) throw new Error(`Ollama is not running at ${this.baseUrl}`, { cause: err });
+        if (err instanceof HTTPError && err.status === 404 && /model/i.test(err.message)) throw new Error(`Ollama does not have the model ${this.model}. Run "ollama pull ${this.model}"`, { cause: err });
+        throw err;
+      });
       if (!Array.isArray(json.embeddings)) throw new Error("Ollama: unexpected response shape (missing embeddings[])");
       out.push(...json.embeddings);
+      if (!this.dimension) this.dimension = out[0]?.length ?? 0;
     }
     return out;
   }
@@ -239,16 +256,81 @@ export function __setTransformersLoaderForTests(loader: (() => Promise<any>) | n
   transformersLoader = loader ?? (() => import(TRANSFORMERS_PKG));
 }
 
+/** Seam so tests can run with and without the optional dependency. */
+let installedForTests: boolean | null = null;
+export function __setTransformersInstalledForTests(installed: boolean | null): void {
+  installedForTests = installed;
+}
+
+/** Whether the optional package resolves from where this code runs, which is
+ *  what loading it will do. Resolution only: loading takes a second. */
+export function localEmbeddingsInstalled(): boolean {
+  if (installedForTests !== null) return installedForTests;
+  try { createRequire(__filename).resolve(TRANSFORMERS_PKG); return true; } catch { return false; }
+}
+
+/**
+ * The commands that put @huggingface/transformers where this copy of oce can
+ * resolve it, and that run oce afterwards. Node looks in the node_modules
+ * folders above this file, so the answer depends on how oce was installed, not
+ * on where the user is.
+ */
+export function transformersInstall(packageRoot = path.resolve(__dirname, "..", "..")): { command: string; oce: string } {
+  const at = packageRoot.lastIndexOf(path.join("node_modules", "@dhaxor", "open-context"));
+  // Not installed from npm: a checkout, or the VS Code extension's bundle.
+  if (at < 0) return { command: `npm install ${TRANSFORMERS_PKG}`, oce: "oce" };
+  const root = path.resolve(packageRoot.slice(0, at));
+  // npx, bunx and pnpm dlx keep the packages of each command line in a folder of
+  // their own, so nothing installed later reaches this one. A global install lasts.
+  if (/[\\/](?:_npx|bunx-[^\\/]+|dlx)[\\/]/.test(root + path.sep)) return { command: `npm install -g @dhaxor/open-context ${TRANSFORMERS_PKG}`, oce: "oce" };
+  // pnpm 11 does the same with each global package, in its store. A comma puts
+  // two together. PowerShell needs the quotes.
+  if (/[\\/]links[\\/]@dhaxor[\\/]open-context[\\/]/.test(root)) return { command: `pnpm add -g "@dhaxor/open-context,${TRANSFORMERS_PKG}"`, oce: "oce" };
+  // pnpm keeps packages in node_modules/.pnpm of a project or of its global
+  // folder, and what npm installs elsewhere cannot be reached from there.
+  const pnpm = /^(.*?)[\\/](?:node_modules[\\/])?\.pnpm(?:[\\/]|$)/.exec(root)?.[1];
+  if (pnpm) {
+    if (/[\\/]global[\\/]\d+$/.test(pnpm)) return { command: `pnpm add -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+    return { command: pnpm === process.cwd() ? `pnpm add ${TRANSFORMERS_PKG}` : `pnpm add --dir "${pnpm}" ${TRANSFORMERS_PKG}`, oce: "pnpm exec oce" };
+  }
+  if (/[\\/]\.bun[\\/]install[\\/]global$/.test(root)) return { command: `bun add -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+  if (/[\\/]yarn[\\/](data[\\/])?global$/i.test(root)) return { command: `yarn global add ${TRANSFORMERS_PKG}`, oce: "oce" };
+  // A project has a package.json beside node_modules; npm's global folder has none.
+  if (!fs.existsSync(path.join(root, "package.json"))) return { command: `npm install -g ${TRANSFORMERS_PKG}`, oce: "oce" };
+  const here = root === process.cwd();
+  const has = (lock: string) => fs.existsSync(path.join(root, lock));
+  if (has("bun.lock") || has("bun.lockb")) return { command: `bun add ${here ? "" : `--cwd "${root}" `}${TRANSFORMERS_PKG}`, oce: "npx oce" };
+  if (has("yarn.lock")) return { command: `yarn ${here ? "" : `--cwd "${root}" `}add ${TRANSFORMERS_PKG}`, oce: "npx oce" };
+  return { command: `npm install ${here ? "" : `--prefix "${root}" `}${TRANSFORMERS_PKG}`, oce: "npx oce" };
+}
+
+/** Room the package takes with its dependencies. onnxruntime-node adds CUDA
+ *  libraries on x64 Linux. Measured with version 4.3.1. */
+export function transformersInstallSize(): string {
+  return process.platform === "linux" && process.arch === "x64" ? "740 MB" : "500 MB";
+}
+
+/** How to go from keyword search to semantic search, as one sentence. */
+export function semanticSearchHint(): string {
+  const { command, oce } = transformersInstall();
+  if (localEmbeddingsInstalled()) return `Semantic search is installed. To use it here, run '${oce} index'.`;
+  return `To add semantic search (a ${transformersInstallSize()} install), run '${command}', then '${oce} index'.`;
+}
+
 /** Shared entry to the optional @huggingface/transformers module (embeddings
  *  AND the local reranker use it) with one actionable error message. */
 export async function loadTransformersModule(feature: string): Promise<any> {
   try {
     return await transformersLoader();
-  } catch {
+  } catch (err) {
+    if (localEmbeddingsInstalled()) {
+      // Telling someone to install what they already have sends them in circles.
+      throw new Error(`${feature} could not load '@huggingface/transformers': ${errText(err)}. Reinstall it with: ${transformersInstall().command}`);
+    }
     throw new Error(
       `${feature} needs the optional dependency '@huggingface/transformers'. ` +
-      "Install it with: npm install @huggingface/transformers " +
-      "(first run downloads the model to " + localModelCacheDir() + ", offline afterwards).",
+      `Install it with: ${transformersInstall().command} ` +
+      `(about ${transformersInstallSize()}; the first run downloads the model to ${localModelCacheDir()}, offline afterwards).`,
     );
   }
 }
@@ -263,7 +345,7 @@ export function localModelCacheDir(): string {
  * The model downloads once into localModelCacheDir() and runs offline after
  * that — "no code leaves your machine" with no Ollama install required.
  *
- * The dependency is an optional peer (~ tens of MB with onnxruntime), so it is
+ * The dependency is an optional peer (hundreds of MB with onnxruntime), so it is
  * imported lazily and a missing install produces one actionable error instead
  * of a resolve crash at require time.
  */
@@ -275,23 +357,14 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
 
   constructor(config: EmbeddingConfig) {
     this.model = config.model || "Xenova/all-MiniLM-L6-v2";
-    this.dimension = config.dimension || 384;
+    this.dimension = config.dimension ?? 384;
     this.batchSize = config.batchSize || 16;
   }
 
   private getPipe(): Promise<any> {
     if (!this.pipePromise) {
       this.pipePromise = (async () => {
-        let transformers: any;
-        try {
-          transformers = await transformersLoader();
-        } catch {
-          throw new Error(
-            "Local embeddings need the optional dependency '@huggingface/transformers'. " +
-            "Install it with: npm install @huggingface/transformers " +
-            "(first run downloads the model to " + localModelCacheDir() + ", offline afterwards).",
-          );
-        }
+        const transformers = await loadTransformersModule("The local embedding provider");
         if (transformers.env) transformers.env.cacheDir = localModelCacheDir();
         // q8 quantization: ~4x smaller download, near-identical retrieval quality.
         try {
@@ -322,6 +395,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
       const res = await pipe(batch, { pooling: "mean", normalize: true });
       const vectors: number[][] = typeof res.tolist === "function" ? res.tolist() : res;
       out.push(...vectors);
+      if (!this.dimension) this.dimension = out[0]?.length ?? 0;
     }
     return out;
   }
@@ -342,6 +416,15 @@ export class NullEmbeddingProvider implements EmbeddingProvider {
   }
   getDimension(): number { return this.config.dimension; }
   getModel(): string { return "none"; }
+}
+
+/** Fails when the provider does not work, or not at the size the index gets. */
+export async function testEmbedding(embedder: EmbeddingProvider): Promise<void> {
+  // As a query, which does not wait for an Ollama that is not running.
+  const [vector] = await embedder.embed(["open context"], "query");
+  if (vector?.length !== embedder.getDimension()) {
+    throw new Error(`${embedder.getModel()} returned ${vector?.length ?? 0} numbers per text where ${embedder.getDimension()} were expected.`);
+  }
 }
 
 export function createEmbeddingProvider(config: EmbeddingConfig): EmbeddingProvider {

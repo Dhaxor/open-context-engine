@@ -19,17 +19,26 @@ export function tsSpec(): LanguageGraphSpec {
           visitTsDynamicImportLike(node, ctx);
           if (ctx.anyImports) visitTsCall(node, ctx);
           return;
+        case "assignment_expression":
+          if (fieldText(node, "left") === "module.exports") pushDefaultExport(ctx, node.childForFieldName("right"));
+          return;
       }
     },
   };
 }
 
 function visitTsImport(node: TsNode, ctx: Ctx): void {
-  const source = node.childForFieldName("source");
+  const required = findChild(node, "import_require_clause"); // import x = require("./m")
+  const source = (required ?? node).childForFieldName("source");
   const specifierRaw = source ? stringNodeText(source) : null;
   if (!specifierRaw) return;
   const targetPath = resolveRelative(ctx.filePath, specifierRaw);
   if (!targetPath) return; // bare imports (e.g. "react") are dropped by current semantics
+  if (required) {
+    const name = findChild(required, "identifier")?.text;
+    if (name) pushImport(ctx, targetPath, { sourceSymbol: name });
+    return;
+  }
 
   // Detect top-level "type" / "typeof" tokens BEFORE the import_clause —
   // these mark the WHOLE statement as type-only.
@@ -41,7 +50,7 @@ function visitTsImport(node: TsNode, ctx: Ctx): void {
   }
 
   // Side-effect import: `import './x'` — no import_clause.
-  const clause = node.childForFieldName("source") ? findChild(node, "import_clause") : null;
+  const clause = findChild(node, "import_clause");
   if (!clause) {
     pushImport(ctx, targetPath, { confidence: 0.9 });
     return;
@@ -65,10 +74,6 @@ function visitTsImport(node: TsNode, ctx: Ctx): void {
       // * as ns
       const id = child.namedChildren.find((c) => c && c.type === "identifier");
       if (id) pushImport(ctx, targetPath, { sourceSymbol: id.text, isTypeOnly: stmtTypeOnly });
-    } else if (child.type === "import_require_clause") {
-      // import X = require('m')
-      const name = child.namedChildren.find((c) => c && c.type === "identifier")?.text;
-      if (name) pushImport(ctx, targetPath, { sourceSymbol: name });
     }
   }
 }
@@ -111,14 +116,18 @@ function visitTsExport(node: TsNode, ctx: Ctx): void {
     return;
   }
 
+  if (node.children.some((c) => c && c.type === "default")) {
+    pushDefaultExport(ctx, node.childForFieldName("declaration") ?? node.childForFieldName("value"));
+  }
+
   // Local exports — `export const X = ...`, `export function f(){}`, etc.
   for (const child of node.namedChildren) {
     if (!child) continue;
     if (child.type === "export_clause") {
       for (const spec of child.namedChildren) {
         if (!spec || spec.type !== "export_specifier") continue;
-        const name = fieldText(spec, "alias") ?? fieldText(spec, "name");
-        if (name) pushExport(ctx, name);
+        const name = fieldText(spec, "name");
+        if (name) pushExport(ctx, fieldText(spec, "alias") ?? name, name);
       }
       continue;
     }
@@ -134,6 +143,12 @@ function visitTsExport(node: TsNode, ctx: Ctx): void {
     const name = fieldText(child, "name");
     if (name) pushExport(ctx, name);
   }
+}
+
+/** Which of a file's names `import x from "./file"` gets. */
+function pushDefaultExport(ctx: Ctx, what: TsNode | null): void {
+  const name = what?.type === "identifier" ? what.text : what && fieldText(what, "name");
+  if (name) ctx.edges.push({ sourcePath: ctx.filePath, sourceSymbol: "default", targetPath: ctx.filePath, targetSymbol: name, kind: "exports", confidence: 1.0 });
 }
 
 function visitTsClass(node: TsNode, ctx: Ctx): void {
@@ -175,7 +190,19 @@ function visitTsDynamicImportLike(node: TsNode, ctx: Ctx): void {
   if (!specifierRaw) return;
   const targetPath = resolveRelative(ctx.filePath, specifierRaw);
   if (!targetPath) return;
+  // const b = require("./b"), const { a, c: d } = await import("./b")
+  const holder = node.parent?.type === "await_expression" ? node.parent.parent : node.parent;
+  const names = holder?.type === "variable_declarator" ? holder.childForFieldName("name") : null;
+  if (names?.type === "identifier") return pushImport(ctx, targetPath, { sourceSymbol: names.text, confidence: 0.9 });
+  // const c = require("./b").c
+  const taken = holder?.type === "member_expression" && holder.parent?.type === "variable_declarator" ? holder.parent.childForFieldName("name") : null;
+  if (taken?.type === "identifier") return pushImport(ctx, targetPath, { sourceSymbol: taken.text, targetSymbol: fieldText(holder!, "property"), confidence: 0.9 });
   pushImport(ctx, targetPath, { confidence: 0.7 });
+  if (names?.type !== "object_pattern") return;
+  for (const part of names.namedChildren) {
+    const name = part?.type === "shorthand_property_identifier_pattern" ? part.text : part?.type === "pair_pattern" ? fieldText(part, "key") : undefined;
+    if (part && name) pushImport(ctx, targetPath, { sourceSymbol: fieldText(part, "value") ?? name, targetSymbol: name, confidence: 0.9 });
+  }
 }
 
 function visitTsCall(node: TsNode, ctx: Ctx): void {

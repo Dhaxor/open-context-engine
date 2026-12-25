@@ -113,6 +113,9 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
     if (SECRETISH_ENV.test(k) && !ENV_ALLOW_DESPITE_MATCH.has(k)) continue;
     out[k] = v;
   }
+  // cmd.exe would run a git.exe lying in the repository when the user approved
+  // "git status". With this set it runs the one on PATH.
+  if (process.platform === "win32") out.NoDefaultCurrentDirectoryInExePath = "1";
   return out;
 }
 

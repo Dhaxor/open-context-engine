@@ -117,3 +117,56 @@ describe("keyword-only mode (sqlite-vec unavailable)", () => {
     }
   });
 });
+
+describe("an index whose files an older version cut, which left code out", () => {
+  const source = "export function first() { return 1; }\nexport const secondThing = () => {\n  return 2;\n};\n";
+  const asOld = (ctx: OpenContext) => (ctx.getStore() as any).db.exec("DELETE FROM chunks WHERE symbol_name = 'secondThing'; DELETE FROM meta WHERE key = 'chunk_version'");
+  const names = (ctx: OpenContext) => ["first", "secondThing"].filter(n => ctx.findSymbolDefinitions(n).length);
+
+  it("is read again once by an incremental run when that embeds nothing", async () => {
+    const ctx = await makeContext(explodingEmbedder().embedder, true);
+    try {
+      fs.writeFileSync(path.join(dir, "a.ts"), source);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual([]);
+      asOld(ctx);
+      expect(names(ctx)).toEqual(["first"]);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);
+      expect(names(ctx)).toEqual(["first", "secondThing"]);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual([]);
+    } finally { ctx.close(); }
+  });
+
+  it("waits for a full run when every file would be embedded again", async () => {
+    let embedded = 0;
+    const ctx = await makeContext({ embed: async texts => { embedded += texts.length; return texts.map(() => [1, 0, 0, 0]); }, getDimension: () => DIM, getModel: () => "mock" }, false);
+    try {
+      fs.writeFileSync(path.join(dir, "a.ts"), source);
+      await ctx.incrementalIndex();
+      asOld(ctx);
+      embedded = 0;
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual([]);
+      expect([embedded, names(ctx), ctx.getStore().areChunksCurrent()]).toEqual([0, ["first"], false]);
+      await ctx.indexWorkspace();
+      expect([names(ctx), ctx.getStore().areChunksCurrent()]).toEqual([["first", "secondThing"], true]);
+    } finally { ctx.close(); }
+  });
+
+  it.each([["with", false], ["without", true]])("is read again for the files that a server of 0.9.0 has stored since, %s embeddings", async (_, keywordOnly) => {
+    const embedded: string[] = [];
+    const ctx = await makeContext({ embed: async texts => { embedded.push(...texts); return texts.map(() => [1, 0, 0, 0]); }, getDimension: () => DIM, getModel: () => "mock" }, keywordOnly);
+    try {
+      fs.writeFileSync(path.join(dir, "a.ts"), source);
+      fs.writeFileSync(path.join(dir, "b.ts"), "export function other() { return 3; }\n");
+      await ctx.incrementalIndex();
+      // 0.9.0 writes the id of a chunk as its hash. It has no edge for many a file.
+      (ctx.getStore() as any).db.exec("DELETE FROM chunks WHERE symbol_name = 'secondThing'; UPDATE chunks SET hash = id WHERE path = 'a.ts'; DELETE FROM graph_edges WHERE source_path = 'a.ts'");
+      expect(names(ctx)).toEqual(["first"]);
+      embedded.length = 0;
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual(["a.ts"]);
+      expect(names(ctx)).toEqual(["first", "secondThing"]);
+      expect(embedded.some(t => t.includes("other"))).toBe(false);
+      expect((await ctx.incrementalIndex()).newlyIndexed).toEqual([]);
+    } finally { ctx.close(); }
+  });
+});

@@ -14,6 +14,7 @@
  */
 
 import { execFile } from "child_process";
+import { launch } from "../core/program";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -62,7 +63,10 @@ export class WorktreeManager {
   private exec: NonNullable<WorktreeManagerOptions["exec"]>;
 
   constructor(private opts: WorktreeManagerOptions) {
-    this.exec = opts.exec ?? ((args, cwd) => run("git", args, { cwd, maxBuffer: 8 * 1024 * 1024 }));
+    this.exec = opts.exec ?? (async (args, cwd) => {
+      const git = launch("git", args);
+      return run(git.file, git.args, { ...git.options, cwd, maxBuffer: 8 * 1024 * 1024 });
+    });
   }
 
   get baseDir(): string {

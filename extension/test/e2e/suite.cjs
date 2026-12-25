@@ -150,7 +150,12 @@ exports.run = async function run() {
     diagnostics.set(uri, [problem]);
     try {
       const fix = await waitFor("the Fix with agent code action", async () => {
-        const all = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, range);
+        // VS Code cancels this request when the set of code action providers
+        // changes while it runs, and opening a .ts file is what starts the
+        // built-in TypeScript extension, which registers several. A cancelled
+        // request says nothing about our action: ask again.
+        const all = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", uri, range)
+          .then(actions => actions, err => { if (err && err.name === "Canceled") return []; throw err; });
         return (all || []).find(a => a.title === "Fix with Open Context agent");
       }, 15_000);
       const done = turnsEnded();

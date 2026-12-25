@@ -12,8 +12,12 @@ export class WorkspaceEdit {
   replace(uri: Uri, range: Range, text: string) { this.ops.push({ type: "replace", uri, range, text }); }
   deleteFile(uri: Uri, options?: any) { this.ops.push({ type: "deleteFile", uri, options }); }
 }
-export class EventEmitter<T> { listeners: ((v: T) => void)[] = []; event = (fn: (v: T) => void) => { this.listeners.push(fn); return { dispose() {} }; }; fire(v: T) { this.listeners.forEach(fn => fn(v)); } }
+export class EventEmitter<T> { listeners: ((v: T) => void)[] = []; event = (fn: (v: T) => void) => { this.listeners.push(fn); return { dispose() {} }; }; fire(v: T) { this.listeners.forEach(fn => fn(v)); } dispose() { this.listeners = []; } }
 export class CancellationError extends Error {}
+export class TreeItem { constructor(public label: string, public collapsibleState?: number) {} }
+export enum TreeItemCollapsibleState { None = 0 }
+export enum StatusBarAlignment { Left = 1, Right = 2 }
+export enum ProgressLocation { Window = 10, Notification = 15 }
 export enum ConfigurationTarget { Global = 1, Workspace = 2 }
 export const workspace: any = {
   workspaceFolders: [], textDocuments: [], visibleTextEditors: [],
@@ -52,7 +56,12 @@ export const window: any = {
   _messages: [] as { level: string; message: string; actions: string[] }[], _pick: undefined as string | undefined,
   showWarningMessage: async (message: string, ...actions: any[]) => { window._messages.push({ level: "warn", message, actions: actions.filter(a => typeof a === "string") }); return window._pick; },
   showInformationMessage: async (message: string, ...actions: any[]) => { window._messages.push({ level: "info", message, actions: actions.filter(a => typeof a === "string") }); return window._pick; },
+  withProgress: async (_options: any, task: (...args: any[]) => any) => task({ report() {} }, { isCancellationRequested: false }),
   state: { focused: true },
+  _stateListeners: [] as ((s: { focused: boolean }) => void)[],
+  onDidChangeWindowState: (fn: (s: { focused: boolean }) => void) => { window._stateListeners.push(fn); return { dispose() {} }; },
+  /** Test helper: the user goes to this window, or leaves it. */
+  _focus: (focused: boolean) => { window.state.focused = focused; for (const fn of window._stateListeners) fn({ focused }); },
   onDidChangeActiveTextEditor: () => ({ dispose() {} }),
   onDidChangeTextEditorSelection: () => ({ dispose() {} }),
 };

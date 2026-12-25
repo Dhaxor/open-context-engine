@@ -4,6 +4,7 @@ import * as path from "path";
 import { Worker } from "worker_threads";
 import { File, Chunk } from "./types";
 import { GraphEdge } from "./code-graph";
+import { v8FlagsAllowed } from "./ast-graph-shared";
 
 /**
  * Pool of worker threads for the CPU-bound half of indexing (tree-sitter
@@ -65,7 +66,7 @@ export class ChunkWorkerPool {
     const script = ChunkWorkerPool.workerScriptPath();
     for (let i = 0; i < size; i++) {
       const w = new Worker(script, {
-        workerData: { maxChunkChars: opts.maxChunkChars, chunkSize: opts.chunkSize, chunkOverlap: opts.chunkOverlap },
+        workerData: { maxChunkChars: opts.maxChunkChars, chunkSize: opts.chunkSize, chunkOverlap: opts.chunkOverlap, allowV8Flags: v8FlagsAllowed() },
       });
       w.unref(); // never keep the process alive on our account
       w.on("message", (msg: { id: number; ok: boolean; chunks?: Chunk[]; edges?: GraphEdge[]; error?: string }) => {

@@ -1,10 +1,5 @@
+import { CHAT_MODELS } from "./chat-models";
 import { esc } from "./webview/render";
-
-export const MODELS: Record<string, string[]> = {
-  openai: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5-codex", "gpt-5.3-codex", "gpt-5.1-codex-max", "gpt-5", "gpt-4.1"],
-  anthropic: ["claude-opus-4-7", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-6", "claude-sonnet-4-5"],
-  google: ["gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-2.5-pro", "gemini-2.5-flash"],
-};
 
 export interface ModelKeysFormOptions {
   $: (id: string) => HTMLElement | null;
@@ -63,7 +58,7 @@ export function wireModelKeysForm(opts: ModelKeysFormOptions): ModelKeysFormCont
 
   function rebuildModels() {
     if (!modelSel || uiProvider === "custom") return;
-    modelSel.innerHTML = (MODELS[uiProvider] || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    modelSel.innerHTML = (CHAT_MODELS[uiProvider] || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
   }
 
   function updateKeyStatus() {
@@ -146,10 +141,10 @@ export function wireModelKeysForm(opts: ModelKeysFormOptions): ModelKeysFormCont
     }
     // Only when it changed: writing it anyway would pin llm.model in the
     // user's settings on a save that was only meant to store a key.
-    if (uiProvider !== savedProvider || model !== savedModel) {
-      opts.post({ type: "setLLMSelection", provider: uiProvider, model });
-    }
-    if (isCustom) opts.post({ type: "setLLMBaseUrl", baseUrl: baseUrl?.value.trim() || "" });
+    const selection = uiProvider !== savedProvider || model !== savedModel ? { provider: uiProvider, model } : {};
+    // The address goes with it: on its own it would be the old provider's.
+    const address = isCustom ? { baseUrl: baseUrl!.value.trim() } : {};
+    if (Object.keys({ ...selection, ...address }).length) opts.post({ type: "setLLMSelection", ...selection, ...address });
     if (apiKey?.value) {
       opts.post({ type: "saveLLMKey", provider: uiProvider, apiKey: apiKey.value });
       apiKey.value = "";

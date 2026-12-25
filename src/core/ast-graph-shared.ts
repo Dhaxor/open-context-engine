@@ -16,6 +16,7 @@
  */
 import * as fs from "fs";
 import * as path from "path";
+import { setFlagsFromString } from "v8";
 import { createRequire } from "module";
 import { createLogger, errText } from "./log";
 
@@ -52,6 +53,88 @@ export function languageForPath(filePath: string): string | null {
   return EXTENSION_MAP[path.extname(filePath).toLowerCase()] ?? null;
 }
 
+/** V8's optimizing compiler is kept away from grammars with a function bigger
+ *  than this. The lexers in use are either under 52 KB, which it handles in
+ *  well under a second, or over 80 KB, which take it seconds to minutes. */
+const MAX_OPTIMIZED_FUNCTION_BYTES = 64 * 1024;
+
+let ownsProcess = false;
+
+/**
+ * Let this module change V8 flags, to keep V8's optimizing compiler away from
+ * grammars with a huge lexer.
+ *
+ * Some grammars (TypeScript, TSX, JavaScript, C++, Ruby, Kotlin, Swift) have
+ * their lexer in one enormous WASM function. A few lines of source make it hot,
+ * and V8 then optimizes it in the background. For TypeScript that takes seconds
+ * of CPU on Node 22 and 1.3 GB of memory on Node 24. For Swift it takes a minute
+ * on Node 22, and Node 24 runs out of memory and dies. The compile cannot be
+ * interrupted, so the process cannot exit until it ends.
+ *
+ * V8 flags apply to the whole process, so only a program that owns its process
+ * may call this. The library must not, and neither may the VS Code extension,
+ * which shares its process with other extensions.
+ */
+export function allowV8Flags(): void { ownsProcess = true; }
+
+/** Whether allowV8Flags() was called. Worker threads load this module afresh
+ *  and need to be told. */
+export function v8FlagsAllowed(): boolean { return ownsProcess; }
+
+/** Size of the largest function in a WASM binary. */
+export function largestFunctionBytes(wasm: Uint8Array): number {
+  const CODE_SECTION = 10;
+  let at = 8; // past the magic number and version
+  const readSize = (): number => { // unsigned LEB128
+    let value = 0, scale = 1, byte: number;
+    do {
+      byte = wasm[at++];
+      value += (byte & 0x7f) * scale;
+      scale *= 128;
+    } while (byte & 0x80);
+    return value;
+  };
+  while (at < wasm.length) {
+    const section = wasm[at++];
+    const size = readSize();
+    if (section !== CODE_SECTION) { at += size; continue; }
+    let largest = 0;
+    for (let left = readSize(); left > 0 && at < wasm.length; left--) {
+      const body = readSize();
+      largest = Math.max(largest, body);
+      at += body;
+    }
+    return largest;
+  }
+  return 0;
+}
+
+/** The import in `f<typeof import("./b")>()`. The TypeScript grammar takes the
+ *  `<` for "less than" there and loses what stands below. */
+const IMPORTED_TYPE = /\bimport(?<=<\s*(?:typeof\s+)?import)\((?:"[^"\n]*"|'[^'\n]*')\)(?=[\s.\w]*>\s*\()/g;
+
+let optimizerOff: Promise<void> | null = null;
+
+/** Compile WASM with the baseline compiler only from now on. Code that already
+ *  exists stays eligible for the optimizing compiler. */
+async function turnOptimizerOff(mod: typeof import("web-tree-sitter")): Promise<void> {
+  // The tree-sitter runtime takes much of the parse time and is cheap to
+  // optimize. Node 24 settles for each function, on its first call, whether it
+  // may be optimized later, so make those calls before the flags change.
+  const json = await loadLanguage("json");
+  if (json) {
+    const parser = new mod.Parser();
+    parser.setLanguage(json);
+    parser.parse("[1]")?.delete();
+    parser.delete();
+  }
+  // Both flags are needed, in this order: with tier-up but without dynamic
+  // tiering V8 optimizes every function at once. `--liftoff-only` stands for
+  // the same two, but V8 only expands it at startup and Node 24 ignores it here.
+  setFlagsFromString("--no-wasm-tier-up");
+  setFlagsFromString("--no-wasm-dynamic-tiering");
+}
+
 let parserInit: Promise<void> | null = null;
 let parserModule: typeof import("web-tree-sitter") | null = null;
 const langCache: Map<string, Promise<TsLanguage | null>> = new Map();
@@ -77,6 +160,7 @@ export async function loadLanguage(name: string): Promise<TsLanguage | null> {
         const mod = await ensureParserInit();
         const wasmPath = resolveGrammarWasm(name);
         const bytes = await fs.promises.readFile(wasmPath);
+        if (ownsProcess && largestFunctionBytes(bytes) > MAX_OPTIMIZED_FUNCTION_BYTES) await (optimizerOff ??= turnOptimizerOff(mod));
         return await mod.Language.load(bytes);
       } catch (err) {
         astLog.debug(`failed to load grammar '${name}'`, { error: errText(err) });
@@ -130,7 +214,7 @@ export class ParserPool {
     parser.setLanguage(lang);
     let tree: TsTree | null;
     try {
-      tree = parser.parse(contents);
+      tree = parser.parse(contents.replace(IMPORTED_TYPE, found => "x".repeat(found.length)));
     } catch (err) {
       astLog.debug(`parse error on ${filePath}`, { error: errText(err) });
       return null;

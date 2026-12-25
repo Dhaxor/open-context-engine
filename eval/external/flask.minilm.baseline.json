@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-10-27T22:21:03.575Z",
+  "generatedAt": "2026-12-24T21:49:56.191Z",
   "k": 10,
   "caseCount": 27,
   "aggregate": {
     "cases": 27,
-    "recallAtK": 0.9629629629629629,
-    "mrr": 0.757201646090535,
-    "ndcgAtK": 0.8080382177654836,
-    "hitRate": 0.9629629629629629,
-    "contextRecall": 0.9629629629629629,
-    "contextHitRate": 0.9629629629629629
+    "recallAtK": 1,
+    "mrr": 0.9074074074074074,
+    "ndcgAtK": 0.9316536580687885,
+    "hitRate": 1,
+    "contextRecall": 1,
+    "contextHitRate": 1
   },
   "results": [
     {
@@ -19,26 +19,26 @@
         "src/flask/app.py"
       ],
       "retrievedFiles": [
+        "src/flask/app.py",
         "src/flask/cli.py",
         "src/flask/sansio/app.py",
-        "tests/test_basic.py",
-        "src/flask/app.py",
+        "src/flask/testing.py",
         "src/flask/__main__.py",
+        "tests/test_basic.py",
         "docs/patterns/appdispatch.rst",
+        "src/flask/json/provider.py",
         "examples/tutorial/flaskr/__init__.py",
-        "docs/lifecycle.rst",
-        "docs/shell.rst",
-        "docs/design.rst"
+        "docs/lifecycle.rst"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.25,
-        "ndcg": 0.43067655807339306,
+        "reciprocalRank": 1,
+        "ndcg": 1,
         "hit": true,
-        "firstHitRank": 4,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 737
+      "elapsedMs": 31
     },
     {
       "id": "blueprint-class",
@@ -49,14 +49,14 @@
       "retrievedFiles": [
         "src/flask/sansio/blueprints.py",
         "src/flask/blueprints.py",
-        "tests/test_cli.py",
-        "src/flask/cli.py",
-        "tests/test_blueprints.py",
-        "docs/blueprints.rst",
         "src/flask/sansio/app.py",
+        "src/flask/sansio/scaffold.py",
+        "tests/test_cli.py",
+        "tests/test_blueprints.py",
+        "src/flask/cli.py",
+        "docs/blueprints.rst",
         "docs/tutorial/views.rst",
-        "docs/cli.rst",
-        "tests/test_async.py"
+        "docs/cli.rst"
       ],
       "metrics": {
         "recall": 1,
@@ -66,7 +66,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 39
+      "elapsedMs": 13
     },
     {
       "id": "blueprint-sansio-base",
@@ -77,14 +77,14 @@
       "retrievedFiles": [
         "src/flask/sansio/blueprints.py",
         "src/flask/blueprints.py",
+        "src/flask/logging.py",
+        "src/flask/sansio/app.py",
         "docs/blueprints.rst",
         "tests/test_async.py",
         "tests/test_views.py",
         "docs/extensiondev.rst",
         "tests/test_blueprints.py",
-        "docs/tutorial/views.rst",
-        "docs/patterns/appdispatch.rst",
-        "docs/design.rst"
+        "docs/tutorial/views.rst"
       ],
       "metrics": {
         "recall": 1,
@@ -94,7 +94,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 30
+      "elapsedMs": 12
     },
     {
       "id": "config-class",
@@ -110,7 +110,8 @@
         "src/flask/wrappers.py",
         "docs/tutorial/factory.rst",
         "src/flask/sansio/app.py",
-        "src/flask/sansio/blueprints.py"
+        "src/flask/cli.py",
+        "src/flask/app.py"
       ],
       "metrics": {
         "recall": 1,
@@ -120,7 +121,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 17
     },
     {
       "id": "app-context",
@@ -129,26 +130,26 @@
         "src/flask/ctx.py"
       ],
       "retrievedFiles": [
-        "src/flask/app.py",
         "src/flask/ctx.py",
+        "src/flask/app.py",
+        "src/flask/sansio/app.py",
         "tests/test_appctx.py",
         "docs/reqcontext.rst",
         "docs/appcontext.rst",
         "src/flask/cli.py",
-        "src/flask/sansio/app.py",
         "docs/quickstart.rst",
-        "tests/test_reqctx.py",
-        "src/flask/testing.py"
+        "src/flask/sansio/scaffold.py",
+        "tests/test_reqctx.py"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.5,
-        "ndcg": 0.6309297535714575,
+        "reciprocalRank": 1,
+        "ndcg": 1,
         "hit": true,
-        "firstHitRank": 2,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 28
+      "elapsedMs": 11
     },
     {
       "id": "after-this-request",
@@ -158,13 +159,13 @@
       ],
       "retrievedFiles": [
         "src/flask/ctx.py",
+        "src/flask/sansio/scaffold.py",
         "tests/test_basic.py",
         "src/flask/sansio/app.py",
         "CHANGES.rst",
         "docs/patterns/requestchecksum.rst",
-        "docs/quickstart.rst",
         "docs/patterns/deferredcallbacks.rst",
-        "src/flask/sansio/scaffold.py",
+        "docs/quickstart.rst",
         "docs/reqcontext.rst",
         "src/flask/sessions.py"
       ],
@@ -176,7 +177,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 35
+      "elapsedMs": 17
     },
     {
       "id": "secure-cookie-session",
@@ -189,7 +190,11 @@
         "tests/test_reqctx.py",
         "tests/test_testing.py",
         "tests/test_basic.py",
-        "docs/config.rst"
+        "src/flask/testing.py",
+        "docs/config.rst",
+        "src/flask/app.py",
+        "src/flask/wrappers.py",
+        "src/flask/sansio/app.py"
       ],
       "metrics": {
         "recall": 1,
@@ -199,7 +204,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 34
+      "elapsedMs": 19
     },
     {
       "id": "null-session",
@@ -210,14 +215,14 @@
       "retrievedFiles": [
         "src/flask/sessions.py",
         "tests/test_basic.py",
+        "src/flask/debughelpers.py",
         "docs/config.rst",
         "tests/test_reqctx.py",
+        "src/flask/app.py",
         "src/flask/cli.py",
         "docs/quickstart.rst",
-        "src/flask/debughelpers.py",
-        "docs/errorhandling.rst",
         "src/flask/testing.py",
-        "docs/api.rst"
+        "docs/errorhandling.rst"
       ],
       "metrics": {
         "recall": 1,
@@ -227,7 +232,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 30
+      "elapsedMs": 16
     },
     {
       "id": "jinja-env",
@@ -236,25 +241,26 @@
         "src/flask/templating.py"
       ],
       "retrievedFiles": [
+        "src/flask/templating.py",
         "src/flask/app.py",
         "src/flask/sansio/app.py",
         "tests/test_templating.py",
-        "src/flask/templating.py",
         "tests/test_blueprints.py",
+        "src/flask/sansio/blueprints.py",
         "docs/tutorial/templates.rst",
+        "src/flask/sansio/scaffold.py",
         "docs/templating.rst",
-        "docs/patterns/templateinheritance.rst",
-        "docs/installation.rst"
+        "docs/patterns/templateinheritance.rst"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.25,
-        "ndcg": 0.43067655807339306,
+        "reciprocalRank": 1,
+        "ndcg": 1,
         "hit": true,
-        "firstHitRank": 4,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 24
+      "elapsedMs": 14
     },
     {
       "id": "template-loader",
@@ -264,11 +270,13 @@
       ],
       "retrievedFiles": [
         "src/flask/templating.py",
+        "src/flask/sansio/blueprints.py",
         "tests/test_blueprints.py",
         "docs/blueprints.rst",
         "src/flask/sansio/app.py",
-        "src/flask/sansio/blueprints.py",
-        "src/flask/debughelpers.py"
+        "src/flask/debughelpers.py",
+        "src/flask/sansio/scaffold.py",
+        "src/flask/blueprints.py"
       ],
       "metrics": {
         "recall": 1,
@@ -278,7 +286,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 30
+      "elapsedMs": 10
     },
     {
       "id": "test-client",
@@ -288,15 +296,15 @@
       ],
       "retrievedFiles": [
         "src/flask/testing.py",
+        "src/flask/sansio/app.py",
         "src/flask/app.py",
         "tests/test_request.py",
         "tests/test_json.py",
-        "tests/test_helpers.py",
         "tests/test_blueprints.py",
+        "tests/test_helpers.py",
         "tests/test_testing.py",
         "tests/test_basic.py",
-        "tests/test_views.py",
-        "docs/testing.rst"
+        "tests/test_views.py"
       ],
       "metrics": {
         "recall": 1,
@@ -306,7 +314,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 31
+      "elapsedMs": 17
     },
     {
       "id": "environ-builder",
@@ -317,13 +325,13 @@
       "retrievedFiles": [
         "src/flask/testing.py",
         "tests/test_testing.py",
-        "tests/test_reqctx.py",
         "tests/test_logging.py",
+        "tests/test_reqctx.py",
         "src/flask/app.py",
         "tests/test_basic.py",
+        "src/flask/logging.py",
         "tests/test_templating.py",
-        "docs/deploying/mod_wsgi.rst",
-        "tests/conftest.py",
+        "tests/test_cli.py",
         "tests/test_config.py"
       ],
       "metrics": {
@@ -334,7 +342,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 26
+      "elapsedMs": 13
     },
     {
       "id": "method-view",
@@ -350,9 +358,8 @@
         "tests/test_helpers.py",
         "docs/async-await.rst",
         "tests/test_basic.py",
-        "src/flask/templating.py",
-        "src/flask/sansio/app.py",
-        "docs/api.rst"
+        "docs/api.rst",
+        "tests/type_check/typing_route.py"
       ],
       "metrics": {
         "recall": 1,
@@ -362,7 +369,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 27
+      "elapsedMs": 10
     },
     {
       "id": "view-decorator",
@@ -371,72 +378,16 @@
         "src/flask/views.py"
       ],
       "retrievedFiles": [
+        "src/flask/sansio/scaffold.py",
+        "src/flask/views.py",
         "tests/test_views.py",
         "tests/test_blueprints.py",
-        "src/flask/views.py",
-        "docs/patterns/viewdecorators.rst",
         "tests/test_basic.py",
+        "docs/patterns/viewdecorators.rst",
         "docs/tutorial/views.rst",
         "docs/api.rst",
         "docs/views.rst",
-        "src/flask/sansio/scaffold.py",
         "docs/patterns/lazyloading.rst"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
-        "hit": true,
-        "firstHitRank": 3,
-        "contextRecall": 1
-      },
-      "elapsedMs": 26
-    },
-    {
-      "id": "request-wrapper",
-      "query": "Request subclass with Flask-specific parsing",
-      "expectedPaths": [
-        "src/flask/wrappers.py"
-      ],
-      "retrievedFiles": [
-        "tests/test_basic.py",
-        "src/flask/views.py",
-        "docs/patterns/subclassing.rst",
-        "src/flask/ctx.py",
-        ".github/ISSUE_TEMPLATE/feature-request.md",
-        "src/flask/app.py",
-        "src/flask/cli.py",
-        "tests/test_user_error_handler.py",
-        "src/flask/wrappers.py",
-        "tests/test_blueprints.py"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.1111111111111111,
-        "ndcg": 0.3010299956639812,
-        "hit": true,
-        "firstHitRank": 9,
-        "contextRecall": 1
-      },
-      "elapsedMs": 23
-    },
-    {
-      "id": "response-wrapper",
-      "query": "Response subclass returned by views",
-      "expectedPaths": [
-        "src/flask/wrappers.py"
-      ],
-      "retrievedFiles": [
-        "src/flask/helpers.py",
-        "src/flask/wrappers.py",
-        "src/flask/app.py",
-        "src/flask/views.py",
-        "tests/test_user_error_handler.py",
-        "docs/views.rst",
-        "tests/test_views.py",
-        "tests/test_basic.py",
-        "docs/patterns/subclassing.rst",
-        "tests/test_helpers.py"
       ],
       "metrics": {
         "recall": 1,
@@ -446,7 +397,63 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 25
+      "elapsedMs": 13
+    },
+    {
+      "id": "request-wrapper",
+      "query": "Request subclass with Flask-specific parsing",
+      "expectedPaths": [
+        "src/flask/wrappers.py"
+      ],
+      "retrievedFiles": [
+        "src/flask/wrappers.py",
+        "src/flask/views.py",
+        "tests/test_basic.py",
+        "src/flask/json/provider.py",
+        "docs/patterns/subclassing.rst",
+        "src/flask/ctx.py",
+        ".github/ISSUE_TEMPLATE/feature-request.md",
+        "src/flask/app.py",
+        "src/flask/cli.py",
+        "tests/test_user_error_handler.py"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 13
+    },
+    {
+      "id": "response-wrapper",
+      "query": "Response subclass returned by views",
+      "expectedPaths": [
+        "src/flask/wrappers.py"
+      ],
+      "retrievedFiles": [
+        "src/flask/wrappers.py",
+        "src/flask/views.py",
+        "src/flask/helpers.py",
+        "src/flask/app.py",
+        "docs/views.rst",
+        "tests/test_views.py",
+        "tests/test_user_error_handler.py",
+        "tests/test_basic.py",
+        "src/flask/typing.py",
+        "docs/patterns/subclassing.rst"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 16
     },
     {
       "id": "stream-with-context",
@@ -462,8 +469,36 @@
         "docs/patterns/streaming.rst",
         "tests/test_testing.py",
         "tests/test_logging.py",
+        "src/flask/logging.py",
         "docs/reqcontext.rst",
+        "src/flask/app.py"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 23
+    },
+    {
+      "id": "debug-flag",
+      "query": "get_debug_flag reading the FLASK_DEBUG environment variable",
+      "expectedPaths": [
+        "src/flask/helpers.py"
+      ],
+      "retrievedFiles": [
+        "src/flask/helpers.py",
+        "tests/test_helpers.py",
+        "src/flask/templating.py",
+        "src/flask/cli.py",
         "src/flask/app.py",
+        "docs/config.rst",
+        "src/flask/logging.py",
+        "src/flask/sansio/app.py",
+        "src/flask/config.py",
         "CHANGES.rst"
       ],
       "metrics": {
@@ -474,35 +509,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 28
-    },
-    {
-      "id": "debug-flag",
-      "query": "get_debug_flag reading the FLASK_DEBUG environment variable",
-      "expectedPaths": [
-        "src/flask/helpers.py"
-      ],
-      "retrievedFiles": [
-        "src/flask/helpers.py",
-        "src/flask/templating.py",
-        "src/flask/cli.py",
-        "src/flask/app.py",
-        "tests/test_helpers.py",
-        "docs/config.rst",
-        "src/flask/logging.py",
-        "src/flask/sansio/app.py",
-        "CHANGES.rst",
-        "src/flask/config.py"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
-        "hit": true,
-        "firstHitRank": 1,
-        "contextRecall": 1
-      },
-      "elapsedMs": 28
+      "elapsedMs": 15
     },
     {
       "id": "cli-entry",
@@ -519,8 +526,8 @@
         "docs/tutorial/database.rst",
         "docs/appcontext.rst",
         "docs/patterns/appfactories.rst",
-        "src/flask/testing.py",
-        "docs/api.rst"
+        "docs/api.rst",
+        "src/flask/testing.py"
       ],
       "metrics": {
         "recall": 1,
@@ -530,7 +537,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 26
+      "elapsedMs": 15
     },
     {
       "id": "find-best-app",
@@ -540,8 +547,8 @@
       ],
       "retrievedFiles": [
         "src/flask/cli.py",
-        "tests/test_cli.py",
         "src/flask/sansio/app.py",
+        "tests/test_cli.py",
         "tests/test_instance_config.py",
         "src/flask/sansio/scaffold.py",
         "src/flask/app.py",
@@ -558,7 +565,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 27
+      "elapsedMs": 16
     },
     {
       "id": "logger-creation",
@@ -568,15 +575,15 @@
       ],
       "retrievedFiles": [
         "src/flask/logging.py",
+        "src/flask/sansio/app.py",
         "tests/test_logging.py",
         "docs/logging.rst",
         "docs/config.rst",
-        "src/flask/sansio/app.py",
+        "src/flask/globals.py",
         "docs/patterns/appfactories.rst",
-        "CHANGES.rst",
         "docs/api.rst",
-        "docs/quickstart.rst",
-        "src/flask/app.py"
+        "CHANGES.rst",
+        "docs/quickstart.rst"
       ],
       "metrics": {
         "recall": 1,
@@ -586,7 +593,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 21
+      "elapsedMs": 12
     },
     {
       "id": "json-provider",
@@ -599,7 +606,9 @@
         "tests/test_json.py",
         "src/flask/json/__init__.py",
         "src/flask/json/tag.py",
-        "src/flask/testing.py"
+        "src/flask/sessions.py",
+        "src/flask/testing.py",
+        "src/flask/sansio/app.py"
       ],
       "metrics": {
         "recall": 1,
@@ -609,7 +618,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 26
+      "elapsedMs": 11
     },
     {
       "id": "session-tag",
@@ -623,7 +632,10 @@
         "tests/test_testing.py",
         "tests/test_json_tag.py",
         "tests/test_basic.py",
-        "tests/test_reqctx.py"
+        "tests/test_reqctx.py",
+        "src/flask/app.py",
+        "src/flask/wrappers.py",
+        "src/flask/sansio/app.py"
       ],
       "metrics": {
         "recall": 1,
@@ -633,7 +645,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 32
+      "elapsedMs": 9
     },
     {
       "id": "routing-redirect-debug",
@@ -645,13 +657,13 @@
         "src/flask/debughelpers.py",
         "tests/test_basic.py",
         "src/flask/wrappers.py",
+        "tests/test_json.py",
+        "tests/test_blueprints.py",
         "docs/api.rst",
         "tests/test_views.py",
         "src/flask/app.py",
-        "docs/patterns/wtforms.rst",
         "docs/tutorial/blog.rst",
-        "docs/quickstart.rst",
-        "tests/test_logging.py"
+        "docs/patterns/wtforms.rst"
       ],
       "metrics": {
         "recall": 1,
@@ -661,7 +673,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 11
     },
     {
       "id": "scaffold",
@@ -672,10 +684,14 @@
       "retrievedFiles": [
         "src/flask/sansio/blueprints.py",
         "src/flask/sansio/scaffold.py",
-        "src/flask/sansio/app.py",
         "docs/blueprints.rst",
+        "docs/conf.py",
+        "src/flask/blueprints.py",
         "src/flask/templating.py",
-        "src/flask/blueprints.py"
+        "docs/tutorial/views.rst",
+        "docs/extensiondev.rst",
+        "src/flask/sansio/app.py",
+        "src/flask/debughelpers.py"
       ],
       "metrics": {
         "recall": 1,
@@ -685,7 +701,7 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 31
+      "elapsedMs": 12
     },
     {
       "id": "globals-proxy",
@@ -695,25 +711,25 @@
       ],
       "retrievedFiles": [
         "src/flask/sessions.py",
+        "src/flask/globals.py",
         "tests/test_session_interface.py",
         "docs/reqcontext.rst",
-        "src/flask/ctx.py",
         "CHANGES.rst",
+        "src/flask/ctx.py",
+        "src/flask/testing.py",
         "docs/api.rst",
         "docs/appcontext.rst",
-        "tests/test_basic.py",
-        "tests/test_reqctx.py",
-        "docs/deploying/proxy_fix.rst"
+        "tests/test_reqctx.py"
       ],
       "metrics": {
-        "recall": 0,
-        "reciprocalRank": 0,
-        "ndcg": 0,
-        "hit": false,
-        "firstHitRank": null,
-        "contextRecall": 0
+        "recall": 1,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.6309297535714575,
+        "hit": true,
+        "firstHitRank": 2,
+        "contextRecall": 1
       },
-      "elapsedMs": 21
+      "elapsedMs": 11
     },
     {
       "id": "signals",
@@ -725,11 +741,11 @@
         "tests/test_signals.py",
         "src/flask/signals.py",
         "docs/signals.rst",
-        "src/flask/app.py",
         "src/flask/sansio/app.py",
+        "src/flask/app.py",
         "docs/api.rst",
-        "src/flask/sansio/blueprints.py",
         "src/flask/sansio/scaffold.py",
+        "src/flask/sansio/blueprints.py",
         "docs/reqcontext.rst",
         "src/flask/ctx.py"
       ],
@@ -741,9 +757,9 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 25
+      "elapsedMs": 11
     }
   ],
-  "meanLatencyMs": 54.666666666666664,
+  "meanLatencyMs": 14.37037037037037,
   "searchMode": "hybrid"
 }

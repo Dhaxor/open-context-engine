@@ -2,7 +2,7 @@ import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMessageReader, encodeMessage } from "./protocol";
 import { LspClient, LspError } from "./client";
-import { parseCommand, commandOnPath, resolveServerCommand } from "./servers";
+import { parseCommand, resolveServerCommand } from "./servers";
 import { createLspFinder, disposeAllLspClients } from "./index";
 import { SqliteStore } from "../sqlite-store";
 import { execSync } from "child_process";
@@ -93,10 +93,6 @@ describe("LspClient against the mock server", () => {
 describe("server discovery", () => {
   it("parses multi-word env overrides", () => {
     expect(parseCommand("npx --yes tsserver --stdio")).toEqual({ command: "npx", args: ["--yes", "tsserver", "--stdio"] });
-  });
-
-  it("finds node itself on PATH", () => {
-    expect(commandOnPath("node")).toBe(true);
   });
 
   it("returns null for an extension with no server installed", () => {

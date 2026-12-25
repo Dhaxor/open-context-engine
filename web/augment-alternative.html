@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -43,7 +43,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-11-16",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og/augment-alternative.png",
   "author": {
     "@type": "Organization",
@@ -142,7 +142,7 @@
     <div class="chunk">compare/augment <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">An open-source alternative to Augment's Context Engine</h1>
     <p class="sub">Augment's Context Engine gives coding agents semantic search over your codebase, and it's now available to any MCP client. Open Context Engine does the same job as MIT-licensed software that indexes on your machine, needs no account, and has no per-query fees. Here's what actually differs.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -152,7 +152,7 @@
       <thead><tr><th></th><th>Augment Context Engine (MCP)</th><th>Open Context Engine</th></tr></thead>
       <tbody>
         <tr><td>License</td><td>Proprietary — the Auggie CLI's license forbids reverse-engineering</td><td>MIT</td></tr>
-        <tr><td>Where code is indexed</td><td>Augment's cloud: the docs say workspace indexing uploads your codebase, and its backend stores the embeddings</td><td>Your machine: a SQLite index in the project, embeddings in-process by default</td></tr>
+        <tr><td>Where code is indexed</td><td>Augment's cloud: the docs say workspace indexing uploads your codebase, and its backend stores the embeddings</td><td>Your machine: a SQLite index in the project; embeddings are optional and can run in-process</td></tr>
         <tr><td>Account</td><td>Augment sign-in (<code>auggie login</code>); the CLI license requires an active subscription</td><td>None for individual use</td></tr>
         <tr><td>Cost</td><td>Queries billed per token — the docs estimate roughly $0.03–$0.06 per query; paid plans from $20/month</td><td>Free. Team features (shared CI-built indexes, policy locks) $25/seat/month</td></tr>
         <tr><td>Air-gapped use</td><td>Not possible — indexing runs in Augment's cloud</td><td>Supported: local embeddings, local index, a local LLM through Ollama</td></tr>
@@ -167,7 +167,7 @@
     <h3>No meter on retrieval</h3>
     <p>An agent can call <code>codebase-retrieval</code> dozens of times in one task. Locally, that costs nothing. With per-query billing, retrieval-heavy agents become a line item.</p>
     <h3>Measured in the open</h3>
-    <p>Open Context Engine's retrieval quality is scored on committed gold sets — its own repository and two codebases it had never seen — and the numbers are on the <a href="/benchmarks">benchmarks page</a>, regenerated from the harness's reports. We haven't run Augment against those sets, so this page makes no claim about which retrieves better. Run <code>oce eval</code> on your own repository to judge for your code.</p>
+    <p>Open Context Engine's retrieval quality is scored on committed gold sets — its own repository, Flask and gin — and the numbers are on the <a href="/benchmarks">benchmarks page</a>, regenerated from the harness's reports. We haven't run Augment against those sets, so this page makes no claim about which retrieves better. Run <code>oce eval</code> on your own repository to judge for your code.</p>
 
     <h2>When Augment may fit better</h2>
     <ul>
@@ -207,7 +207,7 @@ oce mcp install claude-code      # or: cursor · vscode · windsurf · claude-de
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

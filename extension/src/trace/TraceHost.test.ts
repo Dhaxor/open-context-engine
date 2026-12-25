@@ -7,16 +7,24 @@ import * as vscode from "vscode";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-host-"));
 const fakeCtx = { getWorkspaceRoot: () => root, getPolicy: () => undefined, incrementalIndex: async () => ({}), close: () => {} };
 
+const searchable = vi.fn(async () => fakeCtx);
+/** A provider the user has no key for. */
+let withoutKey: string | undefined;
+/** The answer to whether a provider uses openContext.llm.baseUrl, shared by all windows. */
+let usesAddress: boolean | undefined;
 vi.mock("../services/ContextService", () => ({
     ContextService: {
         getInstance: () => ({
             getContext: async () => fakeCtx,
+            onAddressChosen: () => ({ dispose() {} }),
+            usesAddress: () => usesAddress,
+            searchable,
             getIndexWorkspaceRoot: () => root,
             getContextGeneration: () => 1,
             getConfigForPath: async (p: string) => ({ workspaceRoot: p }),
             getLicenseStatus: () => ({}),
             getLLMSelection: () => undefined,
-            getLLMApiKey: async () => "key",
+            getLLMApiKey: async (provider: string) => (provider === withoutKey ? undefined : "key"),
             getWebSearchApiKey: async () => undefined,
             getIdeRetrieveOptionsForCurrentContext: async () => ({}),
         }),
@@ -75,11 +83,75 @@ function host() {
 
 beforeEach(() => {
     built.length = 0;
+    withoutKey = usesAddress = undefined;
+    vscode.window._stateListeners = [];
     vscode.workspace._config = new Map<string, any>([["agent.memory.enabled", false], ["agent.approvalMode", "auto-edit"]]);
     vscode.workspace._configListeners = [];
 });
 
 describe("TraceHost", () => {
+    it("has the index filled for a turn in the main checkout, not just for showing the agent", async () => {
+        const { host: h } = host();
+        searchable.mockClear();
+        const registry = await h.ready();
+        const sibling = await registry.create("parallel work");
+        await h.sessionForTurn(sibling.id); // its worktree has an index of its own
+        expect(searchable).not.toHaveBeenCalled();
+        await h.sessionForTurn(registry.list().find(s => s.id !== sibling.id)!.id);
+        expect(searchable).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not go on with the old provider after switching to one without a key", async () => {
+        vi.stubEnv("ANTHROPIC_API_KEY", "");
+        const { host: h } = host();
+        const registry = await h.ready();
+        withoutKey = "anthropic";
+        vscode.workspace._config.set("llm.provider", "anthropic");
+        vscode.workspace._fireConfig("openContext.llm.provider");
+        await expect(h.sessionForTurn(null)).rejects.toThrow(/Add your Anthropic API key/);
+        expect(await registry.create("parallel work")).toMatchObject({ status: "failed", error: expect.stringContaining("Add your Anthropic API key") });
+
+        withoutKey = undefined; // saved
+        await expect(h.sessionForTurn(null)).resolves.toBeDefined();
+        vi.unstubAllEnvs();
+    });
+
+    it("clears its setup card for an address chosen in another window, once this one is in use", async () => {
+        vscode.window.state.focused = false;
+        const user: Record<string, unknown> = { "llm.baseUrl": "https://proxy.test/v1" };
+        const real = vscode.workspace.getConfiguration;
+        vscode.workspace.getConfiguration = () => ({ ...real(), inspect: (k: string) => ({ globalValue: user[k] }) });
+        try {
+            const { host: h } = host();
+            await expect(h.ready()).rejects.toThrow(/whether OpenAI uses it/);
+            expect((await h.state()).setup).toMatchObject({ kind: "llm-address" });
+            usesAddress = true;
+            vscode.window._focus(true);
+            await vi.waitFor(async () => expect((await h.state()).setup).toBeNull());
+        } finally {
+            vscode.workspace.getConfiguration = real;
+            vscode.window.state.focused = true;
+        }
+    });
+
+    it("looks again when a setting changes while it is still looking", async () => {
+        const reads: string[] = [];
+        let release = () => {};
+        const { host: h } = host();
+        withoutKey = "openai";
+        vi.stubEnv("OPENAI_API_KEY", "");
+        await expect(h.ready()).rejects.toThrow(/Add your OpenAI API key/);
+        const ready = h.ready.bind(h);
+        vi.spyOn(h, "ready").mockImplementation(async () => { reads.push("look"); if (reads.length === 1) await new Promise<void>(r => { release = r; }); return ready(); });
+        vscode.workspace._fireConfig("openContext.llm.provider");
+        vscode.workspace._fireConfig("openContext.llm.model");
+        vscode.workspace._fireConfig("openContext.llm.baseUrl");
+        expect(reads).toHaveLength(1);
+        release();
+        await vi.waitFor(() => expect(reads).toHaveLength(2)); // for all that came since
+        vi.unstubAllEnvs();
+    });
+
     it("applies an approval mode changed in settings to every open session", async () => {
         const { host: h } = host();
         const registry = await h.ready();

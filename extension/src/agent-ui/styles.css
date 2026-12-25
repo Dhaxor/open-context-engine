@@ -301,7 +301,7 @@ kbd {
   font-size: 0.92em;
 }
 .notice .ic { margin-top: 3px; }
-.notice span { flex: 1 1 auto; overflow-wrap: anywhere; }
+.notice span { flex: 1 1 auto; overflow-wrap: anywhere; white-space: pre-line; }
 .notice[data-level="warn"] { border-color: var(--vscode-inputValidation-warningBorder, var(--warn)); }
 .notice[data-level="warn"] > .ic { color: var(--warn); }
 .notice[data-level="error"] { border-color: var(--vscode-inputValidation-errorBorder, var(--err)); }

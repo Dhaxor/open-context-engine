@@ -95,7 +95,6 @@ fs.mkdirSync(path.join(workspace, ".vscode"));
 fs.writeFileSync(path.join(workspace, "README.md"), "# e2e fixture\n\nA workspace for the Open Context end-to-end suite.\n");
 fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({
   "openContext.llm.provider": "ollama",
-  "openContext.llm.baseUrl": `http://127.0.0.1:${port}/v1`,
   "openContext.llm.model": "scripted",
   "openContext.embedding.provider": "voyage",
   "openContext.agent.approvalMode": "auto-edit",
@@ -103,6 +102,9 @@ fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringif
   "openContext.agent.webSearch.enabled": false,
 }, null, 2));
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-user-"));
+// A folder cannot choose where the key and code go, so this one is the user's.
+fs.mkdirSync(path.join(userData, "User"));
+fs.writeFileSync(path.join(userData, "User", "settings.json"), JSON.stringify({ "openContext.llm.baseUrl": `http://127.0.0.1:${port}/v1` }));
 
 let failed = false;
 try {
@@ -120,6 +122,9 @@ try {
       OCE_E2E_MCP_FIXTURE: path.resolve(extensionRoot, "..", "src", "agent", "__fixtures__", "mcp-echo-server.cjs"),
       // A clean CLI config dir, so a developer's own ~/.open-context servers stay out.
       OCE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-cfg-")),
+      // The scripted model stands in for Ollama. Any other server on this
+      // machine gets nothing before the user is asked.
+      OLLAMA_BASE_URL: `http://127.0.0.1:${port}`,
       // Keyword-only indexing must not be upgraded by a developer's own key.
       VOYAGE_API_KEY: "",
       OPENAI_API_KEY: "",

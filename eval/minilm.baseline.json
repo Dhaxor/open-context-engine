@@ -1,15 +1,15 @@
 {
-  "generatedAt": "2026-10-27T22:21:10.253Z",
+  "generatedAt": "2026-12-24T23:04:24.845Z",
   "k": 10,
   "caseCount": 44,
   "aggregate": {
     "cases": 44,
-    "recallAtK": 0.9318181818181818,
-    "mrr": 0.6904040404040404,
-    "ndcgAtK": 0.7380517463422621,
+    "recallAtK": 0.9204545454545454,
+    "mrr": 0.6357954545454545,
+    "ndcgAtK": 0.6915479613479675,
     "hitRate": 0.9545454545454546,
-    "contextRecall": 0.9090909090909091,
-    "contextHitRate": 0.9318181818181818
+    "contextRecall": 0.9545454545454546,
+    "contextHitRate": 0.9772727272727273
   },
   "results": [
     {
@@ -21,14 +21,14 @@
       "retrievedFiles": [
         "src/core/retriever.ts",
         "src/core/query-profile.ts",
-        "src/core/query-profile.test.ts",
-        "extension/dev/gen-harness.mjs",
-        "web/benchmarks.html",
-        "README.md",
         "src/core/retriever.test.ts",
+        "src/core/query-profile.test.ts",
+        "web/code-rag.html",
+        "src/trace/protocol.ts",
+        "src/core/streaming-retriever.ts",
+        "scripts/studio-demo.js",
         "src/core/sqlite-store.ts",
-        "web/index.html",
-        "src/core/streaming-retriever.ts"
+        "web/semantic-code-search.html"
       ],
       "metrics": {
         "recall": 1,
@@ -38,7 +38,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 57
+      "elapsedMs": 91
     },
     {
       "id": "gitignore-filtering",
@@ -47,16 +47,16 @@
         "src/core/file-filter.ts"
       ],
       "retrievedFiles": [
-        "src/core/policy.ts",
-        "src/core/types.ts",
-        "src/core/file-filter.ts",
+        "src/core/store-dir.ts",
         ".contextignore",
-        ".gitignore",
-        "extension/CHANGELOG.md",
-        "README.md",
-        "src/core/freshness.ts",
-        "src/trace/worktree.ts",
-        "extension/README.md"
+        "src/core/file-filter.ts",
+        "src/core/policy.ts",
+        "extension/src/shared/indexing-settings.ts",
+        "src/core/sqlite-store.ts",
+        "CHANGELOG.md",
+        "src/core/context.ts",
+        "web/changelog.html",
+        "extension/src/services/ContextService.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -66,7 +66,7 @@
         "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 47
+      "elapsedMs": 71
     },
     {
       "id": "voyage-embeddings",
@@ -76,15 +76,15 @@
       ],
       "retrievedFiles": [
         "src/core/embedder.ts",
-        "src/core/types.ts",
-        "extension/package.json",
-        "src/core/reranker.ts",
-        "README.md",
-        "src/cli/config.ts",
-        "src/cli/config.test.ts",
+        "extension/src/shared/embedding-messages.ts",
         "extension/src/services/ContextService.ts",
-        "src/core/robustness.test.ts",
-        "src/core/context.integration.test.ts"
+        "src/cli/commands/license.ts",
+        "src/core/types.ts",
+        "src/core/reranker.ts",
+        "extension/src/shared/embedding-messages.test.ts",
+        "README.md",
+        "src/core/context.ts",
+        "extension/src/shared/model-settings.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -94,7 +94,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 87
     },
     {
       "id": "sqlite-schema",
@@ -105,10 +105,10 @@
       "retrievedFiles": [
         "src/core/sqlite-store.ts",
         "src/core/context.ts",
-        "README.md",
-        "src/core/types.ts",
+        "src/core/index-artifact.ts",
         "src/core/sqlite-store.test.ts",
-        "extension/dev/gen-harness.mjs"
+        "src/core/index-artifact.test.ts",
+        "src/core/types.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -118,7 +118,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 67
     },
     {
       "id": "tree-sitter-chunking",
@@ -129,24 +129,24 @@
       "retrievedFiles": [
         "src/core/ast-graph/other-languages.ts",
         "extension/.vscodeignore",
-        "src/core/context.ts",
-        "src/core/ast-graph-extractor.ts",
-        "src/core/chunker.ts",
         "src/core/dependency-packer.test.ts",
-        "README.md",
+        "src/core/ast-graph-shared.ts",
         "src/core/chunk-worker.ts",
+        "src/core/ast-chunker.ts",
+        "extension/test/mocks/vscode.ts",
+        "src/core/declarations.ts",
         "src/core/ast-languages.test.ts",
-        "src/core/code-graph.ts"
+        "src/core/sqlite-store.ts"
       ],
       "metrics": {
-        "recall": 0,
-        "reciprocalRank": 0,
-        "ndcg": 0,
-        "hit": false,
-        "firstHitRank": null,
-        "contextRecall": 0
+        "recall": 1,
+        "reciprocalRank": 0.16666666666666666,
+        "ndcg": 0.3562071871080222,
+        "hit": true,
+        "firstHitRank": 6,
+        "contextRecall": 1
       },
-      "elapsedMs": 53
+      "elapsedMs": 44
     },
     {
       "id": "graph-expansion",
@@ -155,26 +155,26 @@
         "src/core/graph-expander.ts"
       ],
       "retrievedFiles": [
-        "src/trace/retrieval.ts",
         "src/trace/protocol.ts",
-        "src/trace/retrieval.test.ts",
-        "src/trace/ledger.ts",
-        "extension/dev/gen-harness.mjs",
+        "src/trace/retrieval.ts",
         "src/core/sqlite-store.ts",
-        "src/core/context.ts",
-        "src/core/code-graph.ts",
-        "src/core/dependency-packer.test.ts",
-        "src/core/graph-expander.ts"
+        "src/trace/ledger.ts",
+        "src/core/graph-extractor.ts",
+        "src/core/chunk-worker.ts",
+        "src/core/ast-languages.test.ts",
+        "src/core/graph-expander.ts",
+        "CHANGELOG.md",
+        "src/core/retriever.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.1,
-        "ndcg": 0.2890648263178879,
+        "reciprocalRank": 0.125,
+        "ndcg": 0.31546487678572877,
         "hit": true,
-        "firstHitRank": 10,
+        "firstHitRank": 8,
         "contextRecall": 1
       },
-      "elapsedMs": 43
+      "elapsedMs": 57
     },
     {
       "id": "ast-edge-extraction",
@@ -183,26 +183,26 @@
         "src/core/ast-graph-extractor.ts"
       ],
       "retrievedFiles": [
-        "src/core/graph-extractor.ts",
-        "src/core/ast-languages.test.ts",
         "src/core/ast-graph-extractor.ts",
-        "src/core/ast-graph/other-languages.ts",
-        "src/core/ast-chunker.ts",
-        "src/core/ast-graph-extractor.test.ts",
-        "src/core/ast-graph/python.test.ts",
+        "src/core/graph-extractor.ts",
         "src/core/ast-graph-shared.ts",
-        "src/core/ast-graph/typescript.test.ts",
-        "src/core/sqlite-store.ts"
+        "src/core/ast-languages.test.ts",
+        "src/core/ast-graph/python.test.ts",
+        "src/core/ast-graph-extractor.test.ts",
+        "src/core/ast-graph/other-languages.ts",
+        "src/core/ast-graph/shared.ts",
+        "src/core/code-graph.ts",
+        "src/core/chunk-worker.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "reciprocalRank": 1,
+        "ndcg": 1,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 34
+      "elapsedMs": 76
     },
     {
       "id": "edit-tools",
@@ -212,15 +212,15 @@
       ],
       "retrievedFiles": [
         "src/agent/edit-tools.ts",
-        "src/eval/agent-runner.ts",
-        "src/agent/agent.ts",
         "src/agent/edit-tools.test.ts",
+        "src/agent/agent.ts",
         "src/agent/permissions.ts",
+        "src/agent/project-instructions.ts",
         "src/agent/types.ts",
-        "src/agent/session-memory.ts",
-        "src/core/policy.ts",
-        "extension/src/chat/webview/main.ts",
-        "src/agent/default-tools.test.ts"
+        "src/eval/agent-runner.ts",
+        "src/agent/review.ts",
+        "extension/src/agent-ui/activity.ts",
+        "src/eval/runner.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -230,7 +230,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 40
+      "elapsedMs": 62
     },
     {
       "id": "license-verify",
@@ -239,44 +239,16 @@
         "src/core/license.ts"
       ],
       "retrievedFiles": [
-        "src/cli/commands/license.ts",
         "src/core/license.ts",
-        "src/core/license-types.ts",
-        "scripts/license-tool.mjs",
-        "extension/src/services/ContextService.ts",
-        "src/server/license-activate.ts",
+        "src/cli/commands/license.ts",
         "src/server/license-activate.test.ts",
+        "src/core/license-types.ts",
+        "extension/src/services/ContextService.ts",
+        "scripts/license-tool.mjs",
+        "src/server/license-activate.ts",
         "src/core/policy.ts",
         "src/core/license.test.ts",
-        "web/pricing.html"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.5,
-        "ndcg": 0.6309297535714575,
-        "hit": true,
-        "firstHitRank": 2,
-        "contextRecall": 1
-      },
-      "elapsedMs": 31
-    },
-    {
-      "id": "mcp-tools",
-      "query": "registering the codebase retrieval tool on the MCP server",
-      "expectedPaths": [
-        "src/mcp/server.ts"
-      ],
-      "retrievedFiles": [
-        "src/mcp/server.ts",
-        "src/cli/commands/mcp.ts",
-        "src/agent/agent.ts",
-        "src/mcp/server.test.ts",
-        "web/index.html",
-        "web/docs.html",
-        "README.md",
-        "src/trace/protocol.ts",
-        "src/agent/permissions.ts",
-        "src/agent/extra-tools.ts"
+        "src/core/utils.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -286,7 +258,35 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 41
+      "elapsedMs": 56
+    },
+    {
+      "id": "mcp-tools",
+      "query": "registering the codebase retrieval tool on the MCP server",
+      "expectedPaths": [
+        "src/mcp/server.ts"
+      ],
+      "retrievedFiles": [
+        "src/mcp/server.test.ts",
+        "web/mcp-server.html",
+        "src/agent/mcp-client.ts",
+        "src/cli/commands/mcp.ts",
+        "src/mcp/server.ts",
+        "web/agentic-workflow.html",
+        "src/cli/mcp-install.ts",
+        "scripts/mcp-smoke.mjs",
+        "extension/src/agent-ui/activity.ts",
+        "web/claude-code.html"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 0.2,
+        "ndcg": 0.38685280723454163,
+        "hit": true,
+        "firstHitRank": 5,
+        "contextRecall": 1
+      },
+      "elapsedMs": 66
     },
     {
       "id": "watch-debounce",
@@ -296,15 +296,15 @@
       ],
       "retrievedFiles": [
         "src/core/file-watcher.ts",
+        "extension/src/trace/TraceHost.test.ts",
         "src/core/file-watcher.test.ts",
         "src/core/live-index.ts",
-        "src/trace/registry.ts",
-        "extension/CHANGELOG.md",
-        "src/trace/worktree.ts",
-        "src/core/freshness.ts",
-        "src/trace/checkpoints.ts",
-        "src/core/context.ts",
-        "src/core/freshness.test.ts"
+        "extension/src/trace/TraceHost.ts",
+        "src/core/freshness.test.ts",
+        "extension/src/services/EditReviewService.ts",
+        "extension/src/agent-ui/activity.ts",
+        "extension/src/services/VSCodeEditApplier.ts",
+        "CHANGELOG.md"
       ],
       "metrics": {
         "recall": 1,
@@ -314,7 +314,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 38
+      "elapsedMs": 46
     },
     {
       "id": "query-synonyms",
@@ -323,26 +323,26 @@
         "src/core/query-expander.ts"
       ],
       "retrievedFiles": [
-        "src/cli/commands/search.ts",
         "src/core/query-expander.ts",
         "src/core/sqlite-store.ts",
-        "src/core/multi-context.ts",
         "src/core/query-expander.test.ts",
+        "src/core/multi-context.ts",
+        "extension/src/agent-ui/transport.ts",
+        "src/cli/commands/search.ts",
         "src/agent/extra-tools.ts",
-        "src/core/context.ts",
-        "src/core/retriever.ts",
-        "src/core/types.ts",
-        "extension/src/chat/ChatView.ts"
+        "extension/src/agent-ui/components.tsx",
+        "src/agent/review.ts",
+        "src/eval/runner.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.5,
-        "ndcg": 0.6309297535714575,
+        "reciprocalRank": 1,
+        "ndcg": 1,
         "hit": true,
-        "firstHitRank": 2,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 32
+      "elapsedMs": 59
     },
     {
       "id": "context-packing",
@@ -352,25 +352,25 @@
       ],
       "retrievedFiles": [
         "src/core/utils.ts",
+        "src/core/context-packer.test.ts",
         "src/core/context-packer.ts",
         "src/core/sqlite-store.ts",
+        "src/core/repo-map.ts",
         "src/trace/format.ts",
-        "src/core/context-packer.test.ts",
-        "src/core/retriever.ts",
-        "src/core/embedder.ts",
-        "src/core/lsp/client.ts",
+        "src/core/ast-chunker.ts",
         "src/agent/session-memory.ts",
-        "src/core/ast-chunker.ts"
+        "src/core/context.ts",
+        "src/agent/agent.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.5,
-        "ndcg": 0.6309297535714575,
+        "reciprocalRank": 0.3333333333333333,
+        "ndcg": 0.5,
         "hit": true,
-        "firstHitRank": 2,
+        "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 34
+      "elapsedMs": 44
     },
     {
       "id": "recency-boost",
@@ -379,26 +379,26 @@
         "src/core/git-recency.ts"
       ],
       "retrievedFiles": [
-        "src/core/types.ts",
-        "README.md",
-        "src/core/freshness.ts",
-        "src/core/context.ts",
-        "src/cli/commands/search.ts",
-        "src/core/sqlite-store.ts",
+        "src/core/freshness.test.ts",
         "src/core/git-recency.test.ts",
-        "src/core/file-filter.ts",
+        "src/core/store-dir.ts",
         "src/core/git-recency.ts",
-        "src/agent/env.ts"
+        "src/core/freshness.ts",
+        "src/core/sqlite-store.ts",
+        "src/core/file-filter.ts",
+        "CHANGELOG.md",
+        "src/agent/env.ts",
+        "README.md"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.1111111111111111,
-        "ndcg": 0.3010299956639812,
+        "reciprocalRank": 0.25,
+        "ndcg": 0.43067655807339306,
         "hit": true,
-        "firstHitRank": 9,
+        "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 32
+      "elapsedMs": 45
     },
     {
       "id": "step-budget",
@@ -411,12 +411,12 @@
         "src/agent/types.ts",
         "src/agent/plan.ts",
         "src/agent/delegate.ts",
-        "src/eval/agent-runner.ts",
+        "src/agent/permissions.ts",
+        "extension/src/agent-ui/activity.ts",
         "src/agent/harness.test.ts",
-        "extension/src/services/AgentService.ts",
-        "src/agent/providers.ts",
-        "README.md",
-        "src/agent/utils.test.ts"
+        "src/cli/session.ts",
+        "web/agentic-workflow.html",
+        "extension/src/trace/agent-settings.ts"
       ],
       "metrics": {
         "recall": 0,
@@ -424,9 +424,9 @@
         "ndcg": 0,
         "hit": false,
         "firstHitRank": null,
-        "contextRecall": 0
+        "contextRecall": 1
       },
-      "elapsedMs": 43
+      "elapsedMs": 87
     },
     {
       "id": "native-binding-errors",
@@ -435,100 +435,16 @@
         "src/core/native-binding-error.ts"
       ],
       "retrievedFiles": [
+        "src/core/sqlite-store.ts",
         "src/core/native-binding-error.ts",
         "extension/src/services/NativeBindingSelector.ts",
         "src/core/native-binding-error.test.ts",
-        "src/core/sqlite-store.ts",
         "extension/PUBLISHING.md",
-        "src/core/embedder.ts",
-        ".github/workflows/release-vsix.yml",
-        "extension/CHANGELOG.md",
-        "extension/scripts/verify-vsix.mjs",
-        ".github/workflows/test.yml"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
-        "hit": true,
-        "firstHitRank": 1,
-        "contextRecall": 1
-      },
-      "elapsedMs": 43
-    },
-    {
-      "id": "freshness-check",
-      "query": "detecting whether the index is stale compared to the working tree and git state",
-      "expectedPaths": [
-        "src/core/freshness.ts"
-      ],
-      "retrievedFiles": [
-        "src/core/context.ts",
-        "src/core/types.ts",
-        "src/core/sqlite-store.ts",
-        "src/core/freshness.ts",
-        "src/trace/worktree.ts",
-        "README.md",
-        "src/core/freshness.test.ts",
-        ".github/dependabot.yml",
-        "src/agent/env.ts",
-        "src/cli/commands/indexing.ts"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.25,
-        "ndcg": 0.43067655807339306,
-        "hit": true,
-        "firstHitRank": 4,
-        "contextRecall": 1
-      },
-      "elapsedMs": 41
-    },
-    {
-      "id": "history-compaction",
-      "query": "compacting old conversation messages when the token budget is exceeded",
-      "expectedPaths": [
-        "src/agent/utils.ts"
-      ],
-      "retrievedFiles": [
-        "src/agent/agent.ts",
-        "src/trace/format.ts",
-        "src/agent/utils.ts",
-        "src/agent/step-budget.test.ts",
-        "extension/src/chat/webview/main.ts",
-        "src/trace/ledger.ts",
-        "src/agent/harness2.test.ts",
-        "src/trace/view-model.ts",
-        "src/core/embedder.ts",
-        "src/agent/types.ts"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
-        "hit": true,
-        "firstHitRank": 3,
-        "contextRecall": 1
-      },
-      "elapsedMs": 30
-    },
-    {
-      "id": "edit-review-undo",
-      "query": "undo and redo agent file edits with a native diff view",
-      "expectedPaths": [
-        "extension/src/services/EditReviewService.ts"
-      ],
-      "retrievedFiles": [
-        "extension/src/chat/webview/main.ts",
-        "extension/src/services/EditReviewService.ts",
-        "src/trace/checkpoints.ts",
-        "extension/src/chat/ChatView.ts",
-        "extension/src/services/EditReviewService.test.ts",
-        "extension/src/chat/webview/messages.ts",
-        "src/trace/worktree.ts",
-        "src/trace/studio/components.tsx",
-        "extension/src/services/VSCodeEditApplier.ts",
-        "src/core/policy.ts"
+        "extension/src/extension.ts",
+        "scripts/studio-demo.js",
+        ".github/workflows/test.yml",
+        "web/changelog.html",
+        "extension/CHANGELOG.md"
       ],
       "metrics": {
         "recall": 1,
@@ -538,7 +454,90 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 73
+    },
+    {
+      "id": "freshness-check",
+      "query": "detecting whether the index is stale compared to the working tree and git state",
+      "expectedPaths": [
+        "src/core/freshness.ts"
+      ],
+      "retrievedFiles": [
+        "src/core/sqlite-store.ts",
+        "src/core/context.ts",
+        "src/core/types.ts",
+        "src/core/freshness.test.ts",
+        "src/core/freshness.ts",
+        "src/trace/worktree.ts",
+        "src/core/index-artifact.ts",
+        "src/core/ast-graph-shared.ts",
+        "src/core/index-gap.ts",
+        "src/agent/env.ts"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 0.2,
+        "ndcg": 0.38685280723454163,
+        "hit": true,
+        "firstHitRank": 5,
+        "contextRecall": 1
+      },
+      "elapsedMs": 74
+    },
+    {
+      "id": "history-compaction",
+      "query": "compacting old conversation messages when the token budget is exceeded",
+      "expectedPaths": [
+        "src/agent/utils.ts"
+      ],
+      "retrievedFiles": [
+        "src/agent/agent.ts",
+        "extension/src/trace/TraceHost.ts",
+        "src/trace/format.ts",
+        "src/agent/utils.ts",
+        "src/agent/providers.ts",
+        "src/trace/replay.ts",
+        "extension/src/trace/legacy-history.ts",
+        "src/agent/utils.test.ts",
+        "src/agent/types.ts",
+        "src/agent/harness2.test.ts"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 0.25,
+        "ndcg": 0.43067655807339306,
+        "hit": true,
+        "firstHitRank": 4,
+        "contextRecall": 1
+      },
+      "elapsedMs": 64
+    },
+    {
+      "id": "edit-review-undo",
+      "query": "undo and redo agent file edits with a native diff view",
+      "expectedPaths": [
+        "extension/src/services/EditReviewService.ts"
+      ],
+      "retrievedFiles": [
+        "extension/src/services/EditReviewService.ts",
+        "src/trace/checkpoints.ts",
+        "src/agent/review.ts",
+        "extension/src/agent-ui/transport.ts",
+        "extension/src/agent-ui/components.tsx",
+        "extension/src/agent-ui/activity.ts",
+        "extension/src/services/EditReviewService.test.ts",
+        "src/trace/worktree.ts",
+        "src/agent/types.ts"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 44
     },
     {
       "id": "native-binding-selector",
@@ -549,12 +548,12 @@
       "retrievedFiles": [
         "src/core/native-binding-error.ts",
         "extension/src/services/NativeBindingSelector.ts",
-        "extension/src/services/NativeBindingSelector.test.ts",
-        ".github/workflows/release-vsix.yml",
-        "extension/CHANGELOG.md",
-        "src/core/sqlite-store.ts",
-        "extension/scripts/smoke-native.cjs",
         "src/core/native-binding-error.test.ts",
+        "extension/src/services/NativeBindingSelector.test.ts",
+        "extension/scripts/smoke-native.cjs",
+        "src/core/sqlite-store.ts",
+        ".github/workflows/test.yml",
+        ".github/workflows/release-vsix.yml",
         "extension/src/extension.ts",
         "desktop/README.md"
       ],
@@ -566,35 +565,36 @@
         "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 53
     },
     {
       "id": "vscode-agent-build",
       "query": "constructing the vscode chat agent with routing memory and edit tools from settings",
       "expectedPaths": [
-        "extension/src/services/AgentService.ts"
+        "extension/src/trace/TraceHost.ts",
+        "extension/src/trace/agent-settings.ts"
       ],
       "retrievedFiles": [
-        "extension/src/services/VSCodeEditApplier.ts",
+        "extension/src/trace/agent-settings.ts",
+        "src/trace/stack.ts",
         "extension/src/settings/SettingsPanel.ts",
-        "extension/src/services/AgentService.ts",
-        "extension/src/services/AgentService.test.ts",
+        "src/agent/agent-intelligence.test.ts",
         "src/agent/types.ts",
-        "src/agent/agent.ts",
         "extension/src/services/EditReviewService.ts",
-        "src/cli/commands/agent.ts",
-        "extension/src/chat/webview/messages.ts",
-        "README.md"
+        "extension/src/trace/AgentView.ts",
+        "extension/src/services/VSCodeEditApplier.ts",
+        "src/agent/session-memory.ts",
+        "extension/src/shared/model-settings.ts"
       ],
       "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "recall": 0.5,
+        "reciprocalRank": 1,
+        "ndcg": 0.6131471927654584,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 71
     },
     {
       "id": "vscode-edit-applier",
@@ -604,15 +604,15 @@
       ],
       "retrievedFiles": [
         "extension/src/services/VSCodeEditApplier.ts",
-        "extension/src/chat/webview/messages.ts",
-        "extension/src/services/VSCodeEditApplier.test.ts",
+        "extension/test/mocks/vscode.ts",
         "extension/src/services/EditReviewService.ts",
-        "src/eval/agent-runner.ts",
+        "extension/src/services/VSCodeEditApplier.test.ts",
+        "extension/src/agent-ui/components.tsx",
         "src/agent/edit-tools.ts",
+        "extension/src/agent-ui/transport.ts",
         "extension/src/services/EditReviewService.test.ts",
-        "src/core/policy.ts",
-        "extension/src/chat/ChatView.ts",
-        "README.md"
+        "extension/src/trace/TraceBridge.ts",
+        "src/eval/agent-runner.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -622,88 +622,92 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 28
+      "elapsedMs": 44
     },
     {
       "id": "chat-history-store",
       "query": "persisting chat sessions with titles and message limits in workspace state",
       "expectedPaths": [
-        "extension/src/services/ChatHistoryStore.ts"
+        "src/agent/session-store.ts"
       ],
       "retrievedFiles": [
-        "extension/src/services/ChatHistoryStore.ts",
-        "extension/src/chat/webview/main.ts",
-        "extension/src/chat/ChatView.ts",
-        "src/trace/registry.ts",
-        "src/trace/studio/app.tsx",
+        "extension/src/trace/protocol.ts",
         "src/agent/session-store.ts",
+        "extension/src/trace/SessionNotifier.test.ts",
+        "extension/src/trace/SessionNotifier.ts",
+        "extension/src/trace/legacy-history.ts",
+        "src/trace/desktop/shell.ts",
+        "src/trace/session.test.ts",
+        "src/trace/registry.ts",
         "desktop/main.js",
-        "src/trace/server.ts",
-        "src/trace/view-model.test.ts",
-        "extension/src/extension.ts"
+        "extension/src/trace/TraceHost.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.6309297535714575,
         "hit": true,
-        "firstHitRank": 1,
+        "firstHitRank": 2,
         "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 56
     },
     {
       "id": "chat-webview-render",
       "query": "rendering streaming markdown chat with a committed prefix and live text tail",
       "expectedPaths": [
-        "extension/src/chat/webview/main.ts"
+        "extension/src/agent-ui/components.tsx",
+        "src/trace/markdown.ts"
       ],
       "retrievedFiles": [
-        "extension/src/chat/webview/main.ts",
         "src/agent/agent.ts",
-        "src/trace/studio/safety.test.ts",
-        "src/core/context.ts",
-        "src/core/streaming-retriever.ts",
-        "src/trace/markdown.ts",
-        "src/trace/markdown.test.ts",
+        "src/trace/ledger.ts",
+        "src/trace/view-model.ts",
+        "extension/src/trace/fix-with-agent.ts",
+        "extension/scripts/verify-vsix.mjs",
+        "extension/src/trace/protocol.ts",
+        "src/trace/tui/frame.ts",
         "src/trace/session.test.ts",
-        "src/core/streaming-retriever.test.ts",
-        "src/cli/ui.test.ts"
+        "src/agent/session-memory.ts",
+        "src/core/diagnostics.test.ts"
       ],
       "metrics": {
-        "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
-        "hit": true,
-        "firstHitRank": 1,
+        "recall": 0,
+        "reciprocalRank": 0,
+        "ndcg": 0,
+        "hit": false,
+        "firstHitRank": null,
         "contextRecall": 1
       },
-      "elapsedMs": 42
+      "elapsedMs": 49
     },
     {
       "id": "chatview-host",
       "query": "webview message handling for chat queries history loading and edit review actions",
       "expectedPaths": [
-        "extension/src/chat/ChatView.ts"
+        "extension/src/trace/TraceBridge.ts"
       ],
       "retrievedFiles": [
-        "extension/src/chat/webview/messages.ts",
-        "extension/src/services/ChatHistoryStore.ts",
-        "extension/src/chat/ChatView.ts",
-        "extension/src/chat/webview/main.ts",
-        "extension/src/chat/webview/messages.test.ts",
-        "extension/src/chat/webview/tour.ts",
-        "extension/src/settings/SettingsPanel.ts"
+        "extension/src/services/EditReviewService.ts",
+        "extension/src/trace/protocol.ts",
+        "extension/src/settings/SettingsPanel.ts",
+        "extension/src/trace/TraceBridge.ts",
+        "extension/src/trace/legacy-history.ts",
+        "extension/src/trace/AgentView.ts",
+        "extension/src/agent-ui/components.tsx",
+        "scripts/studio-demo.js",
+        "extension/src/trace/SessionNotifier.ts",
+        "src/trace/replay.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "reciprocalRank": 0.25,
+        "ndcg": 0.43067655807339306,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 43
     },
     {
       "id": "model-routing",
@@ -713,15 +717,15 @@
       ],
       "retrievedFiles": [
         "src/agent/model-router.ts",
-        "src/agent/step-budget.ts",
+        "src/agent/presets.ts",
         "extension/package.json",
-        "src/core/retriever.ts",
+        "src/agent/step-budget.ts",
         "README.md",
-        "src/agent/session-memory.ts",
-        "src/cli/commands/search.ts",
+        "src/core/reranker.ts",
         "src/core/sqlite-store.ts",
-        "src/core/graph-expander.ts",
-        "src/agent/extra-tools.ts"
+        "src/core/retriever.ts",
+        "src/agent/types.ts",
+        "src/agent/session-memory.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -731,7 +735,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 53
     },
     {
       "id": "session-memory",
@@ -740,26 +744,26 @@
         "src/agent/session-memory.ts"
       ],
       "retrievedFiles": [
-        "src/agent/session-memory.ts",
+        "web/agent-memory.html",
+        "scripts/build-site.mjs",
         "src/agent/agent.ts",
+        "src/agent/session-memory.ts",
+        "extension/src/trace/TraceHost.ts",
+        "extension/src/trace/protocol.ts",
         "src/agent/agent-intelligence.test.ts",
-        "extension/README.md",
-        "src/agent/types.ts",
-        "README.md",
-        "extension/dev/gen-harness.mjs",
-        "src/agent/delegate.ts",
-        "src/trace/session.ts",
-        "web/index.html"
+        "web/index.html",
+        "web/code-rag.html",
+        "extension/src/agent-ui/components.tsx"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
+        "reciprocalRank": 0.25,
+        "ndcg": 0.43067655807339306,
         "hit": true,
-        "firstHitRank": 1,
+        "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 42
+      "elapsedMs": 52
     },
     {
       "id": "llm-providers",
@@ -768,26 +772,26 @@
         "src/agent/providers.ts"
       ],
       "retrievedFiles": [
+        "extension/src/shared/chat-models.ts",
         "src/agent/providers.ts",
-        "extension/package.json",
-        "extension/src/chat/webview/messages.ts",
+        "src/cli/base-url.ts",
+        "src/cli/base-url.test.ts",
+        "extension/src/trace/agent-settings.ts",
         "extension/src/shared/model-settings.ts",
-        "src/cli/commands/agent.ts",
-        "README.md",
-        "extension/README.md",
-        "extension/src/services/AgentService.ts",
-        "src/core/embedder.ts",
-        "extension/src/chat/ChatView.ts"
+        "src/agent/extra-tools.ts",
+        "src/agent/agent.ts",
+        "src/agent/types.ts",
+        "src/agent/model-router.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.6309297535714575,
         "hit": true,
-        "firstHitRank": 1,
-        "contextRecall": 0
+        "firstHitRank": 2,
+        "contextRecall": 1
       },
-      "elapsedMs": 31
+      "elapsedMs": 51
     },
     {
       "id": "tool-result-truncation",
@@ -798,24 +802,24 @@
       "retrievedFiles": [
         "src/agent/agent.ts",
         "src/agent/types.ts",
+        "src/agent/harness.test.ts",
         "src/agent/utils.ts",
         "src/core/embedder.ts",
-        "src/agent/utils.test.ts",
         "src/trace/ledger.ts",
-        "extension/src/services/AgentService.ts",
-        "src/agent/harness2.test.ts",
         "src/agent/extra-tools.ts",
+        "src/agent/utils.test.ts",
+        "src/trace/ledger.test.ts",
         "src/agent/delegate.test.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "reciprocalRank": 0.25,
+        "ndcg": 0.43067655807339306,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 4,
         "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 96
     },
     {
       "id": "shell-tool",
@@ -825,15 +829,15 @@
       ],
       "retrievedFiles": [
         "src/agent/extra-tools.ts",
-        "src/core/policy.ts",
-        "src/core/lsp/client.ts",
-        "extension/package.json",
-        "src/cli/commands/agent.ts",
+        "extension/src/trace/agent-settings.ts",
         "src/agent/agent.ts",
-        "src/cli/commands/mcp.ts",
+        "src/core/policy.ts",
+        "src/agent/sandbox.ts",
         "src/agent/types.ts",
         "src/trace/session.ts",
-        "src/trace/studio/client.ts"
+        "extension/src/agent-ui/transport.ts",
+        "src/cli/commands/mcp.ts",
+        "src/cli/commands/agent.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -843,7 +847,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 30
+      "elapsedMs": 57
     },
     {
       "id": "live-index-helper",
@@ -854,14 +858,14 @@
       "retrievedFiles": [
         "src/core/live-index.ts",
         "src/core/context.ts",
-        "src/core/types.ts",
+        "extension/src/trace/TraceHost.ts",
+        "src/core/sqlite-store.ts",
         "src/cli/commands/indexing.ts",
+        "scripts/indexnow-ping.mjs",
         "src/core/file-watcher.test.ts",
-        "extension/src/shared/indexing-form-html.ts",
-        "src/core/file-watcher.ts",
-        "README.md",
-        "src/cli/commands/mcp.ts",
-        "src/core/freshness.ts"
+        "src/core/live-index.test.ts",
+        "src/core/freshness.ts",
+        "src/core/file-watcher.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -871,7 +875,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 33
+      "elapsedMs": 62
     },
     {
       "id": "query-embedding-cache",
@@ -883,13 +887,13 @@
         "src/core/query-cache.ts",
         "src/core/multi-context.ts",
         "src/core/query-cache.test.ts",
-        "src/core/context.ts",
-        "src/core/retriever.ts",
+        "extension/src/trace/TraceBridge.ts",
         "extension/src/services/ContextService.ts",
+        "src/core/context.ts",
         "extension/src/providers/SearchProvider.ts",
-        "extension/src/chat/ChatView.ts",
-        "src/eval/runner.ts",
-        "src/core/streaming-retriever.test.ts"
+        "src/core/retriever.ts",
+        "src/core/embedder.ts",
+        "web/semantic-code-search.html"
       ],
       "metrics": {
         "recall": 1,
@@ -899,7 +903,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 39
+      "elapsedMs": 56
     },
     {
       "id": "graph-edge-queries",
@@ -909,14 +913,14 @@
       ],
       "retrievedFiles": [
         "src/core/code-graph.ts",
-        "src/core/sqlite-store.ts",
         "src/core/graph-extractor.ts",
+        "src/core/sqlite-store.ts",
+        "src/trace/retrieval.ts",
         "src/core/graph-expander.ts",
-        "src/core/context.ts",
         "src/core/ast-graph-extractor.ts",
         "src/trace/protocol.ts",
-        "README.md",
         "src/core/ast-graph-extractor.test.ts",
+        "src/core/ast-graph/shared.ts",
         "src/core/ast-graph/test-utils.ts"
       ],
       "metrics": {
@@ -927,7 +931,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 34
+      "elapsedMs": 57
     },
     {
       "id": "dependency-packing",
@@ -937,15 +941,71 @@
       ],
       "retrievedFiles": [
         "src/core/dependency-packer.ts",
-        "src/core/dependency-packer.test.ts",
         "src/core/context-packer.ts",
-        "src/trace/protocol.ts",
         "src/eval/metrics.ts",
+        "src/core/dependency-packer.test.ts",
+        "src/trace/protocol.ts",
         "src/trace/format.ts",
-        "src/core/context.ts",
         "src/trace/view-model.ts",
-        "src/core/context-packer.test.ts",
-        "src/core/types.ts"
+        "src/agent/providers.ts",
+        "src/core/repo-map.ts",
+        "web/context-engineering.html"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 45
+    },
+    {
+      "id": "streaming-stages",
+      "query": "streaming retrieval results stage by stage vector bm25 fused final",
+      "expectedPaths": [
+        "src/core/streaming-retriever.ts"
+      ],
+      "retrievedFiles": [
+        "src/core/streaming-retriever.ts",
+        "src/core/retriever.ts",
+        "src/trace/protocol.ts",
+        "src/trace/retrieval.ts",
+        "src/core/streaming-retriever.test.ts",
+        "src/trace/retrieval.test.ts",
+        "src/trace/session.test.ts",
+        "extension/src/health/RetrievalDebugPanel.ts",
+        "src/core/types.ts",
+        "src/trace/format.ts"
+      ],
+      "metrics": {
+        "recall": 1,
+        "reciprocalRank": 1,
+        "ndcg": 1,
+        "hit": true,
+        "firstHitRank": 1,
+        "contextRecall": 1
+      },
+      "elapsedMs": 43
+    },
+    {
+      "id": "line-chunking-fallback",
+      "query": "line based chunking with boundary patterns overlap and oversize splitting",
+      "expectedPaths": [
+        "src/core/chunker.ts"
+      ],
+      "retrievedFiles": [
+        "src/core/chunker.ts",
+        "src/core/ast-chunker.ts",
+        "extension/src/trace/fix-with-agent.ts",
+        "src/core/dependency-packer.test.ts",
+        "src/core/declarations.test.ts",
+        "src/core/lsp/index.ts",
+        "src/core/repo-map.test.ts",
+        "src/agent/session-memory.ts",
+        "src/core/ast-chunker.test.ts",
+        "src/core/context-packer.ts"
       ],
       "metrics": {
         "recall": 1,
@@ -958,88 +1018,32 @@
       "elapsedMs": 38
     },
     {
-      "id": "streaming-stages",
-      "query": "streaming retrieval results stage by stage vector bm25 fused final",
-      "expectedPaths": [
-        "src/core/streaming-retriever.ts"
-      ],
-      "retrievedFiles": [
-        "src/core/retriever.ts",
-        "src/core/streaming-retriever.ts",
-        "src/trace/protocol.ts",
-        "src/trace/retrieval.ts",
-        "src/core/streaming-retriever.test.ts",
-        "src/trace/retrieval.test.ts",
-        "src/core/retriever.integration.test.ts",
-        "extension/src/health/RetrievalDebugPanel.ts",
-        "src/trace/studio/components.tsx",
-        "src/core/query-profile.test.ts"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 0.5,
-        "ndcg": 0.6309297535714575,
-        "hit": true,
-        "firstHitRank": 2,
-        "contextRecall": 1
-      },
-      "elapsedMs": 37
-    },
-    {
-      "id": "line-chunking-fallback",
-      "query": "line based chunking with boundary patterns overlap and oversize splitting",
-      "expectedPaths": [
-        "src/core/chunker.ts"
-      ],
-      "retrievedFiles": [
-        "src/core/chunker.ts",
-        "src/core/ast-chunker.ts",
-        "src/cli/config.ts",
-        "src/core/audit.ts",
-        "src/core/context-packer.ts",
-        "src/core/chunker.test.ts",
-        "src/trace/desktop/shell.ts",
-        "src/core/sqlite-store.ts",
-        "src/core/embedder.ts",
-        "src/core/utils.ts"
-      ],
-      "metrics": {
-        "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
-        "hit": true,
-        "firstHitRank": 1,
-        "contextRecall": 1
-      },
-      "elapsedMs": 32
-    },
-    {
       "id": "guidelines-loading",
       "query": "loading project guideline markdown files into the agent prompt",
       "expectedPaths": [
-        "src/core/guidelines.ts"
+        "src/agent/project-instructions.ts"
       ],
       "retrievedFiles": [
         "src/core/guidelines.ts",
         "src/agent/agent.ts",
-        "src/eval/agent-runner.ts",
+        "src/agent/project-instructions.ts",
         "src/core/context.ts",
-        "src/cli/commands/agent.ts",
+        "src/agent/session-memory.ts",
         "src/agent/plan.ts",
         "src/agent/types.ts",
-        "extension/src/services/AgentService.ts",
-        "src/agent/delegate.ts",
-        "src/core/search.ts"
+        "src/trace/markdown.ts",
+        "extension/build.js",
+        "src/eval/agent-runner.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
+        "reciprocalRank": 0.3333333333333333,
+        "ndcg": 0.5,
         "hit": true,
-        "firstHitRank": 1,
+        "firstHitRank": 3,
         "contextRecall": 1
       },
-      "elapsedMs": 35
+      "elapsedMs": 41
     },
     {
       "id": "regex-extraction-fallback",
@@ -1049,22 +1053,22 @@
       ],
       "retrievedFiles": [
         "src/core/ast-graph-extractor.ts",
-        "src/core/ast-graph/test-utils.ts",
         "src/core/graph-extractor.ts",
+        "src/core/ast-graph/test-utils.ts",
         "src/core/retriever.ts",
-        "extension/.vscodeignore",
-        "README.md",
-        "src/core/ast-graph/shared.ts",
-        "src/core/sqlite-store.ts",
+        "src/core/ast-graph-shared.ts",
         "src/core/ast-graph-extractor.test.ts",
-        "src/core/ast-graph-shared.ts"
+        "src/core/ast-chunker.ts",
+        "src/trace/composer.ts",
+        "src/agent/model-errors.ts",
+        "src/core/sqlite-store.ts"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.6309297535714575,
         "hit": true,
-        "firstHitRank": 3,
+        "firstHitRank": 2,
         "contextRecall": 1
       },
       "elapsedMs": 48
@@ -1076,26 +1080,26 @@
         "src/core/multi-context.ts"
       ],
       "retrievedFiles": [
-        "src/core/multi-context.ts",
         "extension/src/services/ContextService.ts",
-        "README.md",
-        "extension/src/chat/webview/main.ts",
-        "extension/package.json",
+        "src/core/multi-context.ts",
+        "server.json",
+        "web/claude-code.html",
         "src/agent/agent.ts",
-        "src/cli/commands/search.ts",
-        "src/core/multi-context.test.ts",
-        "extension/src/chat/ChatView.ts",
-        "web/docs.html"
+        "web/mcp-server.html",
+        "scripts/build-site.mjs",
+        "web/index.html",
+        "web/windsurf.html",
+        "web/changelog.html"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 1,
-        "ndcg": 1,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.6309297535714575,
         "hit": true,
-        "firstHitRank": 1,
-        "contextRecall": 1
+        "firstHitRank": 2,
+        "contextRecall": 0
       },
-      "elapsedMs": 33
+      "elapsedMs": 32
     },
     {
       "id": "eval-metrics",
@@ -1104,26 +1108,26 @@
         "src/eval/metrics.ts"
       ],
       "retrievedFiles": [
-        "src/trace/retrieval.ts",
-        "src/core/retriever.ts",
-        "src/trace/ledger.ts",
-        "src/eval/metrics.ts",
+        "src/agent/session-memory.ts",
         "web/benchmarks.html",
-        "src/trace/protocol.ts",
-        "web/index.html",
-        "README.md",
+        "src/trace/retrieval.ts",
+        "scripts/build-benchmarks.mjs",
+        "src/eval/metrics.ts",
+        "src/eval/runner.ts",
         "src/eval/metrics.test.ts",
-        "src/eval/runner.ts"
+        "README.md",
+        "src/trace/protocol.ts",
+        "web/code-rag.html"
       ],
       "metrics": {
         "recall": 1,
-        "reciprocalRank": 0.25,
-        "ndcg": 0.43067655807339306,
+        "reciprocalRank": 0.2,
+        "ndcg": 0.38685280723454163,
         "hit": true,
-        "firstHitRank": 4,
+        "firstHitRank": 5,
         "contextRecall": 1
       },
-      "elapsedMs": 32
+      "elapsedMs": 40
     },
     {
       "id": "eval-runner-compare",
@@ -1133,15 +1137,15 @@
       ],
       "retrievedFiles": [
         "src/eval/runner.ts",
-        "src/cli/commands/eval-agent.ts",
-        "src/core/retriever.ts",
+        "README.md",
         "src/eval/runner.test.ts",
-        ".github/workflows/nightly.yml",
-        "src/trace/retrieval.ts",
+        "src/cli/commands/eval-agent.ts",
+        "scripts/build-benchmarks.mjs",
+        "src/eval/gold-set.test.ts",
         "src/trace/retrieval.test.ts",
         "src/eval/metrics.ts",
-        "src/eval/agent-runner.test.ts",
-        "src/eval/agent-runner.ts"
+        ".github/workflows/nightly.yml",
+        "web/benchmarks.html"
       ],
       "metrics": {
         "recall": 1,
@@ -1151,7 +1155,7 @@
         "firstHitRank": 1,
         "contextRecall": 1
       },
-      "elapsedMs": 34
+      "elapsedMs": 52
     },
     {
       "id": "agent-loop-flow",
@@ -1161,26 +1165,26 @@
         "src/agent/utils.ts"
       ],
       "retrievedFiles": [
-        "src/agent/agent.ts",
         "src/agent/types.ts",
-        "extension/src/services/AgentService.ts",
+        "src/agent/agent.ts",
+        "web/agentic-workflow.html",
         "src/agent/harness.test.ts",
-        "src/eval/agent-runner.ts",
+        "src/cli/session.ts",
+        "extension/src/trace/agent-settings.ts",
+        "extension/package.json",
         "src/agent/plan.ts",
-        "src/agent/harness2.test.ts",
-        "src/core/embedder.ts",
-        "src/agent/delegate.ts",
-        "src/core/reranker.ts"
+        "src/eval/agent-runner.ts",
+        "src/trace/replay.ts"
       ],
       "metrics": {
         "recall": 0.5,
-        "reciprocalRank": 1,
-        "ndcg": 0.6131471927654584,
+        "reciprocalRank": 0.5,
+        "ndcg": 0.38685280723454163,
         "hit": true,
-        "firstHitRank": 1,
+        "firstHitRank": 2,
         "contextRecall": 0.5
       },
-      "elapsedMs": 54
+      "elapsedMs": 62
     },
     {
       "id": "edit-apply-review-flow",
@@ -1190,26 +1194,26 @@
         "extension/src/services/EditReviewService.ts"
       ],
       "retrievedFiles": [
-        "extension/src/chat/webview/messages.ts",
-        "extension/src/chat/ChatView.ts",
+        "extension/src/agent-ui/components.tsx",
+        "src/trace/stack.ts",
         "extension/src/services/EditReviewService.ts",
-        "README.md",
-        "src/eval/agent-runner.ts",
-        "src/trace/checkpoints.ts",
-        "extension/src/services/VSCodeEditApplier.ts",
-        "src/agent/agent.ts",
+        "web/vscode.html",
         "extension/README.md",
-        "extension/src/services/EditReviewService.test.ts"
+        "extension/test/mocks/vscode.ts",
+        "web/agentic-workflow.html",
+        "extension/CHANGELOG.md",
+        "marketing/draft-claude-code-grounding.md",
+        "extension/src/agent-ui/transport.ts"
       ],
       "metrics": {
-        "recall": 1,
+        "recall": 0.5,
         "reciprocalRank": 0.3333333333333333,
-        "ndcg": 0.5109559939712153,
+        "ndcg": 0.3065735963827292,
         "hit": true,
         "firstHitRank": 3,
-        "contextRecall": 1
+        "contextRecall": 0.5
       },
-      "elapsedMs": 44
+      "elapsedMs": 54
     },
     {
       "id": "indexing-flow",
@@ -1222,25 +1226,25 @@
         "src/core/context.ts",
         "src/cli/commands/indexing.ts",
         "src/core/embedder.ts",
-        "src/core/types.ts",
+        "src/core/repo-map.ts",
+        "src/core/file-filter.ts",
+        "src/core/index-run.ts",
+        "src/core/embed-cache.ts",
         "extension/src/shared/indexing-settings.ts",
-        "extension/README.md",
-        "extension/src/services/ContextService.test.ts",
-        "src/core/lsp/index.ts",
-        "extension/package.json",
-        "extension/src/services/ContextService.ts"
+        "README.md",
+        "src/core/sqlite-store.ts"
       ],
       "metrics": {
-        "recall": 0.5,
+        "recall": 1,
         "reciprocalRank": 1,
-        "ndcg": 0.6131471927654584,
+        "ndcg": 0.8503449055347546,
         "hit": true,
         "firstHitRank": 1,
-        "contextRecall": 0.5
+        "contextRecall": 1
       },
-      "elapsedMs": 36
+      "elapsedMs": 60
     }
   ],
-  "meanLatencyMs": 37.56818181818182,
+  "meanLatencyMs": 57.45454545454545,
   "searchMode": "hybrid"
 }

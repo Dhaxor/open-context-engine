@@ -5,6 +5,7 @@ import * as path from "path";
 import { liveIndex } from "./live-index";
 import { OpenContext } from "./context";
 import { OpenContextConfig, IndexingResult, File } from "./types";
+import { FileWatcher } from "./file-watcher";
 
 const EMPTY_RESULT: IndexingResult = { newlyIndexed: [], alreadyIndexed: [], removed: [], duration: 0 };
 
@@ -65,6 +66,46 @@ describe("liveIndex", () => {
     } finally {
       await watcher!.stop();
     }
+  });
+});
+
+describe("a file that is saved during the first run", () => {
+  it("is put in after it", async () => {
+    const root = makeWorkspace();
+    const file = path.join(root, "a.ts");
+    fs.writeFileSync(file, "export function before() {}\n");
+    let asked = () => {}, release = () => {};
+    const embedding = new Promise<void>(r => { asked = r; }), open = new Promise<void>(r => { release = r; });
+    const cfg: OpenContextConfig = {
+      workspaceRoot: root, policy: false, embedding: { provider: "ollama", model: "mock", dimension: 4, batchSize: 8 },
+      embedder: { embed: async (texts) => { asked(); await open; return texts.map(() => [1, 2, 3, 4]); }, getDimension: () => 4, getModel: () => "mock" },
+    };
+    const context = await OpenContext.create(cfg);
+    let watching: FileWatcher | undefined;
+    const live = liveIndex(context, cfg, { debounceMs: 50, onWatching: (w) => { watching = w; } });
+    try {
+      await embedding; // the run has read the file
+      expect(watching).toBeDefined();
+      fs.writeFileSync(file, "export function after() {}\n");
+      await new Promise(r => setTimeout(r, 500));
+      release();
+      expect((await live).watcher).toBe(watching);
+      await waitFor(() => context.findSymbolDefinitions("after").length > 0, 5000);
+      expect(context.findSymbolDefinitions("before")).toEqual([]);
+    } finally {
+      release();
+      await live.catch(() => {});
+      await watching?.stop();
+      context.close();
+    }
+  });
+
+  it("leaves no watcher behind when the run fails", async () => {
+    const root = makeWorkspace();
+    const context = { incrementalIndex: async () => { throw new Error("no key"); } } as unknown as OpenContext;
+    let watching: FileWatcher | undefined;
+    await expect(liveIndex(context, config(root), { onWatching: (w) => { watching = w; } })).rejects.toThrow("no key");
+    expect((watching as any).watcher).toBeNull();
   });
 });
 

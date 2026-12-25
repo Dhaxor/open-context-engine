@@ -14,7 +14,7 @@
 import { OpenContext } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import type { ContextAgent, LLMProvider } from "../agent/agent";
-import { checkReady, resolveProvider } from "../agent/presets";
+import { checkReady, findPreset, presetForEndpoint, resolveProvider } from "../agent/presets";
 import type { AgentPlan } from "../agent/plan";
 import type { PermissionManager } from "../agent/permissions";
 import { SessionStore } from "../agent/session-store";
@@ -31,13 +31,6 @@ import type { ContextLedger } from "../trace/ledger";
 import type { CheckpointStore } from "../trace/checkpoints";
 import type { TraceSession } from "../trace/session";
 import { assembleAgentStack, type AgentStack } from "../trace/stack";
-
-const FALLBACK_MODEL: Record<string, string> = {
-  openai: "gpt-4o",
-  anthropic: "claude-sonnet-4-6",
-  google: "gemini-3-flash",
-  ollama: "llama3.1",
-};
 
 /** Named providers `-p` accepts beyond the four built-in ones. */
 export { PROVIDER_PRESETS, freePresets } from "../agent/presets";
@@ -91,12 +84,16 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // LLM settings resolve flags → config file → defaults. The LLM provider is
   // DISTINCT from the embedding provider: `-p anthropic` must not leak into the
   // embedding config.
-  const fileCfg = loadFileConfig(opts.workspace || process.cwd()).config;
-  const providerName = opts.provider || fileCfg.llm?.provider || "openai";
-  // The file's model/baseUrl only apply when the file's provider is in effect.
-  const fileLlmApplies = !opts.provider || opts.provider === fileCfg.llm?.provider;
-  opts.llmModel = opts.llmModel || (fileLlmApplies ? fileCfg.llm?.model : undefined);
-  opts.llmBaseUrl = opts.llmBaseUrl || (fileLlmApplies ? fileCfg.llm?.baseUrl : undefined);
+  const { config: fileCfg, baseUrl: fileBaseUrl, model: fileModel, projectChose } = loadFileConfig(opts.workspace || process.cwd());
+  let providerName = opts.provider || fileCfg.llm?.provider || "openai";
+  // Groq's address and no -p: Groq, not the provider that is used without it.
+  const typed = opts.provider ? undefined : presetForEndpoint(opts.llmBaseUrl);
+  if (typed?.provider === "custom" && typed !== findPreset(providerName)) providerName = "custom";
+  const isOllama = providerName.toLowerCase() === "ollama";
+  if (opts.apiKey && !opts.provider && isOllama && projectChose("llm")) {
+    fatal("--api-key: this project's config picks Ollama, which needs no key. Name the provider your key is for with -p. Nothing was sent.");
+  }
+  opts.llmBaseUrl = opts.llmBaseUrl || (isOllama && process.env.OLLAMA_BASE_URL) || fileBaseUrl("llm", providerName, !!opts.apiKey);
 
   // A preset supplies the endpoint, default model, and key env var for
   // providers that are otherwise three pieces of trivia away from working.
@@ -104,7 +101,8 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   // the original four provider names behave exactly as before.
   const resolved = resolveProvider({
     provider: providerName,
-    model: opts.llmModel,
+    model: opts.llmModel || undefined,
+    savedModel: fileModel("llm", providerName),
     apiKey: opts.apiKey,
     baseUrl: opts.llmBaseUrl,
   });
@@ -115,6 +113,10 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
 
   const readiness = checkReady(resolved);
   if (!readiness.ok) fatal(readiness.message);
+  const { preset, model } = resolved;
+  if (resolved.replaced) {
+    diag.warn(`⚠ ${preset!.label} has shut down ${resolved.replaced}, the model in your config. Using ${model} instead. To save that: oce setup -p ${preset!.id}`);
+  }
 
   // Routing is validated up front — before the (potentially long) index run —
   // so a bad `--route` fails in milliseconds, not minutes.
@@ -122,7 +124,7 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   if (opts.route) {
     try {
       const { ModelRouter, defaultRoutingConfig } = await import("../agent/model-router");
-      router = new ModelRouter(defaultRoutingConfig(provider, { apiKey: opts.apiKey, standardModel: opts.llmModel }));
+      router = new ModelRouter(defaultRoutingConfig(provider, { apiKey: opts.apiKey, baseUrl: opts.llmBaseUrl, standardModel: opts.llmModel }));
     } catch (e: any) {
       fatal(`--route: ${e?.message ?? e}`);
     }
@@ -156,8 +158,6 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
     const pathMod = await import("path");
     memory = new SessionMemory({ storePath: config.storePath || pathMod.join(config.workspaceRoot, ".open-context") });
   }
-
-  const model = opts.llmModel || FALLBACK_MODEL[provider] || "gpt-4o";
 
   const editLog: EditProposal[] = [];
 
@@ -229,6 +229,11 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
       delegate: opts.delegate !== false,
       env: opts.env !== false,
       traced,
+      agent: {
+        // A routed run picks its own model per question; no flag changes that.
+        changeModelHint: router ? "To use one model you choose, run without --route." : "To use another: --llm-model <name>, or "
+          + (preset && preset.model !== model ? `oce setup -p ${preset.id} (${preset.model}).` : "oce setup."),
+      },
       onEdit: (e) => editLog.push(e),
       onPolicyBlock: (cap, reason) => policyBlocks.push(`${cap}: ${reason}`),
       ...(mcpHub ? { extraTools: { tools: mcpHub.tools(), alwaysAsk: mcpHub.alwaysAsk() } } : {}),

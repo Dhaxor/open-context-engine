@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -33,7 +33,7 @@
   "headline": "Connect Codex to your codebase with MCP",
   "description": "Set up Open Context Engine as a local MCP server for Codex.",
   "datePublished": "2026-12-21",
-  "dateModified": "2026-12-21",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og-image.png",
   "author": {
     "@type": "Organization",
@@ -98,11 +98,11 @@
     <div class="chunk">setup/codex</div>
     <h1>Connect Codex to your codebase with MCP</h1>
     <p class="sub">Run Open Context Engine as a local MCP server for Codex. Point it at a repository to give the agent code search, symbol lookups and a compact repo map.</p>
-    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
   <section class="doc">
     <h2>Quick setup</h2>
-    <p>Install Node.js 22 or newer, then install the CLI. Replace the example path with the absolute path to your repository.</p>
+    <p>Install Node.js 22.12 or newer, then install the CLI. Replace the example path with the absolute path to your repository.</p>
     <pre>npm install -g @dhaxor/open-context
 codex mcp add open-context -- oce mcp --workspace /absolute/path/to/repo
 codex mcp list</pre>
@@ -130,7 +130,7 @@ args = ["mcp", "--workspace", "/absolute/path/to/repo"]</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

@@ -1,8 +1,8 @@
 {
   "name": "open-context-engine",
   "displayName": "Open Context Engine",
-  "description": "Local-first codebase indexing, semantic search, and an AI agent grounded in your code. Runs fully offline.",
-  "version": "0.9.0",
+  "description": "Local-first codebase indexing, semantic search, and an AI agent grounded in your code. Can run fully offline.",
+  "version": "0.9.1",
   "publisher": "open-context",
   "license": "MIT",
   "icon": "icon.png",
@@ -139,6 +139,11 @@
         "category": "Open Context"
       },
       {
+        "command": "openContext.chooseLLMAddress",
+        "title": "Choose Model Address",
+        "category": "Open Context"
+      },
+      {
         "command": "openContext.undoLastEdit",
         "title": "Undo Last Agent Edit",
         "category": "Open Context",
@@ -245,7 +250,7 @@
       {
         "id": "gettingStarted",
         "title": "Get Started with Open Context",
-        "description": "Index your codebase, configure API keys, and start chatting with context-aware AI.",
+        "description": "Index your codebase, connect a model, and start chatting with context-aware AI.",
         "steps": [
           {
             "id": "openChat",
@@ -262,7 +267,7 @@
           {
             "id": "indexWorkspace",
             "title": "Index your workspace",
-            "description": "Build a local semantic index of your codebase. Indexing runs on your machine — your code never leaves your device.\n\n[Index Workspace](command:openContext.indexWorkspace)",
+            "description": "Build a search index of your codebase, stored on your machine. It needs no API key and no download: search works by keyword from the start.\n\n[Index Workspace](command:openContext.indexWorkspace)",
             "media": {
               "image": "media/walkthrough/index.svg",
               "altText": "Index workspace command"
@@ -273,8 +278,8 @@
           },
           {
             "id": "configureKeys",
-            "title": "Set up API keys",
-            "description": "Add your LLM and embedding API keys so search and chat can run. Keys are stored securely via VS Code SecretStorage.\n\n[Open Settings](command:openContext.openSettings)",
+            "title": "Connect a model",
+            "description": "Chat needs a model: add the API key of a provider you use. An embedding key is optional and adds semantic search. Keys are kept in VS Code SecretStorage.\n\n[Open Settings](command:openContext.openSettings)",
             "media": {
               "image": "media/walkthrough/settings.svg",
               "altText": "Open Context settings"
@@ -420,13 +425,13 @@
             "local"
           ],
           "enumDescriptions": [
-            "OpenAI embeddings",
-            "Voyage AI embeddings (recommended for code, supports voyage-code-3)",
-            "Ollama local embeddings (requires a running Ollama server)",
-            "In-process local embeddings (ONNX — no API key, no server; needs the optional @huggingface/transformers package)"
+            "OpenAI. Needs an OpenAI API key; until one is set, search works by keyword.",
+            "Voyage AI, recommended for code (voyage-code-3). Needs a Voyage API key; until one is set, search works by keyword.",
+            "Ollama on your machine, no API key. Needs Ollama running and its model: ollama pull nomic-embed-text; until both are there, search works by keyword.",
+            "Inside the extension, no API key. Needs the @huggingface/transformers npm package (several hundred MB), which the extension does not include; without it, search works by keyword. Ollama is easier to set up."
           ],
           "default": "voyage",
-          "description": "Embedding provider (voyage-code-3 recommended for code)",
+          "markdownDescription": "Where semantic search gets its embeddings. Optional: until the provider you choose has what it needs, search works by keyword, with no key and no download. For `voyage` and `openai`, run **Open Context: Set Embedding API Key**. For `ollama`, start Ollama, run `ollama pull nomic-embed-text`, then **Open Context: Index Workspace**. For `local`, run `npm install @huggingface/transformers` in your home folder and reload the window; the first use downloads the model.",
           "order": 1
         },
         "openContext.embedding.model": {
@@ -444,8 +449,8 @@
             "OpenAI text-embedding-3-large (3072 dim)",
             "OpenAI text-embedding-3-small (1536 dim)",
             "Nomic embed text via Ollama (768 dim)",
-            "Jina embeddings v2 base code — in-process local, code-tuned (768 dim; gated on Hugging Face — downloads fail with 401 until access is granted)",
-            "all-MiniLM-L6-v2 — in-process local, small and fast (384 dim; ungated, the local default)"
+            "Jina embeddings v2 base code — for the local provider, code-tuned (768 dim; gated on Hugging Face — needs access to the model and HF_TOKEN set)",
+            "all-MiniLM-L6-v2 — for the local provider, small and fast (384 dim; ungated, its default)"
           ],
           "default": "voyage-code-3",
           "description": "Embedding model name",
@@ -474,9 +479,9 @@
             "custom"
           ],
           "enumDescriptions": [
-            "OpenAI (GPT-5.4, GPT-5 Codex, GPT-5)",
-            "Anthropic (Claude Opus 4.7, Sonnet 4.6, Haiku 4.5)",
-            "Google (Gemini 3.1 Pro, Gemini 3 Flash, Gemini 2.5)",
+            "OpenAI (GPT-5.4, GPT-5.4 mini)",
+            "Anthropic (Claude Opus 5.6, Sonnet 5.6, Haiku 5.5)",
+            "Google (Gemini Helium, Neon, Carbon; Helium has a free tier)",
             "Ollama — fully local, no API key (llama3.1, qwen2.5-coder, …)",
             "Custom OpenAI-compatible endpoint (OpenRouter, LM Studio, etc.)"
           ],
@@ -487,13 +492,13 @@
         "openContext.llm.model": {
           "type": "string",
           "default": "gpt-5.4",
-          "markdownDescription": "LLM model for chat and agent. Common choices:\n\n**OpenAI:** `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5-codex`, `gpt-5.3-codex`, `gpt-5.1-codex-max`, `gpt-5`, `gpt-4.1`\n\n**Anthropic:** `claude-opus-4-7`, `claude-sonnet-4-6`, `claude-haiku-4-5`\n\n**Google:** `gemini-3.1-pro-preview`, `gemini-3-flash-preview`, `gemini-3.1-flash-lite-preview`, `gemini-2.5-pro`, `gemini-2.5-flash`\n\n**Custom:** any model ID supported by your OpenAI-compatible endpoint",
+          "markdownDescription": "LLM model for chat and agent. Common choices:\n\n**OpenAI:** `gpt-5.4`, `gpt-5.4-mini`\n\n**Anthropic:** `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`\n\n**Google:** `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`\n\n**Custom:** any model ID supported by your OpenAI-compatible endpoint",
           "order": 5
         },
         "openContext.llm.baseUrl": {
           "type": "string",
           "default": "",
-          "description": "Base URL for OpenAI-compatible custom LLM endpoints (e.g. https://openrouter.ai/api/v1). Used when llm.provider is custom.",
+          "description": "Address of the OpenAI-compatible endpoint that llm.provider custom needs, in full (e.g. https://openrouter.ai/api/v1 or http://localhost:1234/v1). It can also be a proxy for another provider: the agent asks once whether that provider uses it. User settings only: your API key and code go there, so a folder cannot choose it.",
           "order": 5.5
         },
         "openContext.llm.apiKey": {
@@ -516,47 +521,47 @@
             "Never ask — for containers, CI, or throwaway checkouts. Shell commands still ask unless they run in a macOS Seatbelt sandbox (answer Always to stop asking)"
           ],
           "default": "auto-edit",
-          "description": "When the agent asks before acting. The mode picker in the agent's composer changes this."
+          "description": "When the agent asks before acting. The mode picker in the agent's composer overrides this for the open folder, until you change this setting. A folder's settings can only make it ask more often."
         },
         "openContext.agent.maxSteps": {
           "type": "number",
           "default": 25,
-          "description": "Maximum tool-use steps per agent turn"
+          "description": "Maximum tool-use steps per agent turn. A folder's settings can only lower it."
         },
         "openContext.agent.maxTokens": {
           "type": "number",
           "default": 4096,
-          "description": "Maximum tokens per agent LLM call"
+          "description": "Maximum output tokens per model call. Until you set it, models that think before answering get 16000. A folder's settings can only lower it."
         },
         "openContext.agent.historyTokenBudget": {
           "type": "number",
           "default": 120000,
-          "description": "Approximate token budget for conversation history; older messages are compacted when exceeded"
+          "description": "Approximate token budget for conversation history; older messages are compacted when exceeded. A folder's settings can only lower it."
         },
         "openContext.agent.maxToolResultChars": {
           "type": "number",
           "default": 24000,
-          "description": "Maximum characters from a tool result kept in history (longer results are truncated with a marker)"
+          "description": "Maximum characters from a tool result kept in history (longer results are truncated with a marker). A folder's settings can only lower it."
         },
         "openContext.agent.maxRetries": {
           "type": "number",
           "default": 3,
-          "description": "Maximum retries on transient LLM errors (429, 5xx, network)"
+          "description": "Maximum retries on transient LLM errors (429, 5xx, network). A folder's settings can only lower it."
         },
         "openContext.agent.allowEdits": {
           "type": "boolean",
           "default": true,
-          "description": "Give the agent tools to edit, create, and delete files in the workspace"
+          "description": "Give the agent tools to edit, create, and delete files in the workspace. A folder's settings can turn this off but not on."
         },
         "openContext.agent.shell.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Give the agent a `run-command` tool to execute non-interactive shell commands (tests, builds, linters) in the workspace root, so it can check its own work. Every command asks first in **Ask first** and **Auto-edit**; in **Full auto** a command runs unasked only inside a macOS Seatbelt sandbox (see `#openContext.agent.shell.sandbox#`). Narrow it with `#openContext.agent.shell.allowlist#`."
+          "markdownDescription": "Give the agent a `run-command` tool to execute non-interactive shell commands (tests, builds, linters) in the workspace root, so it can check its own work. Every command asks first in **Ask first** and **Auto-edit**; in **Full auto** a command runs unasked only inside a macOS Seatbelt sandbox (see `#openContext.agent.shell.sandbox#`). Narrow it with `#openContext.agent.shell.allowlist#`. A folder's settings can turn this off but not on."
         },
         "openContext.agent.shell.sandbox": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run agent shell commands under the OS sandbox: **macOS** Seatbelt denies network and limits writes to the workspace and temp dirs; **Linux** bubblewrap (when `bwrap` is installed) isolates the network but leaves the filesystem writable; **Windows** has no OS sandbox. A workspace policy can require it."
+          "markdownDescription": "Run agent shell commands under the OS sandbox: **macOS** Seatbelt denies network and limits writes to the workspace and temp dirs; **Linux** bubblewrap (when `bwrap` is installed) isolates the network but leaves the filesystem writable; **Windows** has no OS sandbox. A folder's settings cannot turn it off, and a workspace policy can require it."
         },
         "openContext.agent.shell.allowlist": {
           "type": "array",
@@ -564,12 +569,12 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Allowlist of command names the agent may run (e.g. `[\"npm\",\"git\",\"ls\"]`). Empty means any command is allowed. Matching is done against the first whitespace-delimited token in the command string."
+          "markdownDescription": "Allowlist of command names the agent may run (e.g. `[\"npm\",\"git\",\"ls\"]`). Empty means any command is allowed. Matching is done against the first whitespace-delimited token in the command string. A folder's list counts only when yours is empty."
         },
         "openContext.agent.shell.timeoutMs": {
           "type": "number",
           "default": 60000,
-          "description": "Default timeout for each shell command in milliseconds (1000..300000)"
+          "description": "Default timeout for each shell command in milliseconds (1000..300000). A folder's settings can only lower it."
         },
         "openContext.agent.audit.enabled": {
           "type": "boolean",
@@ -584,12 +589,12 @@
         "openContext.agent.routing.fastModel": {
           "type": "string",
           "default": "",
-          "description": "Model for the fast tier (empty = provider default, e.g. claude-haiku-4-5 / gpt-5.4-mini)"
+          "description": "Model for the fast tier (empty = provider default, e.g. claude-haiku-5-5 / gpt-5.4-mini)"
         },
         "openContext.agent.routing.reasoningModel": {
           "type": "string",
           "default": "",
-          "description": "Model for the reasoning tier (empty = provider default, e.g. claude-opus-4-7)"
+          "description": "Model for the reasoning tier (empty = provider default, e.g. claude-opus-5-6)"
         },
         "openContext.agent.mcpServers": {
           "type": "object",
@@ -716,23 +721,28 @@
     "verify": "npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.12",
     "@types/vscode": "~1.103.0",
     "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.3",
-    "chokidar": "^6.0.0",
-    "highlight.js": "^11.12.0",
-    "ignore": "^7.0.13",
-    "markdown-it": "^15.0.3",
-    "minimatch": "^10.2.6",
-    "openai": "^7.41.0",
+    "better-sqlite3": "^13.2.0",
+    "chokidar": "^6.0.1",
+    "highlight.js": "^11.13.0",
+    "ignore": "^7.0.18",
+    "markdown-it": "^15.2.1",
+    "minimatch": "^11.0.22",
+    "openai": "^7.82.1",
     "sqlite-vec": "^0.1.9",
     "tree-sitter-wasms": "^0.1.13",
     "web-tree-sitter": "~0.25.10"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "$minimatch"
+    }
   }
 }

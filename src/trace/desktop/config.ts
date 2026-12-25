@@ -9,7 +9,9 @@
  * process.
  */
 
-import { DEFAULT_MODEL_FOR_PROVIDER, EMBEDDING_MODELS, OpenContextConfig } from "../../core/types";
+import { DEFAULT_MODEL_FOR_PROVIDER, OpenContextConfig, findEmbeddingModel } from "../../core/types";
+import { defaultStorePath } from "../../core/context";
+import { readStoreIdentity } from "../../core/sqlite-store";
 import { loadFileConfig } from "../../cli/config-file";
 
 export interface DesktopConfigOptions {
@@ -25,26 +27,35 @@ export interface DesktopConfigOptions {
 export function resolveDesktopConfig(opts: DesktopConfigOptions = {}): OpenContextConfig {
   const env = opts.env ?? process.env;
   const workspace = opts.workspace || process.cwd();
-  const { config: file } = loadFileConfig(workspace);
+  const { config: file, baseUrl: fileBaseUrl, model: fileModel } = loadFileConfig(workspace, { env });
 
-  const chosen = opts.provider || env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider;
-  const provider = (chosen || "voyage") as OpenContextConfig["embedding"]["provider"];
+  const chosen = (opts.provider || env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
+  const savedModel = opts.model || fileModel("embedding", chosen);
+  // Nothing chosen: use the index the way it was built, as the CLI does. The
+  // default below would clear an index built with anything else.
+  const existing = chosen || savedModel ? null : readStoreIdentity(file.storePath || defaultStorePath(workspace));
+  const recorded = existing?.populated ? existing : null;
+  const provider = (chosen || recorded?.provider || (recorded?.keywordOnly ? "none" : "voyage")) as OpenContextConfig["embedding"]["provider"];
 
-  const modelKey = opts.model || file.embedding?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "voyage-code-3";
-  const info = EMBEDDING_MODELS[modelKey];
+  const modelKey = savedModel || recorded?.model || DEFAULT_MODEL_FOR_PROVIDER[provider] || "voyage-code-3";
+  const info = findEmbeddingModel(modelKey);
 
   let apiKey = opts.apiKey;
-  let baseUrl = opts.baseUrl || file.embedding?.baseUrl;
+  let baseUrl = opts.baseUrl || (provider === "ollama" ? env.OLLAMA_BASE_URL : undefined);
+  if (!baseUrl && ["openai", "voyage", "ollama"].includes(provider)) {
+    baseUrl = fileBaseUrl("embedding", provider);
+  }
   if (provider === "openai") apiKey = apiKey || env.OPENAI_API_KEY || env.OCE_EMBEDDING_API_KEY;
   else if (provider === "voyage") apiKey = apiKey || env.VOYAGE_API_KEY || env.OCE_EMBEDDING_API_KEY;
-  else if (provider === "ollama") baseUrl = baseUrl || env.OLLAMA_BASE_URL || "http://localhost:11434";
+  else if (provider === "ollama") baseUrl = baseUrl || "http://localhost:11434";
 
   // The same rule as the CLI: nothing chosen and no key for the default means
   // keyword-only search that works now, not an app that cannot index. The store
-  // refuses the fallback if it would cost an existing vector index.
+  // refuses the fallback if it would cost an existing vector index, which also
+  // covers an index recorded as built with a provider whose key is missing.
   const keywordOnly = provider === "none"
-    ? "explicit" as const
-    : !chosen && !apiKey ? "fallback" as const : undefined;
+    ? recorded?.keywordOnly ?? "explicit" as const
+    : !chosen && !apiKey && (provider === "voyage" || provider === "openai") ? "fallback" as const : undefined;
 
   return {
     workspaceRoot: workspace,
@@ -56,10 +67,12 @@ export function resolveDesktopConfig(opts: DesktopConfigOptions = {}): OpenConte
       model: info?.model ?? modelKey,
       apiKey,
       baseUrl,
-      dimension: info?.dimension ?? 1024,
+      dimension: info?.dimension ?? recorded?.dimension ?? 1024,
       batchSize: info?.batchSize ?? 32,
     },
     storePath: file.storePath,
+    // Opening the app is not a request to rebuild an index.
+    onMismatch: "refuse",
     maxFileSize: file.maxFileSize,
     chunkSize: file.chunkSize,
     chunkOverlap: file.chunkOverlap,

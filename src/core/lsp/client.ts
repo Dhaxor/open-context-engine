@@ -7,6 +7,7 @@
  * LSP is an accuracy upgrade over the AST graph, never a hard dependency.
  */
 import { spawn, type ChildProcess } from "child_process";
+import { launch } from "../program";
 import { createMessageReader, encodeMessage, type JsonRpcMessage } from "./protocol";
 import { pathToFileURL } from "url";
 import * as fs from "fs";
@@ -62,7 +63,8 @@ export class LspClient {
   static async start(opts: LspStartOptions): Promise<LspClient> {
     let proc: ChildProcess;
     try {
-      proc = spawn(opts.command, opts.args ?? [], { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const server = launch(opts.command, opts.args);
+      proc = spawn(server.file, server.args, { ...server.options, cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     } catch (e) {
       throw new LspError(`cannot start ${opts.command}: ${(e as Error).message}`, "spawn");
     }

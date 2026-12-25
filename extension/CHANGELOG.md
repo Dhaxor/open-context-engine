@@ -1,5 +1,76 @@
 # Change Log
 
+## 0.9.1 — the first run works
+
+- **Security: an address from a folder no longer gets your key.**
+  `openContext.llm.baseUrl` and API keys in settings are read from your user
+  settings only. If a folder names a different address, the agent stops and says
+  so. A folder's settings can make approval mode and the shell settings
+  stricter, not looser. The same goes for edits, web search, memory, the audit
+  log and the agent's limits.
+- **Security: each provider has its own API key.** There was one key for all of
+  them, and after switching provider the old provider's key went to the new one.
+  The key you have stays with the provider selected in your user settings, or
+  with the one its form names. If that provider needs no key, such as Ollama on
+  this machine, and the form says nothing, no provider gets it. Add a key for any
+  other provider you use.
+- **Security: the agent asks before another provider uses the address in
+  `openContext.llm.baseUrl`.** Switching from `custom` to `openai` used to send
+  the OpenAI key to the custom server. If you use a proxy, you are asked once
+  for each provider. **Open Context: Choose Model Address** changes the answer.
+  Ollama is no exception, unless the address is Ollama's own. There the question
+  is only whether an API key from an earlier version goes along, if you have one.
+- **`custom` without an address stops and says so.** It used to send its key,
+  your messages and code to OpenAI.
+- **An approval mode picked in the composer is for the open folder only.** It was
+  saved for every folder, so Full auto in a throwaway checkout carried over to
+  the next project. `openContext.agent.approvalMode` sets it everywhere.
+- **Security: on Windows, a program in the folder is not run** in place of the
+  installed one, such as a `git.exe`.
+- **`local` embeddings without their package no longer leave an empty index.**
+  Search works by keyword until the provider you choose has what it needs, and
+  the notice says what that is. A folder indexed with embeddings can be searched
+  without that key: the index is kept, with a keyword index beside it, and the
+  notice names the settings that open it again.
+- **Choosing Ollama before it runs no longer empties the index.** Search stays on
+  keywords and a notice says what to do; run **Open Context: Index Workspace**
+  once Ollama is ready. When Ollama stops later, a search answers from keywords
+  at once instead of after several seconds. Ollama models that the extension
+  does not list now work.
+- **A folder that was never indexed says so** instead of "No results found.".
+  Where only keyword search is available, the first search builds the index,
+  also with `openContext.indexOnStartup` off. With that off, a keyword index is
+  kept until you save an embedding key, which builds the semantic index at once,
+  or run **Open Context: Index Workspace**. It used to be cleared as soon as a
+  key or Ollama turned up.
+- **An index that `oce index` rebuilds in a terminal is picked up** when it is
+  finished. The extension went on with the old one until you reloaded the
+  window. An index for other embedding settings is left as it is, also after a
+  reload. Search then uses keywords until you run **Open Context: Index
+  Workspace** or choose another embedding provider or model, or until
+  `oce index` builds an index for yours again. While `oce index` is still at
+  work, its index is not replaced: a message asks you to run **Open Context:
+  Index Workspace** when it has finished. To search the new index, choose the
+  provider and the model it was built with, in any order. This works in a folder
+  that you have opened with this version before. The first time, an index that
+  `oce index` made for other settings is still replaced if your embedding
+  provider works.
+- **Code between functions can be found**, such as constants and class fields. An
+  index that 0.9.0 made with embeddings gets it when you run **Open Context:
+  Index Workspace**, which embeds every file again.
+- **The model list offers only current models.** New defaults: Claude Opus 5.6
+  for Anthropic and Gemini Helium for Google. A model you set yourself is kept.
+  Until you set `openContext.agent.maxTokens`, models that think before
+  answering get 16000 output tokens instead of 4096.
+- **Callers and callees come with search results.** The links between files
+  matched no file, so nothing was added. They work for relative imports in
+  TypeScript and JavaScript and for the project's own modules in Python.
+- A `custom` server on this machine, such as LM Studio, needs no API key.
+- Messages about Ollama say what to run. Model routing uses your
+  `openContext.llm.baseUrl`.
+- The address of an Anthropic proxy can end in `/v1`.
+- The screenshots on the Marketplace and Open VSX pages load again.
+
 ## 0.9.0 — the agent meets you where you work
 
 - **Fix with agent.** Errors and warnings get a **Fix with Open Context

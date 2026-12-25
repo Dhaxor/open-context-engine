@@ -18,15 +18,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** What appears on the page, in order. `label` is prose; `model`/`mode` come
  *  from the report itself so a stale label can't lie. */
 const ENTRIES = [
-  { group: "Open Context Engine's own gold set (44 cases)", items: [
-    { label: "keyword-only (BM25)", report: "eval/baseline.keyword.json" },
-    { label: "hybrid — voyage-code-3, equal-weight fusion", report: "eval/baseline.json" },
-    { label: "hybrid — local MiniLM, adaptive fusion", report: "eval/minilm.baseline.json" },
-  ]},
-  { group: "Flask 3.1.2 — a codebase OCE had never seen (27 cases)", items: [
+  { group: "Flask 3.1.2 (Python)", items: [
     { label: "keyword-only (BM25)", report: "eval/external/flask.baseline.json" },
     { label: "hybrid — voyage-code-3, equal-weight fusion", report: "eval/external/flask.hybrid.baseline.json" },
     { label: "hybrid — local MiniLM, adaptive fusion", report: "eval/external/flask.minilm.baseline.json" },
+  ]},
+  { group: "gin 1.10.0 (Go)", items: [
+    { label: "keyword-only (BM25)", report: "eval/external/gin.baseline.json" },
+    { label: "hybrid — local MiniLM, adaptive fusion", report: "eval/external/gin.minilm.baseline.json" },
+  ]},
+  // eval/baseline.json (voyage-code-3) is left out: it was scored on files this
+  // repository no longer has. Measuring it again needs a Voyage key.
+  { group: "Open Context Engine's own code", items: [
+    { label: "keyword-only (BM25)", report: "eval/baseline.keyword.json" },
+    { label: "hybrid — local MiniLM, adaptive fusion", report: "eval/minilm.baseline.json" },
   ]},
 ];
 
@@ -111,7 +116,7 @@ const html = `<!doctype html>
 ${sections}
 
     <h2>How to read this</h2>
-    <p class="note"><strong>keyword-only</strong> runs use BM25 alone (no embedding key, no vectors). <strong>hybrid</strong> fuses BM25 with vector similarity; since Oct 2026 the fusion weights adapt to query shape (definition-shaped queries lean BM25, paraphrases lean semantic) — the voyage rows above predate that change and are kept as the equal-weight reference. <strong>ctx-recall</strong> checks whether the gold file made it into the packed context an LLM actually receives. Gold sets are file-granular: a case passes when the gold file ranks in the top-10 unique files. Flask is an external, never-seen codebase — the honest test of a ranking change.</p>
+    <p class="note"><strong>keyword-only</strong> runs use BM25 alone (no embedding key, no vectors). <strong>hybrid</strong> fuses BM25 with vector similarity; since Oct 2026 the fusion weights adapt to query shape (definition-shaped queries lean BM25, paraphrases lean semantic) — the voyage row predates that change and is kept as the equal-weight reference. <strong>ctx-recall</strong> checks whether the gold file made it into the packed context an LLM actually receives. Gold sets are file-granular: a case passes when the gold file ranks in the top-10 unique files. Flask and gin are pinned releases of other people's code, so those numbers move only when the engine does; the scores on our own code also move as that code changes.</p>
   </section>
 </main>
 
@@ -119,7 +124,7 @@ ${sections}
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core<br>No telemetry. The index stays on your machine.</p>
     </div>
     <div class="cols">
       <div><span class="col-h">product</span>

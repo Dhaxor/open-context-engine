@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -53,7 +53,7 @@
     }
   ],
   "datePublished": "2026-11-08",
-  "dateModified": "2026-11-08",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og-image.png"
 }
 </script>
@@ -91,7 +91,7 @@
       "name": "Can semantic code search run offline and locally?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Open Context Engine embeds with an in-process MiniLM model (no API key), stores vectors and keyword indexes in local SQLite, and serves search fully offline. Remote embedding providers like Voyage remain an optional upgrade, and a keyword-only mode covers environments without vector support."
+        "text": "Yes. Open Context Engine can embed with an in-process MiniLM model (one optional npm package, no API key), stores vectors and keyword indexes in local SQLite, and serves search fully offline. Remote embedding providers like Voyage remain an optional upgrade, and without any embedding model it searches by keyword."
       }
     },
     {
@@ -99,7 +99,7 @@
       "name": "How is semantic code search quality measured?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "With committed gold sets scored on recall@k, MRR, and nDCG in CI. Open Context Engine publishes its numbers: hybrid recall@10 of 0.943 on its own codebase and 0.886 keyword-only, with adaptive fusion that tilts weights per query shape."
+        "text": "With committed gold sets scored on recall@k, MRR, and nDCG in CI. Open Context Engine publishes its numbers: with its free local model, hybrid recall@10 is 1.000 on Flask and 0.962 on gin, against 0.963 and 0.962 for keyword search alone."
       }
     }
   ]
@@ -168,7 +168,7 @@
     <div class="chunk">guides/semantic-code-search <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Semantic code search</h1>
     <p class="sub">Find code by what it means, not just what it says — how semantic search works over source code, where each pure approach fails, and what measured hybrid retrieval looks like.</p>
-    <p class="updated">Updated <time datetime="2026-11-08">8 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -195,12 +195,12 @@
     </ul>
 
     <h2>Run it locally in two commands</h2>
-    <pre>npm install -g @dhaxor/open-context
+    <pre>npm install -g @dhaxor/open-context @huggingface/transformers
 oce index && oce search "how does login validation work?"</pre>
-    <p>OCE embeds with an in-process MiniLM model by default — no API key, no network — and keeps vectors plus keyword indexes in local SQLite. Remote providers like Voyage are a drop-in upgrade for higher ceiling; keyword-only mode covers environments where vector search is unavailable, and every surface tells you which mode you're in.</p>
+    <p>The second package is optional. With it, OCE embeds with an in-process MiniLM model — no API key, and no network once the model is downloaded — and keeps vectors plus keyword indexes in local SQLite. Remote providers like Voyage are a drop-in upgrade for a higher ceiling. Without either, OCE searches by keyword, and every surface tells you which mode you're in.</p>
 
     <h2>Don't trust it unmeasured</h2>
-    <p>The uncomfortable question for any search tool: <em>what's your recall@10?</em> OCE scores committed gold sets in CI — <strong>hybrid recall@10 0.943, keyword-only 0.886</strong> on its own codebase, with per-query-shape adaptive fusion — and publishes the method and numbers on the <a href="/benchmarks">benchmarks page</a>. The <a href="/code-rag">code RAG guide</a> covers the full retrieval pipeline, and <a href="/mcp-server">the MCP server guide</a> shows how to serve the same search to Claude Code or Cursor.</p>
+    <p>The uncomfortable question for any search tool: <em>what's your recall@10?</em> OCE scores committed gold sets in CI — <strong>hybrid recall@10 1.000 on Flask and 0.962 on gin</strong> with the free local model — and publishes the method and numbers on the <a href="/benchmarks">benchmarks page</a>. The <a href="/code-rag">code RAG guide</a> covers the full retrieval pipeline, and <a href="/mcp-server">the MCP server guide</a> shows how to serve the same search to Claude Code or Cursor.</p>
 
     <h2 id="faq">Frequently asked questions</h2>
     <div class="faq">
@@ -211,7 +211,7 @@ oce index && oce search "how does login validation work?"</pre>
       <h3>Why doesn't plain vector search work well on code?</h3>
       <p>Two reasons: embeddings miss exact identifiers (lexical lookups), and naive line-count chunking embeds severed fragments. AST-aware chunking plus hybrid fusion fixes both.</p>
       <h3>Does it need the cloud?</h3>
-      <p>No. OCE runs embeddings in-process and stores everything in local SQLite — fully offline. Cloud embedding providers are an optional upgrade, not a requirement.</p>
+      <p>No. OCE can run embeddings in-process and stores everything in local SQLite — fully offline. Cloud embedding providers are an optional upgrade, not a requirement.</p>
       <h3>How do I evaluate a semantic code search tool?</h3>
       <p>Gold sets plus recall@k / MRR / nDCG in CI — see OCE's <a href="/benchmarks">published numbers</a>, and run the same harness on your own repo with <code>oce eval</code>.</p>
     </div>
@@ -222,7 +222,7 @@ oce index && oce search "how does login validation work?"</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

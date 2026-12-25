@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { execFile } from "child_process";
+import { launch } from "./program";
 import { File, FreshnessReport, GitState, IndexMetadata } from "./types";
 import { computeBlobName } from "./utils";
 
@@ -88,7 +89,9 @@ function didGitChange(indexed: GitState | undefined, current: GitState): boolean
 
 function git(cwd: string, args: string[]): Promise<string | undefined> {
   return new Promise((resolve) => {
-    const child = execFile("git", ["-C", cwd, ...args], { timeout: 2000 }, (err, stdout) => {
+    let command;
+    try { command = launch("git", ["-C", cwd, ...args]); } catch { return resolve(undefined); }
+    const child = execFile(command.file, command.args, { ...command.options, timeout: 2000 }, (err, stdout) => {
       if (err) return resolve(undefined);
       const out = stdout.trim();
       resolve(out || undefined);

@@ -43,12 +43,15 @@ export function classifyQueryShape(query: string): QueryShape {
   return weak >= 2 ? "definition" : "intent";
 }
 
+const CODE_NOUN = "code noun";
+const NUMBERED_NAME = "numbered name";
+
 /** shapeSignals with the intent-phrasing discount applied: an interrogative
- *  whose only definition evidence is generic code nouns ("how does the auth
- *  middleware work?") counts neither way. */
+ *  whose only definition evidence is generic code nouns or numbered names ("how
+ *  does the oauth2 middleware work?") counts neither way. */
 function interpretedSignals(query: string): { strong: number; weak: number } {
   const s = shapeSignals(query);
-  if (s.strong === 0 && s.weak >= 2 && intentPhrasing(query) && s.found.every(f => f === "code noun")) {
+  if (s.strong === 0 && s.weak >= 2 && intentPhrasing(query) && s.found.every(f => f === CODE_NOUN || f === NUMBERED_NAME)) {
     return { strong: 0, weak: 0 };
   }
   return { strong: s.strong, weak: s.weak };
@@ -71,8 +74,10 @@ export function shapeSignals(query: string): { strong: number; weak: number; fou
   // Quoted text and backticked code are explicit symbol references.
   if (/["'`][^"'`]+["'`]/.test(query)) note("quoted code", "strong");
 
-  // File paths / extensions: "src/auth.ts", "router.js", ".env loader".
-  if (/[\w./-]+\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|kt|swift|c|h|cpp|hpp|json|ya?ml|toml)\b/i.test(query)) note("file path", "strong");
+  // File paths / extensions: "src/auth.ts", "router.js", ".env loader". One
+  // path character before the dot is enough to decide; `+` there retried a long
+  // pasted word from every character in it.
+  if (/[\w./-]\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs|rb|php|kt|swift|c|h|cpp|hpp|json|ya?ml|toml)\b/i.test(query)) note("file path", "strong");
 
   for (const token of query.split(/[\s,;:?!()[\]{}]+/)) {
     if (!token) continue;
@@ -80,13 +85,16 @@ export function shapeSignals(query: string): { strong: number; weak: number; fou
     if (stripped.length < 3) continue;
     // snake_case / SCREAMING_CASE with a separator, camelCase/PascalCase with
     // 2+ humps, or embedded digits: real identifier spellings.
-    if (/^[A-Za-z]+(_[A-Za-z0-9]+)+$/.test(stripped)) { note(`snake_case: ${stripped}`, "strong"); continue; }
     if (/^[A-Z]+(_[A-Z0-9]+)+$/.test(stripped)) { note("SCREAMING_CASE", "strong"); continue; }
+    if (/^[A-Za-z]+(_[A-Za-z0-9]+)+$/.test(stripped)) { note(`snake_case: ${stripped}`, "strong"); continue; }
     const humps = stripped.slice(1).match(/[A-Z]/g)?.length ?? 0;
     // 2+ humps is unmistakably camelCase ("getUserData"). One internal hump is
     // only identifier-like when the token is long enough to be a compound
     // ("SessionInterface", "OpenContext") — short ones are acronyms or prose.
     if (humps >= 2 || (humps === 1 && stripped.length >= 8)) { note(`camelCase: ${stripped}`, "strong"); continue; }
+    // "sha256", "oauth2" and "utf8" are ordinary words in a question about
+    // code. Only digits inside a name ("handle2fa") make it an identifier.
+    if (/^[A-Za-z]+\d+$/.test(stripped)) { note(NUMBERED_NAME, "weak"); continue; }
     if (/\d/.test(stripped) && /^[A-Za-z]/.test(stripped)) { note(`alphanumeric: ${stripped}`, "strong"); continue; }
     // A single capitalised word is weak evidence ("Flask", "Werkzeug") —
     // prose also capitalises proper nouns, so it never carries alone.
@@ -95,7 +103,7 @@ export function shapeSignals(query: string): { strong: number; weak: number; fou
 
   // Generic code nouns ("class", "function", "middleware") are weak: intent
   // queries name them too ("how does the auth middleware work?").
-  if (/\b(class|function|method|struct|interface|enum|decorator|module|middleware|endpoint|route|handler|schema|config)\b/i.test(query)) note("code noun", "weak");
+  if (/\b(class|function|method|struct|interface|enum|decorator|module|middleware|endpoint|route|handler|schema|config)\b/i.test(query)) note(CODE_NOUN, "weak");
 
   return { strong, weak, found };
 }

@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -43,7 +43,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-12-21",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og/claude-desktop.png",
   "author": {
     "@type": "Organization",
@@ -110,14 +110,14 @@
     <div class="chunk">setup/claude-desktop <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Ask Claude Desktop about your code</h1>
     <p class="sub">Connect Claude Desktop to a local Open Context Engine MCP server to search your repository, locate symbols, and trace requests. The index runs on your machine. Tool results returned to Claude can include source snippets.</p>
-    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
     <h2>Claude Desktop MCP setup in brief</h2>
     <p>For local code search, install Open Context Engine, run <code>oce mcp install claude-desktop</code> from your repository, and fully quit and reopen Claude Desktop. This adds a local stdio server to <code>claude_desktop_config.json</code>. Claude's remote custom connectors use a different connection path.</p>
     <h2 id="step-1"><span class="step-tag">step 1 · 1 min</span>Install</h2>
-    <pre>npm install -g @dhaxor/open-context     # Node 22+</pre>
+    <pre>npm install -g @dhaxor/open-context     # Node 22.12+</pre>
 
     <h2 id="step-2"><span class="step-tag">step 2 · 30 s</span>Add it to Claude Desktop</h2>
     <p>Run this in the repository you want Claude to search:</p>
@@ -181,7 +181,7 @@ cd ~/code/web &amp;&amp; oce mcp install claude-desktop --name oce-web</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

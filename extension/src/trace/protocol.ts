@@ -35,7 +35,7 @@ export interface HistoryRow {
 
 /** What has to happen before the agent can run, when something does. */
 export interface SetupNeed {
-  kind: "no-workspace" | "llm-key" | "error";
+  kind: "no-workspace" | "llm-key" | "llm-address" | "error";
   message: string;
 }
 

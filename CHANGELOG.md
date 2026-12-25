@@ -1,5 +1,145 @@
 # Changelog
 
+## 0.9.1 — the first run works
+
+**Security**
+
+- **A cloned repository could take your API key.** In 0.9.0 and earlier, a
+  project's `.open-context/config.json` could name its own server address, and
+  `oce` sent it the key from your environment, the conversation and your code.
+  An address that is not the provider's own now needs your permission, once:
+  `trustedBaseUrls` in `~/.open-context/config.json`, or
+  `OCE_TRUSTED_BASE_URLS` in CI. If your team commits a proxy address, each
+  person has to allow it. If you ran the agent in a repository you do not
+  trust, replace the key.
+- **One provider's key could go to another's server.** With your own server
+  saved for one provider, a project that uses another one sent that one's key
+  there. A saved address and model now belong to the provider they were saved
+  with. If an embedding address has no provider next to it, `oce` asks for one.
+  `--llm-base-url` with the address of Groq, OpenRouter or Cerebras uses that
+  provider's key; without `-p`, the OpenAI key went there.
+- **On Windows, a repository could run its own programs.** A `git.exe` or
+  `rg.exe` in the project folder was started instead of the installed one.
+- `oce mcp --http` without a token refuses requests that come from a website,
+  and any request over 1 MB.
+
+**Fixed: a new install**
+
+- **`oce index` with no settings works.** It needed a package that npm does not
+  install, so every file failed and search found nothing. With nothing set up,
+  `oce` now uses keyword search and prints how to add semantic search. Install
+  the package and the next `oce index` moves the index up.
+- **The first index of a small project takes under a second, not several.** Node
+  spent seconds to minutes optimizing the parsers for TypeScript, JavaScript,
+  C++, Ruby, Kotlin and Swift, which also held up the exit. On Node 24 that took
+  over 1 GB of memory, and projects with Swift files ended in "Fatal process out
+  of memory". On Windows, `oce mcp` could crash as it stopped. A program of
+  your own that uses the library needs `node --liftoff-only` for this.
+- **Reading never clears an index.** A plain `oce search` after
+  `oce index -p none` emptied it. Only `oce index`, `oce watch`, `oce mcp`,
+  `push-index` and `pull-index` may rebuild one; the other commands use the
+  index as it was built, or stop and name the command to run. That includes an
+  index that has just been begun and has nothing in it yet.
+- **Working default models.** Google, Groq, Cerebras and OpenRouter had retired
+  the models `oce setup` recommended. Setup picks current ones, a saved config
+  that names one shut down for everyone switches over with a notice, and the
+  defaults are looked up every week. Configs saved for Groq, Cerebras and
+  OpenRouter find their key, and the one for Ollama reaches the server. Gemini 3
+  and later can use tools over several steps. When a provider no longer has your
+  model, `oce` names it and says how to pick another. Cerebras is listed as
+  paid: its trial needs a payment method.
+- Local and Ollama embedding models that `oce` does not list can be used:
+  it asks the model how long its vectors are. `pull-index` takes them too, and
+  an empty index that 0.9.0 left behind needs no `oce clean`.
+
+**Fixed: search**
+
+- **Code that no search could find is in the index.** In a file with functions,
+  the rest was left out: constants, tables, class fields, statements, and
+  functions held by a constant (`export const run = () => ...`). That was 3% to
+  9% of the code in the four projects we measured. Comments are searched too,
+  and decorators stay with the code below them.
+  A keyword index is read again on the next run. One with embeddings needs
+  `oce index`, or "Index Workspace" in VS Code, because its files have to be
+  embedded again; until then, files are added as they change.
+- **Callers and callees come with the results.** Import links were stored
+  without a file extension and matched no file, so graph expansion added
+  nothing. It follows relative imports in TypeScript and JavaScript, `require`
+  too, and imports of the project's own modules in Python, also through an
+  `index.ts` or `__init__.py` that passes them on. Path aliases such as
+  `@/lib/x`, default exports without a name, and imports in other languages are
+  not followed yet. Existing
+  indexes are repaired on the next index run, without embedding anything again.
+- A minified file without `.min.` in its name took minutes and up to 500 times
+  its size in the index, because every function in it was stored with the whole
+  line. It now takes under a second, and its own size.
+- `find-symbol-definition` finds constants, fields of classes, and functions
+  held by a constant. It shows every place with that name, up to five, tests
+  last. In C++, methods written outside their class are found by their name, and
+  as `Cart::add`. Members of interfaces and of C structs are not looked up yet.
+- A result over 8,000 characters was left out of the answer, even the best one.
+  It is now cut, also where a single line is that long. Long tables, JSON and
+  Markdown are stored in smaller parts, so the part that matches is shown. Lines
+  after a gap in the code have their right numbers.
+- When a query cannot be embedded (no network, Ollama stopped), search answers
+  from keywords and says so.
+- **Two processes can work on one folder.** One of them indexes at a time, and
+  the other waits and says for which. Both could end in "UNIQUE constraint
+  failed" or "database is locked" before. A process that was killed holds nobody
+  up. Files saved while the first index is built are in it, and files that a
+  server or `oce watch` could not store because the index was locked are tried
+  again.
+- An index run that is stopped, or whose provider goes down, no longer leaves
+  the index empty: old results stay until the new ones are there. Only a run for
+  another provider or model starts from nothing.
+- Files made to stall the import parser or a definition lookup no longer do.
+
+**Fixed: MCP**
+
+- Tools say when the index is empty, still being built or incomplete, instead
+  of "not found". `index-status` has the details. The built-in agent's tools do
+  the same, and so do `oce search`, `oce map` and `oce status`. Files that
+  failed, and a run that was stopped too early, are remembered in the index, so
+  a new process knows about them.
+- A running server uses an index that another `oce` command has rebuilt, and
+  answers from the old one until then. On Windows it says that the index is
+  being built instead. If the server's own settings name another provider than
+  the new index has, its tools say so, and how to search or rebuild it. It used
+  to need a restart, and on Windows files edited before that could lose semantic
+  search.
+- The server stops when its client closes the connection. It used to stay
+  behind after every closed editor window. After the update, end the servers of
+  0.9.0 that are still there, or restart the computer: they go on storing the
+  files you save without the code that 0.9.0 left out. The next index run
+  corrects that.
+- When the server cannot start, the client is told why, also when an option of
+  `oce mcp` is mistyped.
+- Tool descriptions reach the client also in projects that have their own `zod`.
+
+**Fixed: the CLI**
+
+- `oce index <folder>` indexes that folder, not the current one. Extra
+  arguments and missing folders are errors. Unquoted searches use every word.
+- `oce setup --global` saves for all projects. `--route` uses your configured
+  address. `OLLAMA_BASE_URL` applies to the agent.
+- `push-index` publishes nothing when it cannot make embeddings or when files
+  failed, so a CI job where `sqlite-vec` does not work or the provider is down
+  no longer replaces the index your team is using. To share an index without
+  embeddings, add `--provider none`. The artifact is replaced in one step and
+  keeps its owner, group and mode. `s3://` is refused with the way that works.
+- `pull-index` refuses an artifact that this machine cannot use, before it
+  replaces the index, and says when a download is not a complete artifact.
+- Git no longer offers the index. Commit the small `.open-context/.gitignore`
+  that `oce` writes, and the folder is gone from `git status`.
+- The GitHub Action also reviews pull requests of more than 20,000 lines, for
+  which GitHub returns no diff.
+- The GitHub Action works without extra setup: it indexes for keyword search.
+  Its comment holds the review alone, without progress messages.
+- `-p custom` with a server on this machine, such as LM Studio, needs no key.
+  `oce review` takes `--llm-base-url`.
+
+Node 22.12 or newer is required.
+
 ## 0.9.0 — the agent meets you where you work
 
 - **Your MCP servers, in the agent.** `mcpServers` in
@@ -61,8 +201,7 @@
 - **OS-sandboxed shell** (opt-in, or required by policy): Seatbelt on macOS
   (no network, writes limited to the workspace), bubblewrap on Linux
   (network isolated).
-- **`oce review`** and a reusable GitHub Action (`uses:
-  Dhaxor/open-context-engine@v0`) that reviews a PR diff grounded in the
+- **`oce review`** and a reusable GitHub Action (usage in `action.yml`) that reviews a PR diff grounded in the
   indexed codebase.
 - Index commands fail loudly on a nonexistent workspace root.
 

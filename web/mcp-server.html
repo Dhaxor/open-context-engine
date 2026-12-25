@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -58,7 +58,7 @@
     }
   ],
   "datePublished": "2026-11-03",
-  "dateModified": "2026-12-21",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og/mcp-server.png"
 }
 </script>
@@ -104,7 +104,7 @@
       "name": "Does my code leave my machine?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Indexing, embeddings (in-process MiniLM by default), and the SQLite index are entirely local. Over stdio the whole loop stays on your machine; over HTTP the server binds to localhost with bearer auth. There is no telemetry, and a policy system can force local-only mode org-wide."
+        "text": "No. Indexing, keyword search, the optional in-process MiniLM embeddings, and the SQLite index are entirely local. Over stdio the whole loop stays on your machine; over HTTP the server binds to localhost with bearer auth. There is no telemetry, and a policy system can force local-only mode org-wide."
       }
     }
   ]
@@ -176,20 +176,20 @@
     <div class="chunk">mcp/server <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">The MCP server for code search</h1>
     <p class="sub">Connect Claude Code, Cursor, or any MCP client to your real codebase: hybrid search, symbol definitions and references, repo maps, and file tools — served from a local index, over stdio or HTTP.</p>
-    <p class="updated">Updated <time datetime="2026-12-21">21 Dec 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
     <h2>What an MCP server for code search does</h2>
     <p>An <strong>MCP server for code search</strong> lets AI agents query your codebase through the <a href="https://modelcontextprotocol.io" rel="noopener">Model Context Protocol</a> instead of guessing from filenames. The agent calls tools — <em>search this repo</em>, <em>find where this symbol is defined</em>, <em>show its callers</em>, <em>read this file</em> — and each answer comes back grounded in the actual source. That's the difference between an agent that edits the right function and one that invents an API that doesn't exist.</p>
-    <p>Most code-search MCP servers wrap grep or plain vector search. OCE's server is backed by a measured retrieval engine: tree-sitter AST-aware chunking across 13 languages, dense vectors fused with BM25 keyword scoring (Reciprocal Rank Fusion), a code graph that rides callers and callees along with results, and an optional language server for compiler-grade symbol lookups. Recall@10 is <strong>0.943 hybrid / 0.886 keyword-only</strong> on committed gold sets — <a href="/benchmarks">published, not claimed</a>.</p>
+    <p>Most code-search MCP servers wrap grep or plain vector search. OCE's server is backed by a measured retrieval engine: tree-sitter AST-aware chunking across 13 languages, dense vectors fused with BM25 keyword scoring (Reciprocal Rank Fusion), a code graph that rides callers and callees along with results, and an optional language server for compiler-grade symbol lookups. With the free local model, recall@10 is <strong>1.000 on Flask and 0.962 on gin</strong>; the <a href="/benchmarks">benchmarks page</a> has every configuration.</p>
 
     <h2>Connect Claude Code (stdio)</h2>
     <p>Claude Code speaks MCP over stdio. Three commands and it's grounded — the <a href="/claude-code">Claude Code setup guide</a> walks through each step with verification:</p>
     <pre>npm install -g @dhaxor/open-context
-oce index                              # build the local index once (auto-updates on save)
+oce index                              # build the local index once
 oce mcp install claude-code          # register the MCP server</pre>
-    <p>That's it. Ask Claude Code <em>"where do we validate JWTs?"</em> and it will call <code>codebase-retrieval</code> before answering. The index lives in local SQLite and re-indexes as files change — nothing is uploaded anywhere.</p>
+    <p>That's it. Ask Claude Code <em>"where do we validate JWTs?"</em> and it will call <code>codebase-retrieval</code> before answering. The index lives in local SQLite, and the server re-indexes files as they change.</p>
 
     <h2>Connect Cursor, VS Code, Windsurf and Claude Desktop</h2>
     <p>The same command writes each client's own config file, merged into the servers already there:</p>
@@ -238,7 +238,7 @@ Arguments:
     </table>
 
     <h2>Local and private by default</h2>
-    <p>Everything runs on your machine: in-process MiniLM embeddings need no API key, the index is local SQLite, and degradation is graceful — if vector search is unavailable, keyword-only BM25 keeps the server useful. Over stdio, not a single byte leaves the loop. Over HTTP, the server binds to localhost behind a bearer token. There is no telemetry; a policy system can lock local-only mode org-wide with signatures that can't be loosened locally.</p>
+    <p>Everything runs on your machine: keyword search works at once, <code>npm install -g @huggingface/transformers</code> adds in-process MiniLM embeddings with no API key, and the index is local SQLite. Over stdio, not a single byte leaves the loop. Over HTTP, the server binds to localhost behind a bearer token. There is no telemetry; a policy system can lock local-only mode org-wide with signatures that can't be loosened locally.</p>
 
     <h2>An agentic workflow needs grounding — MCP is the wire</h2>
     <p>The MCP server is how any agent in an <a href="/agentic-workflow">agentic workflow</a> sees your code — and the retrieval underneath it is code RAG: <a href="/code-rag">how it works</a>. Read the <a href="/agentic-workflow">agentic workflow guide</a> for why retrieval is the bottleneck, or the <a href="/docs">docs</a> for search modes, team index sync, and troubleshooting. Task-based MCP setup lives in the <a href="/docs">docs</a>; the rest of the field guides are on <a href="/guides">guides</a>; pricing is on <a href="/pricing">pricing</a> (MIT core — free forever).</p>
@@ -263,7 +263,7 @@ Arguments:
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { GoogleCaller, contextWindowFor } from "./providers";
+import { AnthropicCaller, GoogleCaller, contextWindowFor, defaultMaxTokens } from "./providers";
 import { ContextAgent } from "./agent";
 import { AgentMessage } from "./types";
 
@@ -11,6 +11,19 @@ function sse(events: unknown[]): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("AnthropicCaller", () => {
+  it.each([
+    [undefined, "https://api.anthropic.com"], ["https://proxy.test", "https://proxy.test"],
+    ["https://proxy.test/v1", "https://proxy.test"], ["https://proxy.test/v1/", "https://proxy.test"],
+    ["https://proxy.test/v1/anthropic", "https://proxy.test/v1/anthropic"],
+  ])("finds the messages endpoint at %s", async (address, base) => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: any) => { urls.push(String(url)); return sse([{ type: "message_stop" }]); });
+    await new AnthropicCaller("claude-sonnet-5", "ak", address).call([{ role: "user", content: "hi" }], [], "system");
+    expect(urls).toEqual([`${base}/v1/messages`]);
+  });
 });
 
 describe("GoogleCaller", () => {
@@ -64,7 +77,37 @@ describe("GoogleCaller", () => {
     const roles = captured.contents.map((c: any) => c.role);
     expect(roles).toEqual(["user", "model", "user"]);
     expect(captured.contents[1].parts[0].functionCall.name).toBe("read-file");
-    expect(captured.contents[2].parts[0].functionResponse).toEqual({ name: "read-file", response: { result: "file body" } });
+    expect(captured.contents[2].parts[0].functionResponse).toEqual({ id: "call_x", name: "read-file", response: { result: "file body" } });
+  });
+
+  it("returns each call with the id and thought signature it arrived with", async () => {
+    // Gemini 3 and later answer 400 on the second step of a tool loop when the
+    // signature is missing, so losing it breaks every multi-step question.
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", async (_url: any, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      return sse(bodies.length === 1
+        ? [{ candidates: [{ content: { parts: [
+          { functionCall: { id: "fc-1", name: "look", args: { q: "a" } }, thoughtSignature: "sig-1" },
+          { functionCall: { id: "fc-2", name: "look", args: { q: "b" } } },
+        ] } }] }]
+        : [{ candidates: [{ content: { parts: [{ text: "done" }] }, finishReason: "STOP" }] }]);
+    });
+    const agent = new ContextAgent({
+      provider: "google", model: "gemini-helium", apiKey: "gk",
+      tools: [{ name: "look", description: "d", parameters: { type: "object", properties: {} }, handler: async (args: any) => `saw ${args.q}` }],
+    });
+    expect(await agent.run("q")).toBe("done");
+
+    const [, model, results] = bodies[1].contents;
+    expect(model.parts).toEqual([
+      { functionCall: { id: "fc-1", name: "look", args: { q: "a" } }, thoughtSignature: "sig-1" },
+      { functionCall: { id: "fc-2", name: "look", args: { q: "b" } } },
+    ]);
+    // Both results answer the one model turn above, in one user turn.
+    expect(bodies[1].contents).toHaveLength(3);
+    expect(results.role).toBe("user");
+    expect(results.parts.map((p: any) => [p.functionResponse.id, p.functionResponse.response.result])).toEqual([["fc-1", "saw a"], ["fc-2", "saw b"]]);
   });
 
   it("throws a status-carrying error on HTTP failure (retry classification)", async () => {
@@ -87,6 +130,44 @@ describe("provider construction matrix", () => {
     } finally {
       if (prev !== undefined) process.env.OLLAMA_BASE_URL = prev;
     }
+  });
+
+  it("reaches Ollama whether or not the address ends in /v1", async () => {
+    // `oce setup` saves the plain server address; the API is under /v1.
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: any) => {
+      urls.push(String(url?.url ?? url));
+      return sse([{ choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] }]);
+    });
+    for (const baseUrl of ["http://box:11434", "http://box:11434/", "http://box:11434/v1", "http://box:11434/v1/"]) {
+      await new ContextAgent({ provider: "ollama", model: "m", baseUrl, tools: [] }).run("q");
+    }
+    expect(urls).toEqual(Array(4).fill("http://box:11434/v1/chat/completions"));
+  });
+
+  it("explains a missing model instead of passing the raw 404 on", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: 404, message: "models/gemini-old is not found for API version v1beta" } }), { status: 404 }));
+    const agent = new ContextAgent({ provider: "google", model: "gemini-old", apiKey: "gk", tools: [], changeModelHint: "Pick another here." });
+    await expect(agent.run("q")).rejects.toThrow(/Google Gemini does not offer the model "gemini-old"[\s\S]*Pick another here\.[\s\S]*aistudio\.google\.com\/docs\/models/);
+  });
+});
+
+describe("defaultMaxTokens", () => {
+  it("reaches the request", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", async (_url: any, init: any) => {
+      body = JSON.parse(init.body);
+      return sse([{ candidates: [{ content: { parts: [{ text: "hi" }] }, finishReason: "STOP" }] }]);
+    });
+    await new ContextAgent({ provider: "google", model: "gemini-helium", apiKey: "gk", tools: [] }).run("q");
+    expect(body.generationConfig.maxOutputTokens).toBe(16_000);
+  });
+
+  it("leaves thinking models room to think, and others at the size free tiers accept", () => {
+    for (const m of ["gemini-helium", "claude-sonnet-5-6", "claude-haiku-5-5", "z-ai/glm-5.3:free", "qwen-3.8-27b"]) {
+      expect(defaultMaxTokens(m), m).toBe(16_000);
+    }
+    for (const m of ["openai/gpt-oss-120b", "gpt-5.4", "qwen2.5-coder:7b", "llama3.1"]) expect(defaultMaxTokens(m), m).toBe(4096);
   });
 });
 

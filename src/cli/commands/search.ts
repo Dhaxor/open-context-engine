@@ -1,16 +1,23 @@
-import { OpenContext } from "../../core/context";
-import { resolveConfig, withStoreOptions } from "../config";
+import { OpenContext, keywordOnlyNote } from "../../core/context";
+import { indexGap } from "../../core/index-gap";
+import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
+import { requireWorkspace } from "../workspace";
 
 export function registerSearchCommands(program: import("commander").Command, io: CliIo): void {
   const { text, json, progress } = io;
 
-  withStoreOptions(program.command("search <query>").description("Search codebase").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Provider").option("-m, --model <model>", "Model").option("--api-key <key>", "API key").option("-k, --top-k <n>", "Max results").option("--json", "Emit results as JSON (path, lines, score, snippet)")).action(async (query, opts) => {
+  // A query without quotes arrives as several arguments. Search for all of it,
+  // not just the first word.
+  withStoreOptions(program.command("search <query...>").description("Search codebase").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Provider").option("-m, --model <model>", "Model").option("--api-key <key>", "API key").option("-k, --top-k <n>", "Max results").option("--json", "Emit results as JSON (path, lines, score, snippet)")).action(async (words: string[], opts) => {
+    const query = words.join(" ");
     const ctx = await OpenContext.create(resolveConfig(opts, io));
     try {
+      const gap = indexGap(ctx);
       if (opts.json) {
-        const results = await ctx.searchRaw(query, opts.topK ? Number(opts.topK) : undefined);
-        json(results.map(r => ({
+        const { finalResults, keywordOnlyReason } = await ctx.searchDebug(query, opts.topK ? Number(opts.topK) : undefined);
+        if (keywordOnlyReason) io.diagnosticsFor(opts).warn(keywordOnlyNote(keywordOnlyReason));
+        json(finalResults.map(r => ({
           path: r.chunk.path,
           startLine: r.chunk.startLine,
           endLine: r.chunk.endLine,
@@ -23,19 +30,21 @@ export function registerSearchCommands(program: import("commander").Command, io:
       } else {
         text(await ctx.search(query));
       }
+      if (gap) io.diagnosticsFor(opts).warn(gap);
     } finally {
       ctx.close();
     }
   });
 
-  program.command("multi-search <query>").description("Search across multiple repositories at once (Team license required)")
+  program.command("multi-search <query...>").description("Search across multiple repositories at once (Team license required)")
     .option("--repos <paths>", "Comma-separated repo paths to search")
     .option("-p, --provider <provider>", "Embedding provider")
     .option("-m, --model <model>", "Embedding model")
     .option("--api-key <key>", "API key")
     .option("-k, --top-k <n>", "Max results", "15")
     .option("--no-index", "Skip indexing; query the existing per-repo indexes")
-    .action(async (query: string, opts: any) => {
+    .action(async (words: string[], opts: any) => {
+      const query = words.join(" ");
       const { loadEnterpriseEdition, getLicense } = await import("../../core/license");
       const ee = await loadEnterpriseEdition(getLicense());
       if (!ee) {
@@ -43,6 +52,7 @@ export function registerSearchCommands(program: import("commander").Command, io:
       }
       const repoPaths = String(opts.repos || "").split(",").map((s: string) => s.trim()).filter(Boolean);
       if (!repoPaths.length) { io.fatal("Specify repos with --repos <path1,path2,...>."); }
+      for (const repo of repoPaths) requireWorkspace(repo, io);
       const base = resolveConfig(opts, io);
       const mr = await ee.createMultiRepoContext({ repos: repoPaths.map((p: string) => ({ path: p })), base });
       if (opts.index !== false) {
@@ -63,15 +73,20 @@ export function registerSearchCommands(program: import("commander").Command, io:
     .option("--prefix <prefix>", "Restrict the map to files under this path prefix")
     .option("--no-index", "Print the map from the existing index without refreshing")
     .action(async (opts: any) => {
-      const ctx = await OpenContext.create(resolveConfig(opts, io));
+      const refresh = opts.index !== false;
+      const config = resolveConfig(opts, io, { requireCreds: refresh });
+      if (!refresh) config.embedder = staticEmbedder(config.embedding);
+      const ctx = await OpenContext.create(config);
       try {
-        if (opts.index !== false) {
+        if (refresh) {
           await ctx.incrementalIndex((s, c, t) => t > 0 && io.progress(`[${s}] ${c}/${t}   `));
           io.progress("\n");
         }
+        const gap = indexGap(ctx);
         const { buildRepoMap } = await import("../../core/repo-map");
         const map = buildRepoMap(ctx.getStore(), { maxChars: Number(opts.chars) || 4000, pathPrefix: opts.prefix || undefined });
         io.text(map || "Index is empty — run 'oce index' first.");
+        if (gap && ctx.getIndexHealth().state !== "empty") io.warn(gap);
       } finally {
         ctx.close();
       }
@@ -113,13 +128,13 @@ export function registerSearchCommands(program: import("commander").Command, io:
         }
         const expand = opts.expand !== false;
         const report = await runEval(
-          (query) => ctx.searchRaw(query, retrieveK, { expandSymbols: expand }),
+          (query) => ctx.searchRaw(query, retrieveK, { expandSymbols: expand, requireVectors: true }),
           cases,
           {
             k,
             // The packed check runs the REAL search() pipeline (default topK +
             // packing budget) — gold presence in it is what the LLM actually sees.
-            packedSearch: opts.packed !== false ? (query) => ctx.search(query, undefined, { expandSymbols: expand }) : undefined,
+            packedSearch: opts.packed !== false ? (query) => ctx.search(query, undefined, { expandSymbols: expand, requireVectors: true }) : undefined,
             onCase: (r, i, total) => {
               if (opts.json) return;
               const mark = r.error ? "✗ ERR" : r.metrics.hit ? `✓ @${r.metrics.firstHitRank}` : "✗ miss";

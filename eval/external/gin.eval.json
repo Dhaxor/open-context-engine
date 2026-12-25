@@ -18,7 +18,7 @@
   { "id": "logger-config", "query": "configuring the request logging middleware format", "expectedPaths": ["logger.go"], "notes": "LoggerConfig at logger.go:39" },
   { "id": "recovery-middleware", "query": "the panic recovery middleware handler", "expectedPaths": ["recovery.go"], "notes": "Recovery at recovery.go:33" },
   { "id": "auth-basic", "query": "basic auth middleware for credentials", "expectedPaths": ["auth.go"], "notes": "auth.go holds BasicAuth" },
-  { "id": "test-context-helper", "query": "creating a test Context with a recorder for unit tests", "expectedPaths": ["context_test.go"], "notes": "CreateTestContext at context_test.go:82" },
+  { "id": "test-context-helper", "query": "creating a test Context with a recorder for unit tests", "expectedPaths": ["test_helpers.go"], "notes": "CreateTestContext at test_helpers.go:10" },
   { "id": "deprecated-handler", "query": "old handler signatures kept for backwards compatibility", "expectedPaths": ["deprecated.go"], "notes": "deprecated.go whole file" },
   { "id": "debug-warnings", "query": "the warnings printed when HTML templates are set", "expectedPaths": ["debug.go"], "notes": "debugPrintWARNINGSetHTMLTemplate at debug.go:97" },
   { "id": "context-copy", "query": "copying the Context so a handler can outlive the request", "expectedPaths": ["context.go"], "notes": "Copy() at context.go:116" },

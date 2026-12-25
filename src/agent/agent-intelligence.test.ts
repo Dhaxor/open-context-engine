@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { ContextAgent } from "./agent";
+import { DEFAULT_TIER_MODELS } from "./presets";
 import { ModelRouter, defaultRoutingConfig } from "./model-router";
 import { SessionMemory } from "./session-memory";
 import { AgentMessage, StreamEvent, ToolDefinition } from "./types";
@@ -45,14 +46,14 @@ describe("ModelRouter classification", () => {
     const cfg = defaultRoutingConfig("anthropic", { apiKey: "k", standardModel: "my-main", fastModel: "my-fast" });
     expect(cfg.standard.model).toBe("my-main");
     expect(cfg.fast.model).toBe("my-fast");
-    expect(cfg.reasoning.model).toBe("claude-opus-4-7");
+    expect(cfg.reasoning.model).toBe(DEFAULT_TIER_MODELS.anthropic.reasoning);
     expect(() => defaultRoutingConfig("google" as any)).toThrow(/No default routing tiers/);
   });
 
   it("registerCaller pre-seeds the cache so no real caller is constructed", () => {
     const r = new ModelRouter(defaultRoutingConfig("anthropic", { apiKey: "k" }));
     const stub = stubCaller("hi");
-    r.registerCaller("anthropic", "claude-haiku-4-5", stub);
+    r.registerCaller("anthropic", DEFAULT_TIER_MODELS.anthropic.fast, stub);
     expect(r.getCaller(config.fast)).toBe(stub);
   });
 });
@@ -65,7 +66,7 @@ describe("ContextAgent with router + memory", () => {
   function routedAgent(opts: { memory?: SessionMemory; text?: string; capture?: { systems: string[] } }) {
     const router = new ModelRouter(defaultRoutingConfig("anthropic", { apiKey: "k" }));
     const stub = stubCaller(opts.text ?? "All done.", opts.capture);
-    for (const m of ["claude-haiku-4-5", "claude-sonnet-4-6", "claude-opus-4-7"]) {
+    for (const m of Object.values(DEFAULT_TIER_MODELS.anthropic)) {
       router.registerCaller("anthropic", m, stub);
     }
     // No apiKey needed: with a router the fixed caller is never constructed.
@@ -79,7 +80,7 @@ describe("ContextAgent with router + memory", () => {
     expect(answer).toBe("All done.");
     const selected = events.find(e => e.type === "model_selected");
     expect(selected?.tier?.name).toBe("fast");
-    expect(selected?.tier?.model).toBe("claude-haiku-4-5");
+    expect(selected?.tier?.model).toBe(DEFAULT_TIER_MODELS.anthropic.fast);
   });
 
   it("injects remembered facts into the system prompt and extracts new ones from answers", async () => {

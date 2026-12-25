@@ -1,5 +1,5 @@
 import * as path from "path";
-import { SqliteStore } from "./sqlite-store";
+import { SqliteStore, underPrefix } from "./sqlite-store";
 import { SearchResult, SearchConfig } from "./types";
 import { EmbeddingProvider } from "./embedder";
 import { Reranker } from "./reranker";
@@ -9,6 +9,7 @@ import { expandQuery } from "./query-expander";
 import { fusionProfile } from "./query-profile";
 import { QueryCache } from "./query-cache";
 import { GraphExpander } from "./graph-expander";
+import { moduleResolver } from "./code-graph";
 import { createLogger, errText } from "./log";
 
 const log = createLogger("retriever");
@@ -25,6 +26,9 @@ export interface RetrieveOptions {
    *  query embedding round-trip, so consumers get first results in
    *  milliseconds. See StreamingRetriever for the async-iterator wrapper. */
   onStage?: (stage: "bm25" | "vector" | "fused" | "reranked", results: SearchResult[]) => void;
+  /** Throw when the query cannot be embedded, instead of answering from
+   *  keywords. For measuring, where a silent switch would spoil the score. */
+  requireVectors?: boolean;
 }
 
 export type RetrievalStageName = "bm25" | "vector" | "fused" | "reranked" | "expanded";
@@ -54,6 +58,8 @@ export interface RetrievalDebugItem {
 /** Every candidate list one ranking run produced, kept so `retrieveDebug` can
  *  report on the same run `retrieve` returned. */
 export interface RankedStages {
+  /** Why this index with vectors was searched by keyword only. */
+  keywordOnlyReason?: string;
   vectorHits: SearchResult[];
   bm25Hits: SearchResult[];
   fused: SearchResult[];
@@ -73,6 +79,9 @@ export interface RetrievalDebugReport {
   final: RetrievalDebugItem[];
   /** Full final results (after expansion), so callers needn't re-run the pipeline. */
   finalResults: SearchResult[];
+  /** Set when the embedding provider failed on the query, so that only the
+   *  keyword half of the search ran. */
+  keywordOnlyReason?: string;
   packing?: { includedFiles: number; includedChunks: number; droppedChunks: number; totalChars: number; decisions: PackingDecision[]; preview: string };
 }
 
@@ -104,8 +113,13 @@ export class HybridRetriever {
   }
 
   async retrieve(query: string, opts: RetrieveOptions = {}): Promise<SearchResult[]> {
-    const { expansion } = await this.runPipeline(query, opts);
-    return expansion.results;
+    return (await this.retrieveWithReason(query, opts)).results;
+  }
+
+  /** `retrieve`, plus why only keywords were searched if that is what happened. */
+  async retrieveWithReason(query: string, opts: RetrieveOptions = {}): Promise<{ results: SearchResult[]; keywordOnlyReason?: string }> {
+    const { ranked, expansion } = await this.runPipeline(query, opts);
+    return { results: expansion.results, keywordOnlyReason: ranked.keywordOnlyReason };
   }
 
   /**
@@ -130,8 +144,10 @@ export class HybridRetriever {
     if (!(opts.expandSymbols ?? this.search.expandSymbols ?? true)) {
       return { results: trimmed, reasons: new Map<string, string>() };
     }
-    if (this.graphExpander) return this.graphExpander.expand(trimmed, query);
-    return this.expandResults(trimmed, query);
+    const { pathPrefix } = opts;
+    if (this.graphExpander) return this.graphExpander.expand(trimmed, query, { pathPrefix });
+    const { results, reasons } = this.expandResults(trimmed, query);
+    return { results: pathPrefix ? results.filter(r => underPrefix(r.chunk.path, pathPrefix)) : results, reasons };
   }
 
   /**
@@ -173,6 +189,7 @@ export class HybridRetriever {
       expanded: toDebugItems(expanded.results.slice(trimmed.length), expanded.reasons),
       final: toDebugItems(expanded.results, expanded.reasons),
       finalResults: expanded.results,
+      ...(ranked.keywordOnlyReason ? { keywordOnlyReason: ranked.keywordOnlyReason } : {}),
       packing: { ...packed, preview: packed.output.slice(0, 4000) },
     };
   }
@@ -198,13 +215,20 @@ export class HybridRetriever {
     // BEFORE the query embed — an empty vectorSearch alone would still spend
     // (or crash on) an embedding call that has nothing to consume it.
     let vectorHits: SearchResult[] = [];
+    let keywordOnlyReason: string | undefined;
     if (this.store.isVectorAvailable()) {
       let queryVec = this.cache.getEmbedding(vectorQuery);
       if (!queryVec) {
-        queryVec = (await this.embedder.embed([vectorQuery], "query"))[0];
-        this.cache.setEmbedding(vectorQuery, queryVec);
+        try {
+          queryVec = (await this.embedder.embed([vectorQuery], "query"))[0];
+          this.cache.setEmbedding(vectorQuery, queryVec);
+        } catch (err) {
+          // Ollama stopped, or no network: the keyword half still answers.
+          if (opts.requireVectors) throw err;
+          keywordOnlyReason = errText(err);
+        }
       }
-      vectorHits = this.store.vectorSearch(queryVec, candidateK, opts.pathPrefix);
+      if (queryVec) vectorHits = this.store.vectorSearch(queryVec, candidateK, opts.pathPrefix);
     }
     opts.onStage?.("vector", vectorHits);
 
@@ -246,7 +270,7 @@ export class HybridRetriever {
     if (this.search.adaptiveFusion !== false && fusion.shape === "definition") {
       results = promoteDeclarationMatches(results, query);
     }
-    return { vectorHits, bm25Hits, fused, results, finalK };
+    return { vectorHits, bm25Hits, fused, results, finalK, keywordOnlyReason };
   }
 
   private expandResults(results: SearchResult[], query: string): { results: SearchResult[]; reasons: Map<string, string> } {
@@ -434,13 +458,12 @@ export function extractRelativeImportSpecifiers(text: string): string[] {
 }
 
 export function resolveRelativeImportPaths(fromPath: string, specs: string[], indexedPaths: string[]): string[] {
-  const indexed = new Set(indexedPaths);
+  const resolve = moduleResolver(indexedPaths);
   const out: string[] = [];
-  const exts = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".cs"];
   for (const spec of specs) {
     const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
-    const candidates = exts.flatMap(ext => [`${base}${ext}`, `${base}/index${ext}`]);
-    for (const c of candidates) if (indexed.has(c) && !out.includes(c)) { out.push(c); break; }
+    const file = resolve(base, fromPath);
+    if (file && !out.includes(file)) out.push(file);
   }
   return out;
 }

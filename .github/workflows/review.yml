@@ -47,7 +47,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr diff "$NUMBER" > "$RUNNER_TEMP/pr.diff"
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # GitHub returns no diff of more than 20,000 lines; git does.
+          gh pr diff "$NUMBER" > "$RUNNER_TEMP/pr.diff" || git diff "$BASE...$HEAD" > "$RUNNER_TEMP/pr.diff"
 
       - name: Review the diff
         env:

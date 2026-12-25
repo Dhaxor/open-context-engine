@@ -1,6 +1,9 @@
 import * as vscode from "vscode";
 import * as path from "path";
-import { ContextService } from "./services/ContextService";
+import { chooseAddress } from "./trace/agent-settings";
+import { ContextService, type ContextStatus } from "./services/ContextService";
+import { explainKeywordSearch, keywordNotice, noEmbeddingKeyNeeded, providerLabel, takesEmbeddingKey } from "./shared/embedding-messages";
+import { llmProviderLabel } from "./shared/model-settings";
 import { AgentView } from "./trace/AgentView";
 import { TraceHost } from "./trace/TraceHost";
 import { TracePanel } from "./trace/TracePanel";
@@ -32,25 +35,15 @@ const STORE_SETTINGS = [
     "openContext.autoIndex",
 ];
 
+/** Tells the index command that the extension runs it, not the user. */
+const SCHEDULED = "scheduled";
+
 /** Show the user a real, actionable error for any failure that initializes the
  *  native SQLite binding (NMV mismatch, glibc skew, wrong arch, etc.). Until
  *  v0.1.1 the startup-index catch site swallowed these with a console.error
  *  the user could never see, which is why "indexing silently failed" was the
  *  first-run experience for paying customers on mismatched VS Code builds. */
 function reportIndexingError(err: unknown): void {
-  if (err instanceof Error && err.name === "KeywordFallbackRefusedError") {
-    // The store holds embeddings built with a key that is no longer set. The
-    // core refuses to wipe them for a keyword-only fallback; its message names
-    // CLI commands, so say it the extension's way.
-    outputChannel?.appendLine(`[${new Date().toISOString()}] ${err.message}`);
-    vscode.window.showWarningMessage(
-      "Open Context: this workspace's index was built with semantic search, but no embedding API key is set. Set the key it was built with to keep using it.",
-      "Set API Key",
-    ).then((pick) => {
-      if (pick === "Set API Key") void vscode.commands.executeCommand("openContext.setEmbeddingApiKey");
-    });
-    return;
-  }
   const diag = classifyNativeBindingError(err);
   outputChannel?.appendLine("");
   outputChannel?.appendLine(`[${new Date().toISOString()}] ${diag.title}`);
@@ -217,10 +210,48 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             const rootName = path.basename(s.workspaceRoot) || s.workspaceRoot;
             const modeSuffix = s.searchMode === "keyword-only" ? " · keyword-only" : "";
             statusBarItem.text = `$(database) Open Context: ${rootName} · ${s.indexedFiles} files${modeSuffix}`;
-            const keywordOnlyWhy = s.degradedKind === "keyword_only" ? "no embedding API key set" : "sqlite-vec unavailable on this platform";
-            statusBarItem.tooltip = `Open Context index: ${s.workspaceRoot}\n${s.totalChunks} chunks${s.searchMode === "keyword-only" ? `\nKeyword-only (BM25) search — ${keywordOnlyWhy}.` : ""}`;
+            const keywordOnly = s.degradedKind === "keyword_only" ? s.degradedReason : "Keyword-only (BM25) search — sqlite-vec unavailable on this platform.";
+            statusBarItem.tooltip = `Open Context index: ${s.workspaceRoot}\n${s.totalChunks} chunks${s.searchMode === "keyword-only" ? `\n${keywordOnly}` : ""}`;
             treeProvider.refresh();
         } catch {}
+    };
+    // Keyword-only search is announced once; after that the status bar, the
+    // settings page and Index Health carry it. `chosen`: the user just picked
+    // the provider, so answer even if this was said before.
+    const announceKeywordSearch = async (s: ContextStatus, chosen = false) => {
+        const flags = ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown", "openContext.localNoticeShown", "openContext.ollamaNoticeShown", "openContext.notBuiltNoticeShown", "openContext.rebuiltNoticeShown"];
+        if (s.searchMode === "hybrid") {
+            // Healthy again — re-arm so a future degraded period gets its one
+            // notice instead of being suppressed forever.
+            for (const memory of [context.globalState, context.workspaceState]) {
+                for (const flag of flags) if (memory.get<boolean>(flag)) await memory.update(flag, undefined);
+            }
+            return;
+        }
+        const reason = s.keywordReason;
+        const flag = !reason ? flags[0] : reason.kind === "no-key" ? flags[1] : reason.kind.startsWith("local") ? flags[2] : reason.kind === "not-built" ? flags[4] : reason.kind === "rebuilt" ? flags[5] : flags[3];
+        // An index of this folder that is kept is this folder's news; the rest is the machine's.
+        const memory = s.keptIndex || reason?.kind === "not-built" || reason?.kind === "rebuilt" ? context.workspaceState : context.globalState;
+        if (!chosen && memory.get<boolean>(flag)) return;
+        if (reason) {
+            await memory.update(flag, true);
+            outputChannel?.appendLine(`[${new Date().toISOString()}] ${explainKeywordSearch(reason, s.keptIndex)}`);
+            const notice = keywordNotice(reason, s.keptIndex);
+            const actions = [...new Set([notice.action, "Choose Provider"])];
+            vscode.window.showInformationMessage(notice.message, ...actions).then((pick) => {
+                if (pick === "Set API Key") void vscode.commands.executeCommand("openContext.setEmbeddingApiKey");
+                else if (pick === "Index Workspace") void vscode.commands.executeCommand("openContext.indexWorkspace");
+                // A kept index can need its model set as well.
+                else if (pick === "Choose Provider") void vscode.commands.executeCommand("workbench.action.openSettings", s.keptIndex ? "openContext.embedding" : "openContext.embedding.provider");
+            });
+        } else if (s.degradedKind !== "keyword_only") {
+            await memory.update(flag, true);
+            outputChannel?.appendLine(`[${new Date().toISOString()}] keyword-only mode: ${s.degradedReason ?? "sqlite-vec unavailable"}`);
+            vscode.window.showWarningMessage(
+                "Open Context: semantic search is unavailable on this platform — running keyword-only (BM25) search. Indexing and search still work.",
+                "Open Output",
+            ).then((pick) => { if (pick === "Open Output") outputChannel?.show(true); });
+        }
     };
     context.subscriptions.push(svc.onReindex((result) => {
         // Watch-mode reindexes are background work — failures shouldn't toast
@@ -230,18 +261,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         }
         void refreshStatus();
     }));
+    context.subscriptions.push(svc.onDidOpenIndex(async ({ rebuilt }) => {
+        // Nothing else says it in a window without a startup run, which ends in
+        // the same two lines, or when another process rebuilt the index since.
+        if (!rebuilt && vscode.workspace.getConfiguration("openContext").get<boolean>("indexOnStartup", true)) return;
+        await refreshStatus();
+        const s = await svc.getStatus();
+        if (s.indexedFiles) await announceKeywordSearch(s);
+    }));
+    context.subscriptions.push(svc.onKeywordIndexBuilt(async () => {
+        await refreshStatus();
+        await announceKeywordSearch(await svc.getStatus());
+    }));
     // One debounced re-index for every change that reopens the store in a new
     // embedding space. Settling first matters: a second change moments later
     // would close the store under a run the first one started.
     let reindexTimer: ReturnType<typeof setTimeout> | undefined;
-    const scheduleReindex = () => {
+    let deactivated = false;
+    const scheduleReindex = (wait = 1500) => {
         if (reindexTimer) clearTimeout(reindexTimer);
+        if (deactivated) return; // a run that this has stopped gets here afterwards
         reindexTimer = setTimeout(() => {
             reindexTimer = undefined;
-            void vscode.commands.executeCommand("openContext.indexWorkspace");
-        }, 1500);
+            void vscode.commands.executeCommand("openContext.indexWorkspace", SCHEDULED);
+        }, wait);
     };
-    context.subscriptions.push({ dispose: () => { if (reindexTimer) clearTimeout(reindexTimer); } });
+    context.subscriptions.push({ dispose: () => { deactivated = true; if (reindexTimer) clearTimeout(reindexTimer); } });
 
     context.subscriptions.push(svc.onEmbeddingKeyChanged(({ rebuild }) => {
         // Every key-save path lands here — the command, the settings panel,
@@ -252,12 +297,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         if (rebuild) scheduleReindex();
         else void refreshStatus();
     }));
-
-    const restartWatching = async () => {
-        if (vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true)) {
-            await svc.startWatching().catch((err) => console.error("[openContext] watcher failed:", err));
-        }
-    };
 
     const runIndex = async (
         label: string,
@@ -279,10 +318,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                         // Partial success: be honest about what didn't make it in,
                         // and that the next index run will retry those files.
                         vscode.window.showWarningMessage(
-                            `Indexed ${s.indexedFiles} files, but ${result.failed.length} failed to embed and will be retried on the next index. ${result.failedReason ?? ""}`.trim(),
+                            `Indexed ${s.indexedFiles} files, but ${result.failed.length} failed to embed and will be retried on the next index. ${svc.explainError(result.failedReason)}`.trim(),
                         );
                     } else {
-                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)`);
+                        // After "rebuilt" the user may have to run it again, so say how to go on.
+                        const mode = s.keywordReason?.kind === "rebuilt" ? explainKeywordSearch(s.keywordReason, s.keptIndex) : s.degradedReason;
+                        vscode.window.showInformationMessage(`Indexed ${path.basename(s.workspaceRoot)}: ${s.indexedFiles} files (${s.totalChunks} chunks)${s.keywordReason ? `. ${mode}` : ""}`);
                     }
                 } catch (err: any) {
                     // The run may have rebuilt the store before failing; don't
@@ -298,19 +339,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                         if (!svc.indexRunSinceReopen()) scheduleReindex();
                         return;
                     }
-                    vscode.window.showErrorMessage(`Indexing failed: ${err.message}`);
+                    vscode.window.showErrorMessage(`Indexing failed: ${svc.explainError(err)}`);
                 }
             },
         );
     };
 
     context.subscriptions.push(
-        vscode.commands.registerCommand("openContext.indexWorkspace", async () => {
-            await runIndex("Indexing workspace...", (progress, token) =>
-                svc.indexWorkspace((status, current, total) => {
+        vscode.commands.registerCommand("openContext.indexWorkspace", async (by?: unknown) => {
+            const asked = by !== SCHEDULED;
+            if (!asked && svc.waitsForAnother()) return scheduleReindex(3000);
+            await runIndex("Indexing workspace...", async (progress, token, rebase) => {
+                if (await svc.closeForSemanticRun(asked)) rebase();
+                return svc.indexWorkspace((status, current, total) => {
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
-                }, token),
-            );
+                }, token, asked);
+            });
         }),
 
         vscode.commands.registerCommand("openContext.selectIndexWorkspace", async () => {
@@ -330,7 +374,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                     progress.report({ message: total > 0 ? `${status}: ${current}/${total}` : status });
                 }, token, rebase),
             );
-            await restartWatching();
             traceHost.notifyStateChanged();
         }),
 
@@ -345,9 +388,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                     throw new Error(`Current file is not under the indexed workspace: ${root}`);
                 }
                 const content = await vscode.workspace.fs.readFile(fileUri);
-                const r = await ctx.addFiles([{ path: filePath, contents: new TextDecoder().decode(content) }]);
+                const r = await svc.write(index => index.addFiles([{ path: filePath, contents: new TextDecoder().decode(content) }]));
                 if (r.failed?.length) {
-                    vscode.window.showWarningMessage(`Failed to embed ${filePath}: ${r.failedReason ?? "embedding error"} — it will be retried on the next index.`);
+                    vscode.window.showWarningMessage(`Failed to embed ${filePath}: ${svc.explainError(r.failedReason ?? "embedding error")} — it will be retried on the next index.`);
                 } else {
                     vscode.window.showInformationMessage(`Re-indexed: ${filePath}`);
                 }
@@ -361,8 +404,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             const indexedPath = item?.file?.path ?? item?.path;
             if (!indexedPath) return;
             try {
-                const ctx = await svc.getContext();
-                await ctx.removeFromIndex([indexedPath]);
+                await svc.write(index => index.removeFromIndex([indexedPath]));
                 vscode.window.showInformationMessage(`Removed: ${indexedPath}`);
                 treeProvider.refresh();
             } catch (err: any) {
@@ -378,7 +420,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                 const doc = await vscode.workspace.openTextDocument({ content: result, language: "plaintext" });
                 await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
             } catch (err: any) {
-                vscode.window.showErrorMessage(`Search failed: ${err.message}`);
+                vscode.window.showErrorMessage(`Search failed: ${svc.explainError(err)}`);
             }
         }),
 
@@ -483,7 +525,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
         vscode.commands.registerCommand("openContext.setEmbeddingApiKey", async () => {
             // The key belongs to whichever provider is selected, so name it.
             const provider = vscode.workspace.getConfiguration("openContext").get<string>("embedding.provider", "voyage");
-            const label = ({ voyage: "Voyage", openai: "OpenAI" } as Record<string, string>)[provider] ?? provider;
+            if (!takesEmbeddingKey(provider)) {
+                vscode.window.showInformationMessage(noEmbeddingKeyNeeded(provider));
+                return;
+            }
+            const label = providerLabel(provider);
             const value = await vscode.window.showInputBox({
                 prompt: `${label} embedding API key (stored in VS Code SecretStorage). To use another provider, change openContext.embedding.provider first.`,
                 password: true,
@@ -492,19 +538,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             // setEmbeddingApiKey fires onEmbeddingKeyChanged, which re-indexes
             // when the workspace is meant to have an index.
             const rebuilding = await svc.setEmbeddingApiKey(value);
+            const status = await svc.getStatus().catch(() => undefined);
             vscode.window.showInformationMessage(
-                !value ? "Embedding API key cleared."
+                !value ? `${label} embedding API key cleared.`
                     : rebuilding ? `${label} key saved — re-indexing with semantic search.`
+                    : status?.totalChunks && !status.keywordReason ? `${label} key saved. Search is semantic now.`
                     : `${label} key saved. Run "Open Context: Index Workspace" to build the index.`,
             );
         }),
 
         vscode.commands.registerCommand("openContext.setLLMApiKey", async () => {
-            const value = await vscode.window.showInputBox({ prompt: "LLM API key (stored securely via VS Code SecretStorage)", password: true });
+            const provider = vscode.workspace.getConfiguration("openContext").get<string>("llm.provider", "openai");
+            const label = `${llmProviderLabel(provider)} API key`;
+            const value = await vscode.window.showInputBox({
+                prompt: `Agent: ${label}${provider === "ollama" ? " (usually not needed)" : ""}, stored in VS Code SecretStorage. To use another provider, change openContext.llm.provider first.`,
+                password: true,
+            });
             if (value === undefined) return;
-            await svc.setLLMApiKey(value);
-            vscode.window.showInformationMessage(value ? "LLM API key saved." : "LLM API key cleared.");
+            await svc.setLLMApiKey(value, provider);
+            vscode.window.showInformationMessage(`Agent: ${label} ${value ? "saved" : "cleared"}.`);
         }),
+
+        vscode.commands.registerCommand("openContext.chooseLLMAddress", chooseAddress),
 
         vscode.commands.registerCommand("openContext.explainWithContext", async () => {
             const editor = vscode.window.activeTextEditor;
@@ -540,7 +595,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
                     ed.revealRange(new vscode.Range(start, end));
                 }
             } catch (err: any) {
-                vscode.window.showErrorMessage(`Search failed: ${err.message}`);
+                vscode.window.showErrorMessage(`Search failed: ${svc.explainError(err)}`);
             }
         }),
     );
@@ -552,44 +607,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             try {
                 const r = await svc.indexWorkspace();
                 await refreshStatus();
-                // One-time keyword-only notice: persistent signal lives in the
-                // status bar + health panel, so don't toast on every command.
-                const status = await svc.getStatus();
-                if (status.searchMode === "keyword-only" && status.degradedKind === "keyword_only") {
-                    // No embedding key yet — the first run for most installs. Keyword
-                    // search works; say so once and offer the way to semantic search.
-                    if (!context.globalState.get<boolean>("openContext.noKeyNoticeShown")) {
-                        await context.globalState.update("openContext.noKeyNoticeShown", true);
-                        // Only Voyage and OpenAI need a key, so the keyless fallback means one of them.
-                        const chosen = vscode.workspace.getConfiguration("openContext").get<string>("embedding.provider", "voyage") === "openai" ? "OpenAI" : "Voyage";
-                        const other = chosen === "OpenAI" ? "Voyage" : "OpenAI";
-                        vscode.window.showInformationMessage(
-                            `Open Context: indexed with keyword search. For semantic search, set a ${chosen} API key, or choose another embedding provider — ${other}, or Ollama for free local embeddings.`,
-                            "Set API Key",
-                            "Choose Provider",
-                        ).then((pick) => {
-                            if (pick === "Set API Key") void vscode.commands.executeCommand("openContext.setEmbeddingApiKey");
-                            else if (pick === "Choose Provider") void vscode.commands.executeCommand("workbench.action.openSettings", "openContext.embedding");
-                        });
-                    }
-                } else if (status.searchMode === "keyword-only" && !context.globalState.get<boolean>("openContext.keywordOnlyNoticeShown")) {
-                    await context.globalState.update("openContext.keywordOnlyNoticeShown", true);
-                    outputChannel?.appendLine(`[${new Date().toISOString()}] keyword-only mode: ${status.degradedReason ?? "sqlite-vec unavailable"}`);
-                    vscode.window.showWarningMessage(
-                        "Open Context: semantic search is unavailable on this platform — running keyword-only (BM25) search. Indexing and search still work.",
-                        "Open Output",
-                    ).then((pick) => { if (pick === "Open Output") outputChannel?.show(true); });
-                } else if (status.searchMode === "hybrid") {
-                    // Healthy again — re-arm so a future degraded period gets
-                    // its one toast instead of being suppressed forever.
-                    for (const flag of ["openContext.keywordOnlyNoticeShown", "openContext.noKeyNoticeShown"]) {
-                        if (context.globalState.get<boolean>(flag)) await context.globalState.update(flag, undefined);
-                    }
-                }
+                await announceKeywordSearch(await svc.getStatus());
                 if (r.failed?.length) {
                     outputChannel?.appendLine(`[${new Date().toISOString()}] startup index: ${r.failed.length} file(s) failed to embed (will retry on next index). ${r.failedReason ?? ""}`);
                     vscode.window.showWarningMessage(
-                        `Open Context: ${r.failed.length} file(s) failed to embed during startup indexing — they'll be retried on the next index.`,
+                        `Open Context: ${r.failed.length} file(s) failed to embed and will be retried on the next index. ${svc.explainError(r.failedReason)}`.trim(),
                         "Open Output",
                     ).then((pick) => { if (pick === "Open Output") outputChannel?.show(true); });
                 }
@@ -621,16 +643,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<E2EHan
             if (!STORE_SETTINGS.some((key) => e.affectsConfiguration(key))) return;
             await svc.dispose();
             svc.bindExtensionContext(context);
-            if (vscode.workspace.getConfiguration("openContext").get<boolean>("autoIndex", true)) {
-                await svc.startWatching().catch(() => {});
-            }
             // A reopen in a new embedding space (provider, model, key — or a key
             // saved in another window, since SecretStorage is shared, taking
             // effect here) rebuilds the store empty, and the watcher only picks
             // up files as they change. Rebuild it when this workspace is meant to
             // have an index (needsRebuild) — not for one indexed only by hand.
             try {
-                if (svc.needsRebuild((await svc.getStatus()).indexedFiles)) scheduleReindex();
+                const s = await svc.getStatus();
+                if (svc.needsRebuild(s.indexedFiles)) scheduleReindex();
+                if (e.affectsConfiguration("openContext.embedding.provider") || e.affectsConfiguration("openContext.embedding.model")) await announceKeywordSearch(s, true);
             } catch { /* reported by the index run or the next command */ }
             await refreshStatus();
         }),

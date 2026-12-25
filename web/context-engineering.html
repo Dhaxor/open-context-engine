@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -57,7 +57,7 @@
     }
   ],
   "datePublished": "2026-11-08",
-  "dateModified": "2026-11-16",
+  "dateModified": "2026-12-24",
   "image": "https://opencontextengine.com/og-image.png"
 }
 </script>
@@ -103,7 +103,7 @@
       "name": "How do I give a coding agent well-engineered context?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Back it with measured retrieval and make the context inspectable. With Open Context Engine: oce index builds a hybrid, AST-aware index; oce mcp install claude-code serves it to Claude Code over MCP; and oce trace exposes the evidence rail so you can see — and manage — exactly what the agent's context contains."
+        "text": "Back it with measured retrieval and make the context inspectable. With Open Context Engine: oce index builds an AST-aware index for keyword and semantic search; oce mcp install claude-code serves it to Claude Code over MCP; and oce trace exposes the evidence rail so you can see — and manage — exactly what the agent's context contains."
       }
     }
   ]
@@ -172,7 +172,7 @@
     <div class="chunk">guides/context-engineering <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">Context engineering for coding agents</h1>
     <p class="sub">The context window is the agent's entire world. Context engineering is the discipline of deciding what fills it — retrieval, structure, budget, and verification — applied to code.</p>
-    <p class="updated">Updated <time datetime="2026-11-16">16 Nov 2026</time></p>
+    <p class="updated">Updated <time datetime="2026-12-24">24 Dec 2026</time></p>
   </section>
 
   <section class="doc">
@@ -193,7 +193,7 @@
     <h2>What this looks like in practice</h2>
     <p>OCE is built as a context engineering tool, not just a search box:</p>
     <pre>npm install -g @dhaxor/open-context
-oce index                       # hybrid, AST-aware index — the supply side
+oce index                       # AST-aware index — the supply side
 oce mcp install claude-code   # serve measured context to Claude Code
 oce trace                       # the evidence rail: see the agent's context live</pre>
     <p>Trace shows the ranked chunks in the model's context, lets you pin what matters and evict what doesn't, and records the run in a tamper-evident audit log afterward. The retrieval underneath is the same engine described in the <a href="/code-rag">code RAG guide</a>, served over MCP per the <a href="/mcp-server">MCP server guide</a> — and scored on the <a href="/benchmarks">benchmarks page</a> before you have to trust it.</p>
@@ -221,7 +221,7 @@ oce trace                       # the evidence rail: see the agent's context liv
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">

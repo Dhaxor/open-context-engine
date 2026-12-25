@@ -1,8 +1,11 @@
+import { answerFromIndex } from "../core/index-gap";
 import { OpenContext } from "../core/context";
 import { RetrieveOptions } from "../core/retriever";
+import { ollamaServer } from "../core/ollama";
 import { buildRepoMap } from "../core/repo-map";
 import { AgentConfig, AgentHooks, AgentMessage, AgentRunOptions, LLMProvider, RunStats, TokenUsage, ToolCall, ToolDefinition } from "./types";
-import { AnthropicCaller, GoogleCaller, LLMCaller, OpenAICaller, contextWindowFor } from "./providers";
+import { AnthropicCaller, GoogleCaller, LLMCaller, LLMResponse, OpenAICaller, contextWindowFor, defaultMaxTokens } from "./providers";
+import { ModelRequest, explainModelError } from "./model-errors";
 import { compactHistory, renderTranscript, splitForCompaction, totalTokens, truncateToolResult, withRetry } from "./utils";
 import { editTools, EditApplier, FsEditApplier } from "./edit-tools";
 import { shellTool, webSearchTool, ShellToolOptions, WebSearchOptions } from "./extra-tools";
@@ -53,7 +56,7 @@ export function defaultCodebaseTools(
   retrieveOptions?: () => RetrieveOptions | Promise<RetrieveOptions>,
   onRetrieval?: RetrievalObserver,
 ): ToolDefinition[] {
-  return [
+  const tools: ToolDefinition[] = [
     {
       name: "codebase-retrieval",
       description: "Semantic + keyword search over the indexed workspace. Returns up to ~15 ranked snippets across multiple files with file paths and line ranges. Call this whenever you need to ground an answer in the codebase; it is cheap to invoke multiple times with different queries.",
@@ -167,22 +170,28 @@ export function defaultCodebaseTools(
       handler: async (args) => {
         const maxChars = args.maxChars ? Math.max(200, Math.min(20000, Number(args.maxChars))) : undefined;
         const map = buildRepoMap(context.getStore(), { pathPrefix: args.pathPrefix ? String(args.pathPrefix) : undefined, maxChars });
-        return map || "The index is empty — nothing to map yet.";
+        return map || "No declared symbols in the indexed files.";
       },
     },
   ];
+  // read-file reads the disk; the others know only what the index holds.
+  return tools.map(tool => tool.name === "read-file" ? tool : {
+    ...tool, handler: async (args) => (await answerFromIndex(context, () => tool.handler(args))).text,
+  });
 }
 
 const SNIPPET_MAX_LINES = 40;
+
+const SNIPPET_MAX_LINE_CHARS = 1_000;
 
 // Exported for the MCP server, which surfaces the same symbol tools.
 export function renderDefinition(c: import("../core/types").Chunk): string {
   const kind = c.symbolKind ? `${c.symbolKind} ` : "";
   const parent = c.parentSymbol ? ` (in ${c.parentSymbol})` : "";
-  const lines = c.contents.split("\n");
+  const lines = c.contents.split("\n").map(l => l.length > SNIPPET_MAX_LINE_CHARS ? `${l.slice(0, SNIPPET_MAX_LINE_CHARS)}… (${l.length - SNIPPET_MAX_LINE_CHARS} more characters)` : l);
   const body = lines.length > SNIPPET_MAX_LINES
     ? lines.slice(0, SNIPPET_MAX_LINES).join("\n") + `\n… (${lines.length - SNIPPET_MAX_LINES} more lines — read-file for the rest)`
-    : c.contents;
+    : lines.join("\n");
   return `${kind}${c.symbolName ?? "?"}${parent} — ${c.path}:${c.startLine}-${c.endLine}\n\`\`\`${c.language ?? ""}\n${body}\n\`\`\``;
 }
 
@@ -291,6 +300,8 @@ export class ContextAgent {
   private hooks?: AgentHooks;
   private maxParallelTools: number;
   private compaction: "summarize" | "drop";
+  private modelRequest: ModelRequest;
+  private changeModelHint?: string;
   private environmentProvider?: () => string;
   private lastRunStats: RunStats | null = null;
   private totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -307,6 +318,8 @@ export class ContextAgent {
     this.maxRetries = config.maxRetries ?? 3;
     this.maxParallelTools = Math.max(1, config.maxParallelTools ?? 4);
     this.compaction = config.compaction ?? "summarize";
+    this.modelRequest = { provider: config.provider, model: config.model, baseUrl: config.baseUrl };
+    this.changeModelHint = config.changeModelHint;
     this.guidelinesProvider = config.guidelinesProvider;
     this.environmentProvider = config.environmentProvider;
     this.hooks = config.hooks;
@@ -319,13 +332,11 @@ export class ContextAgent {
     if (!this.router) {
       // No router: a single fixed caller is built up front, as before. With a
       // router, callers are created lazily per tier inside the router itself.
-      const maxTokens = config.maxTokens ?? 4096;
+      const maxTokens = config.maxTokens ?? defaultMaxTokens(config.model);
       if (config.provider === "ollama") {
         // Fully-local agent: Ollama speaks the OpenAI chat API at /v1. No key
         // is required — the SDK just wants a non-empty string.
-        const base = config.baseUrl
-          ?? (process.env.OLLAMA_BASE_URL ? process.env.OLLAMA_BASE_URL.replace(/\/$/, "") + "/v1" : "http://localhost:11434/v1");
-        this.caller = new OpenAICaller(config.model, config.apiKey || "ollama", base, maxTokens);
+        this.caller = new OpenAICaller(config.model, config.apiKey || "ollama", `${ollamaServer(config.baseUrl)}/v1`, maxTokens);
         return;
       }
       const apiKey = config.apiKey ?? envKey(config.provider);
@@ -368,9 +379,11 @@ export class ContextAgent {
     // is configured, the fixed caller otherwise. Routing happens BEFORE the
     // user message is appended so conversation depth reflects prior turns.
     let caller: LLMCaller;
+    let request = this.modelRequest;
     if (this.router) {
       const routed = this.router.getCallerForQuery(query, this.messages);
       caller = routed.caller;
+      request = routed.tier;
       options.onStream?.({ type: "model_selected", tier: { name: routed.tier.name, provider: routed.tier.provider, model: routed.tier.model } });
     } else {
       caller = this.caller!;
@@ -404,17 +417,22 @@ export class ContextAgent {
       options.onStream?.({ type: "step_start", step });
       await this.compactIfNeeded(caller, options);
       const systemWithGuidelines = await this.buildSystemPrompt(query, options);
-      const resp = await withRetry(
-        () => {
-          stats.llmCalls++;
-          return caller.call(this.messages, [...this.tools.values()], systemWithGuidelines, options.onStream, options.signal);
-        },
-        {
-          maxRetries: this.maxRetries,
-          signal: options.signal,
-          onRetry: (attempt, delayMs, reason) => options.onStream?.({ type: "retry", retryAttempt: attempt, retryDelayMs: delayMs, retryReason: reason }),
-        },
-      );
+      let resp: LLMResponse;
+      try {
+        resp = await withRetry(
+          () => {
+            stats.llmCalls++;
+            return caller.call(this.messages, [...this.tools.values()], systemWithGuidelines, options.onStream, options.signal);
+          },
+          {
+            maxRetries: this.maxRetries,
+            signal: options.signal,
+            onRetry: (attempt, delayMs, reason) => options.onStream?.({ type: "retry", retryAttempt: attempt, retryDelayMs: delayMs, retryReason: reason }),
+          },
+        );
+      } catch (err) {
+        throw explainModelError(err, request, this.changeModelHint);
+      }
       if (resp.usage) {
         stats.usage.inputTokens += resp.usage.inputTokens;
         stats.usage.outputTokens += resp.usage.outputTokens;

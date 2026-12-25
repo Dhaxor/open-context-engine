@@ -1,21 +1,23 @@
 import * as path from "path";
 import { OpenContext, defaultStorePath } from "../../core/context";
+import { SqliteStore } from "../../core/sqlite-store";
 import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { keywordOnlyWarning } from "../session";
+import type { LiveIndexHandle } from "../../core/live-index";
 
 export function registerIndexingCommands(program: import("commander").Command, io: CliIo): void {
   const { text, json, progress, error } = io;
 
-  withStoreOptions(program.command("index").description("Index workspace").option("-w, --workspace <path>", "Workspace root", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--incremental", "Incremental").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (opts) => {
-    const ctx = await OpenContext.create(resolveConfig(opts, io));
+  withStoreOptions(program.command("index").argument("[workspace]", "Folder to index, same as -w").description("Index workspace").option("-w, --workspace <path>", "Workspace root", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--incremental", "Incremental").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (_workspace, opts) => {
+    const ctx = await OpenContext.create(resolveConfig(opts, io, { mayRebuild: true }));
     try {
       text("Indexing..."); const r = opts.incremental ? await ctx.incrementalIndex((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`)) : await ctx.indexWorkspace((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`));
       text(`\nDone in ${r.duration}ms | New: ${r.newlyIndexed.length} | Existing: ${r.alreadyIndexed.length} | Removed: ${r.removed.length} | Chunks: ${ctx.getChunkCount()}`);
       const degraded = keywordOnlyWarning(ctx.getStatus());
       if (degraded) error(degraded);
       if (r.failed?.length) {
-        error(`\n⚠ ${r.failed.length} file(s) failed to embed and will be retried on the next index run.`);
+        error(`\n⚠ ${r.failed.length} file(s) failed to embed and were left out. To try them again, run the same command.`);
         if (r.failedReason) error(`  Reason: ${r.failedReason}`);
         process.exitCode = 1;
       }
@@ -27,19 +29,26 @@ export function registerIndexingCommands(program: import("commander").Command, i
     }
   });
 
-  withStoreOptions(program.command("watch").description("Index the workspace and keep it live as files change").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (opts) => {
-    const config = resolveConfig(opts, io);
+  withStoreOptions(program.command("watch").argument("[workspace]", "Folder to index and watch, same as -w").description("Index the workspace and keep it live as files change").option("-w, --workspace <path>", "Workspace", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (_workspace, opts) => {
+    const config = resolveConfig(opts, io, { mayRebuild: true });
     const { createLiveContext } = await import("../../core/live-index");
     text(`Indexing ${config.workspaceRoot} ...`);
-    const handle = await createLiveContext(config, {
+    // Files that are saved go in while the first run still waits for another
+    // process, so the callback cannot count on the handle.
+    let handle: LiveIndexHandle | undefined;
+    handle = await createLiveContext(config, {
       onProgress: (s, c, t) => t > 0 && progress(`\r[${s}] ${c}/${t}   `),
-      onReindex: (r) => text(`\n[reindex] +${r.newlyIndexed.length} new, ${r.removed.length} removed (${r.duration}ms) | ${handle.context.getChunkCount()} chunks${r.failed?.length ? ` | ⚠ ${r.failed.length} failed (will retry)` : ""}`),
+      onReindex: (r) => {
+        text(`\n[reindex] +${r.newlyIndexed.length} new, ${r.removed.length} removed (${r.duration}ms)${handle ? ` | ${handle.context.getChunkCount()} chunks` : ""}${r.failed?.length ? ` | ⚠ ${r.failed.length} failed (will retry)` : ""}`);
+        if (handle?.context.getStore().wasReplaced()) error("[watch] The index was rebuilt by another process, such as oce index. Restart this command to keep the new one up to date.");
+      },
       onError: (e) => error(`\n[watch error] ${e.message}`),
     });
     const degraded = keywordOnlyWarning(handle.context.getStatus());
     if (degraded) error(degraded);
     text(`\nWatching for changes — ${handle.context.getChunkCount()} chunks indexed. Press Ctrl+C to stop.`);
-    const stop = async () => { await handle.stop(); process.exit(0); };
+    const { stop: close } = handle;
+    const stop = async () => { await close(); process.exit(0); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
   });
@@ -61,6 +70,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
       const ctx = await OpenContext.create(config);
       try {
         const status = ctx.getStatus();
+        const { state, failedFiles, reason } = ctx.getIndexHealth();
         const policy = ctx.getPolicy();
         const { getLicense } = await import("../../core/license");
         const license = getLicense();
@@ -71,6 +81,9 @@ export function registerIndexingCommands(program: import("commander").Command, i
           store: { dir: storeDir, dbSizeBytes },
           index: {
             chunks: ctx.getChunkCount(),
+            state,
+            failedFiles,
+            ...(reason ? { failedReason: reason } : {}),
             searchMode: status.searchMode,
             ...(status.degradedReason ? { degradedReason: status.degradedReason } : {}),
             ...(status.staleReason ? { staleReason: status.staleReason } : {}),
@@ -82,14 +95,21 @@ export function registerIndexingCommands(program: import("commander").Command, i
         if (opts.json) { json(report); return; }
         text(`workspace  ${report.workspace}`);
         text(`store      ${storeDir} (${(dbSizeBytes / 1e6).toFixed(1)} MB)`);
-        const mode = status.degradedKind === "keyword_only"
-          ? "keyword search — no embedding provider (run 'oce setup' for semantic)"
-          : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
+        const broken = config.keywordOnly === "fallback" ? SqliteStore.whyNoVectors() : null;
+        const mode = broken
+          ? `keyword search — sqlite-vec does not work on this machine (${broken})`
+          : status.degradedKind === "keyword_only"
+            ? `keyword search${config.keywordOnly === "fallback" ? " — no embedding provider ('oce setup' lists them)" : ""}`
+            : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
-        if (status.staleReason) {
-          text(`⚠ stale    ${status.staleReason} — run 'oce index' to rebuild.`);
+        if (state !== "ready") {
+          const what = { indexing: "a run is going on, so files can still be missing", incomplete: failedFiles ? `${failedFiles} file(s) could not be indexed` : "files can be missing", empty: "run 'oce index' to build it" }[state];
+          text(`⚠ ${state} — ${what}${reason && state !== "indexing" ? `. Reason: ${reason}` : ""}`);
         }
-        text(`embedding  ${report.embedding.provider}/${report.embedding.model} (${report.embedding.dimension}d)`);
+        if (status.staleReason) {
+          text(`⚠ stale    ${status.staleReason} — run 'oce index --provider ${report.embedding.provider}' to rebuild.`);
+        }
+        text(`embedding  ${report.embedding.provider === "none" ? "none" : `${report.embedding.provider}/${report.embedding.model} (${report.embedding.dimension}d)`}`);
         text(`policy     ${report.policy ? report.policy.summary : "(disabled)"}`);
         text(`license    ${report.license.plan}${report.license.org ? ` (${report.license.org})` : ""}`);
       } finally {

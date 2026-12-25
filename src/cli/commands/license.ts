@@ -1,6 +1,10 @@
 import { resolveActivationEmail } from "../config";
+import * as fs from "fs";
+import * as path from "path";
 import { CliIo } from "../io";
-import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, checkOrgDomainBinding } from "../../core/license";
+import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, checkOrgDomainBinding, licenseConfigDir } from "../../core/license";
+import { ensureStoreDir } from "../../core/store-dir";
+import { localEmbeddingsInstalled, transformersInstall, transformersInstallSize } from "../../core/embedder";
 import { loadPolicy, describePolicy } from "../../core/policy";
 import { defaultAuditDir, readAuditEvents, verifyAuditChain } from "../../core/audit";
 import { DEFAULT_MODEL_FOR_PROVIDER } from "../../core/types";
@@ -42,6 +46,60 @@ export async function maybeExchangePolarKey(key: string, io: CliIo): Promise<str
   return token;
 }
 
+/** What an embedding choice still needs before `oce index` can use it. */
+function missingForEmbeddings(provider: string): string | null {
+  if (provider === "local" && !localEmbeddingsInstalled()) return `${transformersInstall().command}   (about ${transformersInstallSize()})`;
+  if (provider === "voyage" && !process.env.VOYAGE_API_KEY) return "export VOYAGE_API_KEY=...   (key at https://dash.voyageai.com)";
+  if (provider === "openai" && !process.env.OPENAI_API_KEY) return "export OPENAI_API_KEY=...";
+  return null;
+}
+
+/** The config file `oce setup` writes, and which projects read it. */
+interface SetupTarget {
+  file: string;
+  /** Set when the file belongs to one project rather than to the user. */
+  project?: string;
+  /** With --global: this folder's own config, which wins over the user's. */
+  overriddenBy?: string;
+}
+
+function setupTarget(opts: any): SetupTarget {
+  const userFile = path.join(licenseConfigDir(), "config.json");
+  const project = path.resolve(opts.workspace);
+  const projectFile = path.join(project, ".open-context", "config.json");
+  // In the home folder the two are the same file.
+  if (projectFile === path.resolve(userFile)) return { file: userFile };
+  return opts.global ? { file: userFile, overriddenBy: projectFile } : { file: projectFile, project };
+}
+
+/** Set one section of the config file, keep the rest, and say who it affects. */
+function saveSection(io: CliIo, target: SetupTarget, section: "llm" | "embedding", value: Record<string, unknown>, label: string): void {
+  let current: any = {};
+  let raw: string | undefined;
+  try { raw = fs.readFileSync(target.file, "utf8"); } catch (err: any) { if (err?.code !== "ENOENT") throw err; }
+  if (raw?.trim()) {
+    // Starting over from {} here would drop the user's other settings, their
+    // MCP servers included, because of one stray comma.
+    try { current = JSON.parse(raw); } catch { current = null; }
+    if (!current || typeof current !== "object" || Array.isArray(current)) {
+      io.fatal(`${target.file} is not valid JSON, so nothing was saved. Fix or delete it, then run this again.`);
+    }
+  }
+  if (target.project) ensureStoreDir(path.dirname(target.file));
+  else fs.mkdirSync(path.dirname(target.file), { recursive: true });
+  fs.writeFileSync(target.file, JSON.stringify({ ...current, [section]: value }, null, 2) + "\n");
+  io.text(`Wrote ${target.file}`);
+  io.text(`  ${label}`);
+  io.text(target.project
+    ? `  Used in ${target.project} only. For every project, run it again with --global.`
+    : "  Used in every project that does not set its own.");
+  if (target.overriddenBy) {
+    let own: any;
+    try { own = JSON.parse(fs.readFileSync(target.overriddenBy, "utf8")); } catch {}
+    if (own?.[section]) io.warn(`⚠ ${target.overriddenBy} sets this too, and wins in that folder.`);
+  }
+}
+
 export function registerMiscCommands(program: import("commander").Command, io: CliIo): void {
   const { text, json, error } = io;
 
@@ -49,30 +107,29 @@ export function registerMiscCommands(program: import("commander").Command, io: C
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <name>", "Configure this provider directly instead of listing options")
     .option("--llm-model <model>", "Model to record (default: the provider's)")
-    .option("--embeddings <provider>", "Record the embedding provider for semantic search: ollama | voyage | openai | local | none")
+    .option("--embeddings <provider>", "Record the embedding provider for semantic search: local | ollama | voyage | openai | none")
+    .option("--global", "Save the choice for every project (~/.open-context/config.json) instead of this folder")
     .option("--json", "Emit the detected state as JSON")
-    .action(async (opts: any) => {
-      const { PROVIDER_PRESETS, findPreset, freePresets, keyFor, probeOllama } = await import("../../agent/presets");
-      const fsMod = await import("fs");
-      const pathMod = await import("path");
+    .action(async (opts: any, command: import("commander").Command) => {
+      const { PROVIDER_PRESETS, findPreset, freePresets, keyFor } = await import("../../agent/presets");
+      const { probeOllama } = await import("../../core/ollama");
+      if (opts.global && command.getOptionValueSource("workspace") === "cli") {
+        io.fatal("--global saves for every project and -w for one. Use one of them.");
+      }
+      const target = setupTarget(opts);
 
       if (opts.embeddings) {
         const choice = String(opts.embeddings).toLowerCase();
-        const allowed = ["ollama", "voyage", "openai", "local", "none"];
+        const allowed = ["local", "ollama", "voyage", "openai", "none"];
         if (!allowed.includes(choice)) {
           error(`Unknown embedding provider '${choice}'. Use one of: ${allowed.join(", ")}`);
           process.exitCode = 1;
           return;
         }
-        const dir = pathMod.join(opts.workspace || process.cwd(), ".open-context");
-        const file = pathMod.join(dir, "config.json");
-        let existing: any = {};
-        try { existing = JSON.parse(fsMod.readFileSync(file, "utf8")); } catch {}
-        const next = { ...existing, embedding: { provider: choice, model: DEFAULT_MODEL_FOR_PROVIDER[choice as keyof typeof DEFAULT_MODEL_FOR_PROVIDER] } };
-        fsMod.mkdirSync(dir, { recursive: true });
-        fsMod.writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
-        text(`Wrote ${file}`);
-        text(`  embeddings · ${choice}${choice === "none" ? " (keyword search)" : ` · ${next.embedding.model}`}`);
+        const model = DEFAULT_MODEL_FOR_PROVIDER[choice as keyof typeof DEFAULT_MODEL_FOR_PROVIDER];
+        saveSection(io, target, "embedding", { provider: choice, model }, `embeddings · ${choice}${choice === "none" ? " (keyword search)" : ` · ${model}`}`);
+        const missing = missingForEmbeddings(choice);
+        if (missing) text(`\nStill needed: ${missing}`);
         // Switching providers changes the embedding space, so the index rebuilds.
         if (choice !== "none") text(`\nNext: oce index   (rebuilds the index with ${choice} embeddings)`);
         if (!opts.provider) return;
@@ -96,22 +153,12 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       const write = (id: string): void => {
         const preset = findPreset(id);
         if (!preset) { error(`Unknown provider '${id}'. Try one of: ${PROVIDER_PRESETS.map(p => p.id).join(", ")}`); process.exitCode = 1; return; }
-        const dir = pathMod.join(opts.workspace || process.cwd(), ".open-context");
-        const file = pathMod.join(dir, "config.json");
-        let existing: any = {};
-        try { existing = JSON.parse(fsMod.readFileSync(file, "utf8")); } catch {}
-        const next = {
-          ...existing,
-          llm: {
-            provider: preset.provider,
-            model: opts.llmModel || preset.model,
-            ...(preset.baseUrl ? { baseUrl: preset.baseUrl } : {}),
-          },
-        };
-        fsMod.mkdirSync(dir, { recursive: true });
-        fsMod.writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
-        text(`Wrote ${file}`);
-        text(`  ${preset.label} · ${next.llm.model}`);
+        const model = opts.llmModel || preset.model;
+        saveSection(io, target, "llm", {
+          provider: preset.provider,
+          model,
+          ...(preset.baseUrl ? { baseUrl: preset.baseUrl } : {}),
+        }, `${preset.label} · ${model}`);
         const key = keyFor(preset);
         if (!key && preset.keyEnv.length) {
           text(`\nStill needed: ${preset.setup}`);
@@ -125,7 +172,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
 
       text("Open Context Engine — pick a model\n");
       if (ollama.up) {
-        text(`✓ Ollama is running locally${ollama.models.length ? ` (${ollama.models.slice(0, 3).join(", ")})` : " — no models pulled yet"}`);
+        text(`✓ Ollama is running${ollama.models.length ? ` (${ollama.models.slice(0, 3).join(", ")})` : " — no models pulled yet"}`);
         text("  Free, offline, no key. Best default if you have the RAM.\n");
       }
       for (const d of detected.filter(d => d.key)) {
@@ -143,20 +190,24 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       text("\nPaid:");
       for (const preset of PROVIDER_PRESETS.filter(p => p.cost === "paid")) {
         text(`  ${keyFor(preset) ? "✓" : " "} ${preset.id.padEnd(11)} ${preset.label}`);
+        text(`      ${preset.note}`);
       }
 
-      // Retrieval has its own provider, separate from the chat model. Without
-      // one the engine runs keyword search, which works — this is how to get
-      // semantic ranking on top.
+      // Retrieval has its own provider, separate from the chat model. Local
+      // embeddings need no key, but the package they run on is a separate,
+      // large install; without it the engine runs keyword search, which works.
       const hasEmbedModel = ollama.models.some(m => m.startsWith("nomic-embed-text"));
       text("\nSemantic search (embeddings — separate from the chat model):");
+      text(`  ${localEmbeddingsInstalled() ? "✓" : " "} local       free, in-process, no key — ${transformersInstall().command} (about ${transformersInstallSize()})`);
       text(`  ${ollama.up && hasEmbedModel ? "✓" : " "} ollama      free, local — ollama pull nomic-embed-text`);
       text(`  ${process.env.VOYAGE_API_KEY ? "✓" : " "} voyage      best code retrieval — key at https://dash.voyageai.com`);
       text(`  ${process.env.OPENAI_API_KEY ? "✓" : " "} openai      text-embedding-3-small — uses OPENAI_API_KEY`);
-      text(`    none        keyword search only (what runs when nothing is set)`);
+      text(`    none        keyword search only`);
+      text(`  With nothing set, oce uses local if that package is installed next to it, otherwise keyword search.`);
 
       text(`\nChoose a chat model:   oce setup -p <name>`);
       text(`Choose embeddings:     oce setup --embeddings <name>`);
+      if (target.project) text(`Either one is saved for this folder. To save it for every project, add --global.`);
       text(`Or just run:           oce trace -p <name>`);
     });
 

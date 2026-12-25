@@ -1,7 +1,9 @@
 # Source — only the built dist/ ships.
 .vscode/**
 src/**
-tsconfig.json
+build.js
+tsconfig*.json
+vitest.config.ts
 *.map
 node_modules/.package-lock.json
 node_modules/.cache/**

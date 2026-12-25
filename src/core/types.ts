@@ -63,7 +63,10 @@ export interface FreshnessReport {
   git: { indexed?: GitState; current: GitState; changed: boolean };
 }
 /** `none` = keyword-only (BM25) search, no embeddings at all. */
-export interface EmbeddingConfig { provider: "openai" | "voyage" | "ollama" | "local" | "none"; model: string; apiKey?: string; baseUrl?: string; dimension: number; batchSize: number; }
+export interface EmbeddingConfig { provider: "openai" | "voyage" | "ollama" | "local" | "none"; model: string; apiKey?: string; baseUrl?: string;
+  /** Length of the model's vectors. 0 when unknown: `local` and `ollama` then
+   *  take it from the first vector the model returns. */
+  dimension: number; batchSize: number; }
 export interface RerankerConfig { provider: "voyage" | "cohere" | "local" | "none"; model?: string; apiKey?: string; baseUrl?: string; }
 export interface SearchConfig {
   topK: number;
@@ -102,6 +105,27 @@ export interface OpenContextConfig {
   /** Keyword-only search, chosen (`explicit`) or because nothing better is
    *  configured (`fallback`). See SqliteStoreOptions.keywordOnly. */
   keywordOnly?: "explicit" | "fallback";
+  /**
+   * What to do when the index on disk was built for another configuration
+   * (provider, model, keyword-only or not) or can no longer be read.
+   *
+   *   "rebuild"  (default) clear it on open. The next index run fills it again.
+   *   "verify"   the same, after the embedding provider has answered once: a
+   *              wrong key or a failed model download would otherwise trade a
+   *              working index for an empty one. For the CLI's index runs.
+   *   "refuse"   throw IndexMismatchError and change nothing, also when the
+   *              index has nothing in it: another process may be about to fill
+   *              it. For commands that read an index someone else built.
+   *   "upgrade"  the same, but an index without vectors is rebuilt with them.
+   *
+   * An index that another process is building at the moment is not rebuilt.
+   * "verify" and "upgrade" wait until that is done and look again; "rebuild"
+   * throws IndexBusyError after a few seconds.
+   */
+  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade";
+  /** Called once when an open or an index run has to wait for the run of
+   *  another process on the same index. Type-only import, as above. */
+  onWait?: (run: import("./index-run").IndexRun) => void;
   /** Policy controls. Default (undefined): load from the standard policy files
    *  (user + workspace + org lock — see core/policy.ts). Pass an
    *  EffectivePolicy to inject one, or `false` to skip policy loading entirely.
@@ -137,6 +161,10 @@ export const EMBEDDING_MODELS: Record<string, { provider: string; model: string;
   // Opt-in for that reason — the default must work on a fresh machine.
   "jina-embeddings-v2-base-code": { provider: "local", model: "Xenova/jina-embeddings-v2-base-code", dimension: 768, maxTokens: 8192, batchSize: 8 },
 };
+/** A model of the list, by its short name or by the full id a store records. */
+export function findEmbeddingModel(name: string): (typeof EMBEDDING_MODELS)[string] | undefined {
+  return Object.hasOwn(EMBEDDING_MODELS, name) ? EMBEDDING_MODELS[name] : Object.values(EMBEDDING_MODELS).find(m => m.model === name);
+}
 /** Default model per provider when the CLI/extension is given only a provider name. */
 export const DEFAULT_MODEL_FOR_PROVIDER: Record<EmbeddingConfig["provider"], string> = {
   voyage: "voyage-code-3",

@@ -720,14 +720,15 @@ export function EmptyState({ workspace, onPick }: { workspace: string; onPick: (
   );
 }
 
-export function SetupCard({ need, onAction }: { need: SetupNeed; onAction: (action: "llmKey" | "settings" | "folder" | "health") => void }) {
+export function SetupCard({ need, onAction }: { need: SetupNeed; onAction: (action: "llmKey" | "address" | "settings" | "folder" | "health") => void }) {
   return (
     <div className="empty setup">
       <div className="empty-mark"><Icon name={need.kind === "llm-key" ? "key" : need.kind === "no-workspace" ? "folder" : "warning"} /></div>
-      <h2>{need.kind === "llm-key" ? "Connect a model" : need.kind === "no-workspace" ? "Open a folder" : "The agent couldn't start"}</h2>
+      <h2>{need.kind === "llm-key" ? "Connect a model" : need.kind === "no-workspace" ? "Open a folder" : need.kind === "llm-address" ? "Choose where requests go" : "The agent couldn't start"}</h2>
       <p className="muted">{need.message}</p>
       <div className="setup-actions">
         {need.kind === "llm-key" && <button type="button" className="btn" onClick={() => onAction("settings")}><Icon name="key" /> Add API key</button>}
+        {need.kind === "llm-address" && <button type="button" className="btn" onClick={() => onAction("address")}>Choose address</button>}
         {need.kind === "no-workspace" && <button type="button" className="btn" onClick={() => onAction("folder")}><Icon name="folder" /> Open folder</button>}
         {need.kind === "error" && <button type="button" className="btn" onClick={() => onAction("health")}>Check index health</button>}
         <button type="button" className="btn secondary" onClick={() => onAction("settings")}><Icon name="gear" /> Settings</button>

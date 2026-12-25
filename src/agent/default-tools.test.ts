@@ -38,7 +38,7 @@ describe("symbol tools", () => {
   } as Chunk);
 
   function toolsFor(ctx: Partial<Record<string, unknown>>) {
-    const c = { getWorkspaceRoot: () => "/tmp/ws", ...ctx } as unknown as OpenContext;
+    const c = { getWorkspaceRoot: () => "/tmp/ws", getIndexHealth: () => ({ state: "ready" }), ...ctx } as unknown as OpenContext;
     const tools = defaultAgentTools({ context: c });
     return {
       def: tools.find(t => t.name === "find-symbol-definition")!,
@@ -52,6 +52,14 @@ describe("symbol tools", () => {
     expect(out).toContain("function reciprocalRankFusion");
     expect(out).toContain("src/core/retriever.ts:100-130");
     expect(out).toContain("```typescript");
+  });
+
+  it("find-symbol-definition shortens a line that is too long to read", async () => {
+    const { def } = toolsFor({ findSymbolDefinitions: () => [chunk({ contents: `const ICON = "${"x".repeat(50_000)}";` })] });
+    const out = String(await def.handler({ symbol: "ICON" }));
+    expect(out).toContain('const ICON = "xxx');
+    expect(out).toContain("more characters)");
+    expect(out.length).toBeLessThan(1_500);
   });
 
   it("find-symbol-definition explains a miss and suggests fallbacks", async () => {

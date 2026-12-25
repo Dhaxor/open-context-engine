@@ -1,12 +1,9 @@
-# Checks the registry tokens the release workflow publishes with, without
+# Checks the registry token the release workflow publishes with, without
 # publishing anything: a release tag is the worst time to learn a token has
 # expired or lost access. Prints pass/fail only — never the tokens.
 #
-# VSCE_PAT is an Azure DevOps PAT scoped to "All accessible organizations"
-# (the only kind vsce accepts). Azure DevOps retires those global PATs on
-# 2026-12-01, so the Marketplace check starts failing then — the cue to
-# finish the Entra ID setup and set MARKETPLACE_AUTH=entra
-# (extension/PUBLISHING.md, "Marketplace secrets"), which skips it.
+# Only Open VSX still uses one. npm, the VS Code Marketplace and the MCP
+# registry trust the release workflows themselves, so nothing there can expire.
 
 name: Verify publish tokens
 
@@ -29,14 +26,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22.22.0"
-
-      - name: Marketplace (VSCE_PAT → publisher open-context)
-        if: vars.MARKETPLACE_AUTH != 'entra'
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -z "$VSCE_PAT" ]; then echo "::error::VSCE_PAT is not set"; exit 1; fi
-          npx --yes @vscode/vsce@^3.6.0 verify-pat open-context --pat "$VSCE_PAT"
 
       - name: Open VSX (OPEN_VSX_TOKEN → namespace open-context)
         env:

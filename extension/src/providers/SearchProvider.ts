@@ -9,9 +9,9 @@ export class SearchProvider {
         });
         if (!query) return;
 
+        const svc = ContextService.getInstance();
         try {
-            const svc = ContextService.getInstance();
-            const results = await svc.searchRaw(query);
+            const { finalResults: results, keywordOnlyReason } = await svc.searchDebug(query);
             if (!results.length) {
                 vscode.window.showInformationMessage("No results found.");
                 return;
@@ -23,9 +23,12 @@ export class SearchProvider {
                 detail: r.chunk.contents.split("\n").slice(0, 3).join("  ").trim(),
             }));
 
-            await vscode.window.showQuickPick(items, { title: "Search Results" });
+            await vscode.window.showQuickPick(items, {
+                title: keywordOnlyReason ? "Search Results (keywords only)" : "Search Results",
+                placeHolder: keywordOnlyReason && `Embeddings did not work: ${svc.explainError(keywordOnlyReason)}`,
+            });
         } catch (err: any) {
-            vscode.window.showErrorMessage("Search failed: " + err.message);
+            vscode.window.showErrorMessage("Search failed: " + svc.explainError(err));
         }
     }
 }

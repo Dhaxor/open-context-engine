@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.0">
+<link rel="stylesheet" href="/oce.css?v=0.9.1">
 <style>
   .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 24px; }
   .doc-card { border: 1px solid var(--line, #1d2430); border-radius: 10px; padding: 18px 20px; }
@@ -94,7 +94,7 @@
       <h2>Start free, stay local</h2>
       <p>Install, get a working model (free tiers first), index, search — no API key required for retrieval.</p>
       <pre>npm install -g @dhaxor/open-context
-oce setup          # picks a free model if you have one
+oce setup          # lists free models; -p &lt;name&gt; --global picks one
 oce index          # indexes the current directory
 oce search "auth middleware"</pre>
     </div>
@@ -117,10 +117,25 @@ oce              # same thing, in the terminal</pre>
 
   <section class="doc">
     <h2>Search modes: pick with intent</h2>
-    <p>OCE degrades, never dies: with no embedding key it runs <strong>keyword-only</strong> (BM25) and says so on every surface. Adding an embedding provider turns on <strong>hybrid</strong> search — BM25 fused with vector similarity, with the fusion weights adapting to each query's shape (exact symbols lean lexical; paraphrases lean semantic). Measure both on your own repo:</p>
-    <pre>oce eval --cases eval/oce.eval.json          # committed 44-case gold set
-oce bench                                    # indexing throughput on your machine</pre>
-    <p>Free semantic options: <code>oce setup --embeddings ollama</code> (local, no key) or <code>--embeddings local</code> (in-process, no server). Voyage-code-3 gives the best code-retrieval numbers.</p>
+    <p>OCE degrades, never dies: with no embedding provider it runs <strong>keyword-only</strong> (BM25), needs no key, and says so on every surface. Adding a provider turns on <strong>hybrid</strong> search — BM25 fused with vector similarity, with the fusion weights adapting to each query's shape (exact symbols lean lexical; paraphrases lean semantic). Measure both on your own repo:</p>
+    <pre># cases.json: questions about your code, and the files that answer them
+[{ "id": "login", "query": "where do we validate a login?",
+   "expectedPaths": ["src/auth/login.ts"] }]
+
+oce eval --cases cases.json    # recall, MRR and nDCG
+oce bench                      # indexing throughput on your machine
+
+# the same questions with keyword search only, in an index of its own
+oce eval --cases cases.json -p none --store-path ../keyword-index</pre>
+    <p>Two free ways to add semantic search, both on your machine and without a key:</p>
+    <pre># in-process, no server (a 500 to 740 MB install)
+npm install -g @huggingface/transformers
+oce index
+
+# or with a running Ollama
+oce setup --embeddings ollama --global
+oce index</pre>
+    <p>Voyage-code-3 gives the best code-retrieval numbers; it needs a key.</p>
 
     <h2 id="connect">Connect your MCP client</h2>
     <p>Run this in the project you want indexed. It merges an <code>open-context</code> server into the client's own config (keeping the servers already there) and never overwrites a file it can't read:</p>
@@ -145,6 +160,11 @@ oce bench                                    # indexing throughput on your machi
     "url": "http://127.0.0.1:8940/mcp",
     "headers": { "Authorization": "Bearer &lt;the same token&gt;" } } } }</pre>
 
+    <h2>Which servers a project may use</h2>
+    <p>A project's <code>.open-context/config.json</code> can only point requests at the provider's own address, or, for <code>ollama</code> and <code>custom</code>, at a server on this machine: your key and code go wherever it says, and a cloned repository brings its own file. To let projects use another address, such as your team's proxy, list it in your own <code>~/.open-context/config.json</code>:</p>
+    <pre>{ "trustedBaseUrls": ["https://llm.example.com/v1"] }</pre>
+    <p>In CI, set <code>OCE_TRUSTED_BASE_URLS</code> (comma separated). Without either, <code>oce</code> stops and names the address before it sends anything.</p>
+
     <h2>Use your own MCP servers in the agent</h2>
     <p>The other direction: give OCE's agent (<code>oce agent</code>, <code>oce trace</code>, the <a href="/vscode">VS Code extension</a>) the tools of the MCP servers you already use. List them in <code>~/.open-context/config.json</code> — user-level only, so a cloned repository can never start programs:</p>
     <pre>{ "mcpServers": {
@@ -154,12 +174,13 @@ oce bench                                    # indexing throughput on your machi
 
     <h2>Share one index across a team (Team plan)</h2>
     <p>Index once in CI, publish the artifact, and teammates pull it — only their local diff re-embeds, because identical code hashes to identical vectors:</p>
-    <pre># CI: build and publish (file path, S3, or any HTTP endpoint)
-oce push-index ./team-index.tar
-oce push-index https://indexes.example.com/upload --token $OCE_INDEX_TOKEN
+    <pre># CI: build and publish (a file path, or any URL that accepts an HTTP PUT,
+# such as a presigned S3 or GCS URL)
+oce push-index /mnt/shared/oce/main.db.gz
+oce push-index https://indexes.example.com/oce/main.db.gz --token $OCE_INDEX_TOKEN
 
 # Teammate: pull and go (their diff re-embeds, nothing else)
-oce pull-index https://indexes.example.com/team-index.tar</pre>
+oce pull-index https://indexes.example.com/oce/main.db.gz --token $OCE_INDEX_TOKEN</pre>
     <p>Team features gate on an offline-verifiable license. See <a href="/pricing">pricing</a> — activation is one command: <code>oce activate polar_lk_…</code>.</p>
 
     <h2>Activate a license</h2>
@@ -169,7 +190,7 @@ oce license                        # plan, seats, expiry, grace window</pre>
 
     <h2>Troubleshooting</h2>
     <ul>
-      <li><strong>"keyword-only mode"</strong> — no embedding provider configured. <code>oce setup --embeddings ollama</code> fixes it for free.</li>
+      <li><strong>"keyword-only mode"</strong> — no embedding provider configured. Run <code>npm install -g @huggingface/transformers</code>, then <code>oce index</code>, for free semantic search on your machine.</li>
       <li><strong>Embedding 401 on first local run</strong> — you opted into the gated jina model; switch back with <code>oce setup --embeddings local</code> (MiniLM, ungated).</li>
       <li><strong>Search feels lexical only</strong> — check <code>oce status</code>; if <code>sqlite-vec</code> couldn't load on your platform, the engine runs keyword-only by design.</li>
       <li><strong>Agent edits look wrong</strong> — every edit is a diff you can undo from the evidence rail; <code>oce audit --verify</code> proves the log wasn't touched.</li>
@@ -181,7 +202,7 @@ oce license                        # plan, seats, expiry, grace window</pre>
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.0<br>No telemetry. No code leaves your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">
