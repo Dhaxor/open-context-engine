@@ -661,3 +661,23 @@ describe("TraceSession across a reload", () => {
     }
   });
 });
+
+it("asks again for a background command even with a prior grant and restores normal permissions afterward", async () => {
+  const permissions = new PermissionManager({ mode: "auto-edit", alwaysAllow: ["run-command"] });
+  permissions.registerMutatingTools(["run-command", "str-replace"]);
+  const { session, agent, events } = build({ permissions });
+  expect(permissions.needsApproval("run-command")).toBe(false);
+  agent.script = async () => {
+    expect(permissions.needsApproval("str-replace")).toBe(false);
+    expect(permissions.needsApproval("run-command")).toBe(true);
+    const command = permissions.check({ id: "cmd", name: "run-command", arguments: { command: "node -v" } });
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "approval_request", request: expect.objectContaining({ onceOnly: true }),
+    }));
+    session.interrupt();
+    expect((await command).behavior).toBe("deny");
+  };
+  await expect(session.prompt("task", { task: true })).rejects.toThrow(/aborted/);
+  expect(permissions.needsApproval("run-command")).toBe(false);
+  expect(session.isRunning()).toBe(false);
+});

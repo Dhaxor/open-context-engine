@@ -405,6 +405,7 @@ export class ContextAgent {
     const stats: RunStats = { steps: 0, llmCalls: 0, toolCalls: 0, toolErrors: 0, usage: { inputTokens: 0, outputTokens: 0 }, durationMs: 0 };
     const finishRun = (answer: string, exhausted = false): string => {
       stats.durationMs = Date.now() - startedAt;
+      if (exhausted) stats.exhaustedBudget = true;
       this.lastRunStats = stats;
       this.totalUsage.inputTokens += stats.usage.inputTokens;
       this.totalUsage.outputTokens += stats.usage.outputTokens;

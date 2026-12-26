@@ -1,11 +1,8 @@
 /**
  * Studio — the workspace shell.
  *
- * Owns exactly three things: the reducer, the transport, and the keyboard. The
- * layout is three zones — spine, transcript, evidence rail — and the
- * proportions are the argument: a 44px gutter for time, the transcript taking
- * the remainder, and a 320px rail that is nearly a peer of the conversation
- * because the evidence is the point of this product.
+ * Hosts without HTTP workspace operations retain the compact spine. Studio
+ * and Electron put checkpoints below the session list in project navigation.
  */
 
 import * as React from "react";
@@ -19,6 +16,8 @@ import {
   Composer, EvidenceRail, Notices, ReviewPanel, SessionSwitcher, Spine, StatusBar, Transcript,
   type SessionReview, type SessionSummary,
 } from "./components";
+import { AppWindow, PanelLeft, PanelRight, Play, SquareTerminal } from "lucide-react";
+import { Console, EditorDialog, HistoryDialog, Icon, Inspector, Navigator, Preview, TaskDialog, TaskStrip, busy, type Job } from "./workbench";
 import { CommandPalette, type PaletteAction } from "./palette";
 
 const MODES: ApprovalMode[] = ["suggest", "auto-edit", "full-auto"];
@@ -34,6 +33,23 @@ function Studio({ options }: { options: StudioOptions }) {
   const host = React.useMemo<StudioHost>(() => ({ ...browserHost, ...options.host }), [options.host]);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [railOpen, setRailOpen] = React.useState(false);
+  const [projects, roots] = React.useState<string[]>([]);
+  const [project, choose] = React.useState(0);
+  const [jobs, tasks] = React.useState<Job[]>([]);
+  const [commands, checks] = React.useState<string[]>([]);
+  const [nav, showNav] = React.useState(() => window.innerWidth > 900);
+  React.useEffect(() => {
+    const wide = matchMedia("(min-width: 901px)");
+    const update = () => showNav(wide.matches);
+    wide.addEventListener("change", update);
+    return () => wide.removeEventListener("change", update);
+  }, []);
+  const [modal, show] = React.useState("");
+  const [editor, openFile] = React.useState<{ file: string; line: number }>();
+  const [revision, refresh] = React.useReducer(n => n + 1, 0);
+  const [consoleOpen, toggleConsole] = React.useState(false);
+  const request = React.useRef(0);
+  const enhanced = projects.length > 0;
   const [parallel, setParallel] = React.useState(false);
   const [sessions, setSessions] = React.useState<SessionSummary[]>([]);
   /** Which session THIS client is looking at, which is not the same as the
@@ -66,11 +82,15 @@ function Studio({ options }: { options: StudioOptions }) {
   const currentTurn = state.turns[state.turns.length - 1]?.turn ?? 0;
 
   // The registry has no push channel — a session's own stream carries its
-  // events, not the roster. Polling is the honest mechanism, and it only runs
-  // while there is more than one session to watch.
+  // events, not the roster. Poll more frequently during background tasks.
   const refreshSessions = React.useCallback(async () => {
     try {
+      const ticket = ++request.current;
       const list = await client.sessions();
+      if (ticket !== request.current) return;
+      roots(list.projects ?? []);
+      tasks(list.tasks ?? []);
+      checks(list.commands ?? []);
       setParallel(list.parallel);
       setSessions(list.sessions);
     } catch { /* offline */ }
@@ -78,13 +98,15 @@ function Studio({ options }: { options: StudioOptions }) {
 
   React.useEffect(() => {
     void refreshSessions();
-    if (sessions.length <= 1) return;
-    const timer = setInterval(refreshSessions, 3000);
+    if (sessions.length <= 1 && !enhanced) return;
+    const timer = setInterval(refreshSessions, jobs.some(busy) ? 1000 : 3000);
     return () => clearInterval(timer);
-  }, [refreshSessions, sessions.length]);
+  }, [refreshSessions, sessions.length, enhanced, jobs.some(busy)]);
 
   const selectSession = React.useCallback((id: string) => {
+    if (window.innerWidth <= 900) showNav(false);
     if (id === viewedId) return;
+    setRailOpen(false);
     // Clear first: the new session has its own sequence, and keeping the old
     // transcript would splice two conversations into one.
     dispatch({ type: "switch-session" });
@@ -112,7 +134,40 @@ function Studio({ options }: { options: StudioOptions }) {
 
   const current = viewedSessions.find(s => s.active);
   const currentId = current?.id ?? viewedId ?? state.meta?.id;
-  const draftId = currentId ?? "initial";
+  const draftId = project + ":" + (currentId ?? "initial");
+  const job = jobs.find(t => t.session === currentId);
+  const locked = busy(job);
+  const switchProject = (n: number) => {
+    choose(n);
+    setViewedId(null);
+    setSessions([]);
+    tasks([]);
+    checks([]);
+    client.switchProject!(n);
+    void refreshSessions();
+    if (window.innerWidth <= 900) showNav(false);
+  };
+  const control = async (t: Job, action: string, goal?: string) => {
+    try {
+      if (action === "dismiss" && !await host.confirm("Remove this task record? Worktree files are kept.")) return;
+      await client.task!(action,t.id,{ goal });
+      if (action === "recover") selectSession(t.session);
+    } catch { /* client posts a notice */ }
+    await refreshSessions();
+  };
+  const startTask = async (goal: string, limit: number, budget: number, after?: string) => {
+    let id = currentId;
+    if (!id || id === sessions[0]?.id) {
+      const created = await client.createSession(goal.split("\n")[0].slice(0,64));
+      if (created.status !== "ready") throw Error(created.error || "Could not create worktree.");
+      id = created.id;
+      selectSession(created.id);
+    }
+    try {
+      await client.task!("start",id!,{ goal, limit, budget, after });
+      edit("");
+    } finally { await refreshSessions(); }
+  };
   const draft = drafts[draftId] ?? "";
   const edit = (text: string) => setDrafts(old => ({ ...old, [draftId]: text }));
   const insert = (text: string) => {
@@ -192,7 +247,10 @@ function Studio({ options }: { options: StudioOptions }) {
     void host.confirm(message).then(ok => { if (ok) void client.rewind(hash).catch(() => {}); });
   }, [client, host, state.checkpoints, state.turns]);
 
-  const cite = React.useCallback((path: string, line: number) => host.openFile(path, line), [host]);
+  const cite = React.useCallback((file: string, line = 1) => {
+    if (enhanced) openFile({ file, line });
+    else host.openFile(file, line);
+  }, [enhanced, host]);
 
   const cycleMode = React.useCallback(() => {
     const current = state.meta?.mode ?? "suggest";
@@ -201,6 +259,12 @@ function Studio({ options }: { options: StudioOptions }) {
   }, [client, state.meta]);
 
   const actions = React.useMemo<PaletteAction[]>(() => [
+    ...(enhanced ? [
+      { id: "history", label: "Search conversation history", run: () => show("history") },
+      { id: "console", label: "Toggle command console", run: () => toggleConsole(o => !o) },
+      { id: "preview", label: "Preview a local app", run: () => show("preview") },
+      ...(!job && !running ? [{ id: "task", label: "Run a task in a worktree", run: () => show("task") }] : []),
+    ] : []),
     { id: "interrupt", label: "Interrupt the current turn", hint: "esc", run: () => void client.interrupt() },
     { id: "compact", label: "Compact the conversation", keywords: "context shrink summarize", run: () => void client.compact() },
     { id: "reset", label: "Clear the conversation", keywords: "new reset", run: () => { void host.confirm("Clear this conversation?").then(ok => { if (ok) void client.reset(); }); } },
@@ -224,7 +288,7 @@ function Studio({ options }: { options: StudioOptions }) {
       keywords: `session ${s.branch ?? ""}`,
       run: () => selectSession(s.id),
     })),
-  ], [client, createSession, host, parallel, openReview, selectSession, currentId, viewedSessions]);
+  ], [client, enhanced, job, running, createSession, host, parallel, openReview, selectSession, currentId, viewedSessions]);
 
   /**
    * One entry point for everything typed into the composer.
@@ -312,14 +376,20 @@ function Studio({ options }: { options: StudioOptions }) {
         setPaletteOpen(o => !o);
         return;
       }
+      if (e.key === "Escape" && !paletteOpen && (railOpen || (nav && window.innerWidth <= 900))) {
+        setRailOpen(false);
+        if (window.innerWidth <= 900) showNav(false);
+        return;
+      }
       if (e.key === "Escape" && running && !paletteOpen) {
         e.preventDefault();
-        void client.interrupt();
+        if (locked && job) void control(job, "pause");
+        else void client.interrupt().catch(() => {});
         return;
       }
       if (state.approval && !typing && !paletteOpen) {
         const decision = { y: "allow", a: "always", n: "deny" }[e.key.toLowerCase()];
-        if (decision) {
+        if (decision && !(decision === "always" && state.approval.onceOnly)) {
           e.preventDefault();
           void client.approve(state.approval.id, decision as "allow" | "always" | "deny");
         }
@@ -327,51 +397,12 @@ function Studio({ options }: { options: StudioOptions }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [client, running, state.approval, paletteOpen]);
+  }, [client, running, nav, railOpen, state.approval, paletteOpen, job, locked]);
 
-  return (
-    <div className="shell">
-      <Spine checkpoints={state.checkpoints} currentTurn={currentTurn} onRewind={rewind}>
-        {parallel && <SessionSwitcher
-          sessions={viewedSessions}
-          onSelect={selectSession}
-          onCreate={() => void createSession()}
-          onClose={id => void closeSession(id)}
-        />}
-      </Spine>
-
-      <div className="main">
-        <header className="taskbar">
-          <strong className="brand"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 6h18M3 12h12M3 18h6" fill="none" stroke="currentColor" strokeWidth="3"/>
-          </svg>Trace</strong>
-          <span className="taskname" title={state.meta?.workspace}>{current?.title ?? state.meta?.title ?? "Workspace"}</span>
-          <button className="btn" type="button" onClick={() => setPaletteOpen(true)} aria-label="Commands">⌘ K</button>
-          {parallel && <button className="btn" type="button" disabled={!currentId || running} onClick={() => currentId && void openReview(currentId)}>
-            Review{current?.changedFiles ? " · " + current.changedFiles : ""}
-          </button>}
-        </header>
-        {!state.connected && <div className="reconnecting">Reconnecting — the session is intact and will resume where it left off.</div>}
-        <Transcript
-          onDraft={insert}
-          state={state}
-          onCite={cite}
-          onApprove={(id, decision) => void client.approve(id, decision).catch(() => {})}
-        />
-        <Composer
-          key={draftId}
-          value={draft} setValue={edit}
-          running={running}
-          disabled={running}
-          onSubmit={submitComposer}
-          onInterrupt={() => void client.interrupt()}
-          onLookupFiles={q => client.files(q)}
-        />
-      </div>
-
-      <EvidenceRail
+  const evidence = <EvidenceRail
         open={railOpen}
         context={state.context}
+        beforeTurn={state.beforeTurn}
         entries={railEntries(state)}
         plan={state.plan}
         onEditPlan={() => insert("Follow this revised plan and update progress as you go:\n" +
@@ -379,7 +410,72 @@ function Studio({ options }: { options: StudioOptions }) {
         onDismiss={() => setRailOpen(false)}
         onContext={(action, id) => void client.context(action, id).catch(() => {})}
         onCite={cite}
-      />
+      />;
+  return (
+    <div className={enhanced ? "shell workbench" : "shell"} data-nav={nav}>
+      {enhanced ? nav && <Navigator projects={projects} project={project} switchProject={switchProject}
+        sessions={viewedSessions} jobs={jobs} select={selectSession} create={parallel ? () => void createSession() : undefined}
+        close={id => void closeSession(id)} collapse={() => showNav(false)}
+        history={() => show("history")} palette={() => setPaletteOpen(true)}
+        recover={(t, dismiss) => void control(t,dismiss ? "dismiss" : "recover")}>
+        {!!state.checkpoints.length && <><div className="wb-label">Checkpoints</div>
+          <Spine checkpoints={state.checkpoints} currentTurn={currentTurn} onRewind={rewind}/></>}
+      </Navigator> : <Spine checkpoints={state.checkpoints} currentTurn={currentTurn} onRewind={rewind}>
+        {parallel && <SessionSwitcher
+          sessions={viewedSessions}
+          onSelect={selectSession}
+          onCreate={() => void createSession()}
+          onClose={id => void closeSession(id)}
+        />}
+      </Spine>}
+
+      <div className="main">
+        <header className="taskbar">
+          {enhanced ? <Icon label="Toggle navigation" onClick={() => { showNav(n => !n); setRailOpen(false); }}><PanelLeft/></Icon> :
+          <strong className="brand"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18M3 12h12M3 18h6" fill="none" stroke="currentColor" strokeWidth="3"/>
+          </svg>Trace</strong>}
+          <span className="taskname" title={state.meta?.workspace}>{current?.title ?? state.meta?.title ?? "Workspace"}</span>
+          {enhanced ? <>
+            <Icon label="Local preview" onClick={() => show("preview")}><AppWindow/></Icon>
+            <Icon label="Toggle command console" onClick={() => toggleConsole(n => !n)}><SquareTerminal/></Icon>
+            <span className="rail-toggle"><Icon label="Open inspector" onClick={() => { setRailOpen(true); showNav(false); }}><PanelRight/></Icon></span>
+          </> : <button className="btn" type="button" onClick={() => setPaletteOpen(true)} aria-label="Commands">⌘ K</button>}
+          {parallel && <button className="btn" type="button" disabled={!currentId || running || locked} onClick={() => currentId && void openReview(currentId)}>
+            Review{current?.changedFiles ? " · " + current.changedFiles : ""}
+          </button>}
+        </header>
+        {!state.connected && <div className="reconnecting">Reconnecting — the session is intact and will resume where it left off.</div>}
+        {job && <TaskStrip key={job.id} job={job} control={(action,goal) => void control(job,action,goal)}/>}
+        <Transcript
+          onDraft={insert}
+          state={state}
+          onCite={cite}
+          onApprove={(id, decision) => void client.approve(id, decision).catch(() => {})}
+        />
+        {enhanced && <>
+          <div hidden={!consoleOpen || !!state.approval}><Console key={draftId} client={client} disabled={running || locked} close={() => toggleConsole(false)}/></div>
+          {!job && <div className="wb-run"><button onClick={() => show("task")} disabled={running}><Play/> Run task</button>
+            <small>Isolated worktree · verified before review</small></div>}
+        </>}
+        <Composer
+          key={draftId}
+          value={draft} setValue={edit}
+          running={running && !locked}
+          disabled={running || locked}
+          onSubmit={submitComposer}
+          onInterrupt={() => void client.interrupt()}
+          onLookupFiles={q => client.files(q)}
+        />
+      </div>
+
+      {enhanced ? <Inspector key={draftId} client={client} opened={railOpen} close={() => setRailOpen(false)}
+        cite={cite} insert={insert} version={[revision,currentTurn,running].join(":")}>{evidence}</Inspector> : evidence}
+      {editor && <EditorDialog client={client} {...editor} close={() => openFile(undefined)} saved={() => { refresh(); void refreshSessions(); }}/>}
+      {modal === "history" && <HistoryDialog client={client} close={() => show("")}/>}
+      {modal === "preview" && <Preview close={() => show("")}/>}
+      {modal === "task" && <TaskDialog client={client} initial={draft} jobs={jobs} commands={commands} start={startTask} parallel={parallel}
+        isolated={currentId !== sessions[0]?.id} close={() => show("")}/>}
 
       <StatusBar
         state={state}

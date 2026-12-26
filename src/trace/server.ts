@@ -34,6 +34,7 @@ export interface TraceServerOptions {
   session: TraceSession;
   /** Present when parallel sessions are available. Absent = single-session. */
   registry?: SessionRegistry;
+  projects?: {session: TraceSession; registry?: SessionRegistry}[];
   /** 0 picks a free port — the CLI reads the real one back from `address()`. */
   port?: number;
   host?: string;
@@ -56,7 +57,7 @@ export interface TraceServer {
 const COMMAND_ROUTES = new Set([
   "/api/prompt", "/api/interrupt", "/api/approve", "/api/context",
   "/api/rewind", "/api/mode", "/api/compact", "/api/reset",
-  "/api/shell", "/api/mention",
+  "/api/shell", "/api/mention", "/api/workspace",
   // /api/sessions answers GET too, so it is deliberately absent here.
 ]);
 
@@ -66,7 +67,11 @@ const APPROVAL_MODES = new Set<ApprovalMode>(["suggest", "auto-edit", "full-auto
 const HEARTBEAT_MS = 15_000;
 
 export async function startTraceServer(opts: TraceServerOptions): Promise<TraceServer> {
-  const { session } = opts;
+  const projects = opts.projects ?? [opts];
+  const project = (url: URL) => {
+    const id = url.searchParams.get("project") ?? "0";
+    return projects[/^(0|[1-9]\d*)$/.test(id) ? Number(id) : -1];
+  };
   const token = opts.token ?? crypto.randomBytes(24).toString("base64url");
 
   /**
@@ -76,9 +81,10 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
    * quietly prompting the wrong agent would be much worse than a 404.
    */
   const resolveSession = (url: URL): { session?: TraceSession; error?: string } => {
+    const { registry, session } = project(url);
     const id = url.searchParams.get("session");
-    if (!id) return { session: opts.registry?.active() ?? session };
-    const found = opts.registry?.get(id);
+    if (!id) return { session: registry?.active() ?? session };
+    const found = registry?.get(id);
     return found ? { session: found } : { error: `No session ${id}` };
   };
   const host = opts.host ?? "127.0.0.1";
@@ -107,6 +113,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       // EventSource cannot set headers, so the stream accepts the token as a
       // query parameter. It never leaves the loopback interface.
       if (!authorized(req, url, token)) return sendJson(res, 401, { error: "Unauthorized" });
+      if (!project(url)) return sendJson(res, 404, { error: "Project is not open." });
       return route === "/api/events" && req.method === "GET"
         ? streamEvents(req, res, url)
         : handleApi(req, res, url, route);
@@ -150,14 +157,19 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
   }
 
   async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, route: string): Promise<void> {
+    const { session, registry } = project(url);
     if (req.method === "GET") {
       // The session list is about the registry, not about any one session.
       if (route === "/api/sessions") {
-        if (!opts.registry) {
-          return sendJson(res, 200, { sessions: [{ ...soloSummary(session) }], parallel: false });
+        const extra = session.workspaceTools ? {
+          projects: projects.map(p => p.session.meta().workspace),
+          ...registry?.taskInfo(),
+        } : {};
+        if (!registry) {
+          return sendJson(res, 200, { ...extra, sessions: [{ ...soloSummary(session) }], parallel: false });
         }
-        await opts.registry.refreshChanges();
-        return sendJson(res, 200, { sessions: opts.registry.list(), parallel: true });
+        if (registry.list().length > 1) await registry.refreshChanges();
+        return sendJson(res, 200, { ...extra, sessions: registry.list(), parallel: true });
       }
 
       const target = resolveSession(url);
@@ -193,12 +205,41 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       return sendJson(res, 400, { error: "Malformed JSON body" });
     }
 
-    if (route === "/api/sessions") return handleRegistry(res, body);
+    if (route === "/api/sessions") return handleRegistry(res, body, registry);
 
     const target = resolveSession(url);
     if (!target.session) return sendJson(res, 404, { error: target.error });
     const s = target.session;
-    if (opts.registry?.busy(s) && route !== "/api/interrupt" && route !== "/api/approve") {
+    if (route === "/api/workspace" && s.workspaceTools) {
+      const tools = s.workspaceTools;
+      const file = String(body?.file ?? "");
+      try {
+        switch (body?.action) {
+          case "paths": return sendJson(res, 200, tools.paths());
+          case "document": return sendJson(res, 200, tools.document(file));
+          case "scope": {
+            const files = tools.related(String(body.goal ?? ""));
+            return sendJson(res, 200, { files, ...tools.changes(files) });
+          }
+          case "impact": return sendJson(res, 200, tools.impact(file));
+          case "history": return sendJson(res, 200, tools.sessions());
+          case "notes": return sendJson(res, 200, tools.notes());
+          case "note": return sendJson(res, 200, tools.changeNote(file, body.text, body.remove));
+        }
+        if (s.isRunning() || registry?.busy(s)) throw Error("Wait for the current task.");
+        if (body?.action === "resume") {
+          s.resumeHistory(String(body.id));
+          return sendJson(res, 200, { ok: true });
+        }
+        if (body?.action === "save") {
+          s.editing = true;
+          try { return sendJson(res, 200, await tools.save(file, body.revision, body.text)); }
+          finally { s.editing = false; }
+        }
+      } catch (error) { return sendJson(res, 409, { error: failureMessage(error) }); }
+      return sendJson(res, 400, { error: "Unknown workspace command." });
+    }
+    if (registry?.busy(s) && route !== "/api/interrupt" && route !== "/api/approve") {
       return sendJson(res, 409, { error: "Wait for verification or landing to finish." });
     }
 
@@ -214,6 +255,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         return sendJson(res, 202, { accepted: true, cursor: s.cursor() });
       }
       case "/api/interrupt":
+        if (registry?.busy(s)) return sendJson(res, 409, { error: "Use Pause or Cancel on this task." });
         return sendJson(res, 200, { interrupted: s.interrupt() });
       case "/api/approve": {
         const id = String(body?.id ?? "");
@@ -260,6 +302,8 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       case "/api/shell": {
         const command = String(body?.command ?? "").trim();
         if (!command) return sendJson(res, 400, { error: "command is required" });
+        if (s.isRunning()) return sendJson(res, 409, { error: "Another operation is running." });
+        if (body?.capture === true) return sendJson(res, 200, { output: await s.runShell(command) });
         // Like /api/prompt: answer immediately. The command may raise an
         // approval, and holding the request open would deadlock the client
         // that has to answer it.
@@ -272,6 +316,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         return sendJson(res, 200, await s.mention(paths));
       }
       case "/api/reset":
+        if (s.isRunning()) return sendJson(res, 409, { error: "Wait for the current operation." });
         s.reset();
         return sendJson(res, 200, { reset: true });
       default:
@@ -283,12 +328,15 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
    * Create, switch, and close sessions. One route with an `action` rather than
    * four: the set is small, and the client already posts JSON everywhere else.
    */
-  async function handleRegistry(res: http.ServerResponse, body: any): Promise<void> {
-    const registry = opts.registry;
+  async function handleRegistry(res: http.ServerResponse, body: any, registry?: SessionRegistry): Promise<void> {
     if (!registry) return sendJson(res, 409, { error: "This workspace is not a git repository, so parallel sessions are unavailable." });
 
     const action = String(body?.action ?? "");
     switch (action) {
+      case "task": {
+        try { return sendJson(res, 200, await registry.task(String(body.control), String(body.id), body)); }
+        catch (err) { return sendJson(res, 409, { error: failureMessage(err) }); }
+      }
       case "create": {
         const title = String(body?.title ?? "").trim() || "Untitled session";
         try {
@@ -345,6 +393,11 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     token,
     server,
     close: async () => {
+      // A captured command may still be waiting for a browser approval.
+      for (const {session,registry} of projects) {
+        session.interrupt();
+        for (const entry of registry?.list() ?? []) registry?.get(entry.id)?.interrupt();
+      }
       // Open SSE responses keep the server alive forever otherwise.
       for (const res of openStreams) { try { res.end(); } catch {} }
       openStreams.clear();

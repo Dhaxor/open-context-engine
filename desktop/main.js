@@ -17,7 +17,7 @@ const {
   MENU_ACTION_IDS, WindowStateStore, attentionFor, isTrustedUrl,
   menuTemplate, parseDeepLink, studioUrl,
 } = require("../dist/trace/desktop/shell");
-const { buildSession } = require("../dist/cli/session");
+const { openStudioProject } = require("../dist/cli/studio-project");
 const { startTraceServer } = require("../dist/trace/server");
 
 const PROTOCOL = "trace";
@@ -64,18 +64,18 @@ async function main() {
 
 async function startBackend() {
   const workspace = workspaceFromArgv() || process.cwd();
-  built = await buildSession({
-    opts: { workspace, watch: true },
+  const check = process.argv.flatMap((arg, i) => arg === "--check" && process.argv[i+1] ? [process.argv[i+1]] : []);
+  built = await openStudioProject({
+    opts: { workspace, watch: true, check },
     diag: { progress: log, info: log, warn: log, error: log, debug: () => {} },
-    interactive: true,
-    traced: true,
     resolveConfig: requireResolveConfig(),
     fatal: (message) => { throw new Error(message); },
   });
-  if (!built.trace) throw new Error("Trace session could not be built.");
+
 
   server = await startTraceServer({
-    session: built.trace,
+    session: built.session,
+    registry: built.registry,
     port: 0,
     staticDir: path.join(__dirname, "..", "dist", "trace", "studio"),
     onLog: log,
@@ -84,7 +84,7 @@ async function startBackend() {
   // Desktop notifications are the one thing the shell adds to the web surface:
   // an agent that blocks on approval while you are in another window is
   // otherwise invisible.
-  built.trace.subscribe(envelope => {
+  built.session.subscribe(envelope => {
     const focused = !!(mainWindow && mainWindow.isFocused());
     const notice = attentionFor(envelope.event, focused);
     if (!notice || !Notification.isSupported()) return;

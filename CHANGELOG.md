@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Studio 3.0** adds multiple trusted projects, session history, an indexed file editor, command tabs, local preview and side-by-side review.
+- **Autonomous tasks** run on isolated Git branches, verify changes, feed failures into bounded repairs and stop for human review. Pause, redirect or recover work from the local journal.
+- **Trace Intelligence** connects source files, references and candidate tests, compares context across turns and reuses project notes only while their source revisions match.
+
 ## 0.10.0 — verify changes before merging
 
 - **Check a parallel session before it lands.** Start Studio with `oce trace --check "npm run typecheck" --check "npm test"` in a trusted repository. In Review, run the checks and expand each result to see its output. A change to the Git snapshot or the target commit requires a fresh check. Without a `--check` option, Studio runs only `git diff --check`.

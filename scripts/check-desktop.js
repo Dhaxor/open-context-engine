@@ -28,7 +28,7 @@ const REQUIRED = {
     "isTrustedUrl", "menuTemplate", "parseDeepLink", "studioUrl",
   ],
   "dist/trace/desktop/config": ["resolveDesktopConfig"],
-  "dist/cli/session": ["buildSession"],
+  "dist/cli/studio-project": ["openStudioProject"],
   "dist/trace/server": ["startTraceServer"],
 };
 
@@ -47,6 +47,9 @@ const FILES = [
   "dist/trace/studio/index.html",
   "dist/trace/studio/studio.js",
   "dist/trace/studio/studio.css",
+  "dist/trace/studio/editor.js",
+  "dist/trace/studio/editor.css",
+  "dist/trace/studio/editor.worker.js",
 ];
 for (const rel of FILES) {
   if (!fs.existsSync(path.join(root, rel))) problems.push(`missing ${rel}`);

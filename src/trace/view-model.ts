@@ -54,6 +54,7 @@ export interface ViewState {
   phaseDetail: string;
   turns: Turn[];
   context: ContextSnapshot | null;
+  beforeTurn?: ContextSnapshot | null;
   checkpoints: Checkpoint[];
   plan: PlanStep[];
   approval: PendingApproval | null;
@@ -144,12 +145,15 @@ function applyNested(state: ViewState, event: TraceEvent, agentId: string): View
 
 function applyEvent(state: ViewState, event: TraceEvent, seq: number): ViewState {
   switch (event.type) {
+    case "cleared":
+      return { ...initialState, connected: state.connected, meta: state.meta, cursor: state.cursor };
     case "session":
       return { ...state, meta: event.meta };
 
     case "turn_start":
       return {
         ...state,
+        beforeTurn: state.context,
         turns: [...state.turns, { turn: event.turn, prompt: event.prompt, blocks: [] }],
       };
 

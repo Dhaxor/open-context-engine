@@ -36,6 +36,7 @@ export interface TokenUsage {
 }
 
 export interface RunStats {
+  exhaustedBudget?: boolean;
   /** Reasoning steps taken (assistant turns). */
   steps: number;
   /** LLM API calls made (≥ steps when retries happened). */

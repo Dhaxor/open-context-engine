@@ -11,6 +11,7 @@
  * per id and deduplicated: two clicks on "new session" produce one session.
  */
 
+import { TaskQueue, type TaskHost } from "./tasks";
 import { verifyChanges, type CheckConfig, type Verification } from "./verification";
 import { TraceSession } from "./session";
 import { Worktree, WorktreeManager, branchNameFor } from "./worktree";
@@ -45,6 +46,7 @@ export interface SessionSummary {
   createdAt: string;
   changedFiles: number;
   running: boolean;
+  needsApproval?: boolean;
   turn: number;
   active: boolean;
 }
@@ -56,17 +58,19 @@ export interface BuiltSessionHandle {
 
 export interface SessionRegistryOptions {
   /** Build a session rooted at `workspace`. Supplied by the CLI wiring. */
-  build: (spec: { id: string; workspace: string; branch?: string; title: string }) => Promise<BuiltSessionHandle>;
+  build: (spec: { id: string; workspace: string; branch?: string; title: string; recover?: boolean }) => Promise<BuiltSessionHandle>;
   /** Absent for a non-git workspace: then only the primary session exists. */
   worktrees?: WorktreeManager;
   /** Hard cap; each session holds an index open. Default 6. */
   maxSessions?: number;
   verification?: CheckConfig;
+  taskDir?: string;
 }
 
 const DEFAULT_MAX = 6;
 
 export class SessionRegistry {
+  readonly tasks: TaskQueue;
   private entries = new Map<string, SessionEntry>();
   private closers = new Map<string, () => Promise<void>>();
   private pending = new Map<string, Promise<SessionEntry>>();
@@ -76,10 +80,61 @@ export class SessionRegistry {
   private landing = false;
 
   busy(session: TraceSession): boolean {
-    return this.landing || [...this.entries.values()].some(entry => entry.session === session && entry.checking);
+    return this.landing || [...this.entries.values()].some(entry => entry.session === session && (entry.checking || this.tasks.busy(entry.id)));
   }
 
-  constructor(private opts: SessionRegistryOptions) {}
+  constructor(private opts: SessionRegistryOptions) { this.tasks = new TaskQueue(opts.taskDir); }
+
+  private worker(entry: SessionEntry): TaskHost {
+    return {
+      session: entry.session!,
+      review: async () => this.opts.worktrees!.inspectChanges(entry.workspace, false),
+      verify: async revision => {
+        const result = await this.verify(entry.id, revision, true);
+        if ("error" in result) throw Error(result.error);
+        return result;
+      },
+    };
+  }
+
+  taskInfo() { return { tasks: this.tasks.list(), commands: this.opts.verification?.commands ?? [] }; }
+
+  async task(action: string, id: string, params: { goal?: string; limit?: number; budget?: number; after?: string }) {
+    if (!this.opts.taskDir || !this.opts.worktrees || !this.opts.verification) throw Error("Tasks are unavailable.");
+    if (this.landing) throw Error("Wait for landing.");
+    if (action === "start") {
+      const entry = this.entries.get(id);
+      if (!entry?.session || entry.primary || !entry.branch || entry.checking) throw Error("Start a parallel session first.");
+      if (!this.opts.verification.commands.length) throw Error("Start Trace with at least one --check command.");
+      if (entry.session.meta().mode === "full-auto") throw Error("Use suggest or auto-edit to keep shell approval enabled.");
+      entry.verification = undefined;
+      this.tasks.enqueue(this.worker(entry), { session: id, title: entry.title, workspace: entry.workspace,
+        branch: entry.branch, goal: String(params.goal ?? ""), limit: params.limit ?? 2, budget: params.budget ?? 50000, after: params.after });
+    } else if (action === "recover") {
+      const t = this.tasks.get(id);
+      if (!t || this.entries.has(t.session) || this.entries.size >= (this.opts.maxSessions ?? DEFAULT_MAX)) throw Error("Cannot recover this session.");
+      const checkout = (await this.opts.worktrees.list()).find(w => !w.main && w.path === t.workspace && w.branch === t.branch);
+      if (!checkout || [...this.entries.values()].some(e => e.workspace === checkout.path) || this.entries.has(t.session))
+        throw Error("Original worktree unavailable or already open.");
+      const entry: SessionEntry = { id: t.session, title: t.title, workspace: checkout.path, branch: checkout.branch,
+        createdAt: new Date().toISOString(), status: "starting" };
+      this.entries.set(entry.id, entry);
+      try {
+        const built = await this.opts.build({ ...entry, recover: true });
+        entry.session = built.session;
+        entry.status = "ready";
+        this.closers.set(entry.id, built.close);
+        this.tasks.attach(t, this.worker(entry));
+      } catch (err) { this.entries.delete(entry.id); throw err; }
+    } else {
+      const task = this.tasks.get(id);
+      if (action === "resume" && (!task || !this.opts.verification.commands.length ||
+          this.entries.get(task.session)?.session?.meta().mode === "full-auto" || this.entries.get(task.session)?.checking))
+        throw Error("Check the task settings and shell approval mode.");
+      this.tasks.control(id, action, String(params.goal ?? ""));
+    }
+    return this.taskInfo();
+  }
 
   /** Adopt the session the server already started, as the primary entry. */
   adopt(id: string, handle: BuiltSessionHandle, spec: { title: string; workspace: string; branch?: string }): SessionEntry {
@@ -165,6 +220,7 @@ export class SessionRegistry {
       createdAt: e.createdAt,
       changedFiles: e.changedFiles?.length ?? 0,
       running: e.session?.isRunning() ?? false,
+      ...(e.session?.getPhase?.() === "awaiting-approval" ? { needsApproval: true } : {}),
       turn: e.session?.meta().turn ?? 0,
       active: e.id === this.activeId,
     }));
@@ -236,7 +292,8 @@ export class SessionRegistry {
   async close(id: string, opts: { discardChanges?: boolean } = {}): Promise<{ ok: boolean; keptWorktree?: string; error?: string }> {
     const entry = this.entries.get(id);
     if (!entry) return { ok: false, error: "No such session." };
-    if (entry.checking || this.landing) return { ok: false, error: "Wait for verification to finish." };
+    if (entry.primary && this.opts.taskDir) return { ok: false, error: "The project session stays open." };
+    if (entry.session?.isRunning() || this.tasks.busy(id) || entry.checking || this.landing) return { ok: false, error: "Wait for verification to finish." };
     if (this.entries.size === 1) return { ok: false, error: "Cannot close the last session." };
 
     try { await this.closers.get(id)?.(); } catch {}
@@ -254,6 +311,7 @@ export class SessionRegistry {
     }
 
     entry.status = "closed";
+    this.tasks.forget(id);
     this.entries.delete(id);
     if (this.activeId === id) this.activeId = this.entries.keys().next().value ?? null;
     this.changed();
@@ -261,7 +319,7 @@ export class SessionRegistry {
   }
 
   /** What a session changed, for review before landing it. */
-  async review(id: string): Promise<(import("./worktree").SessionDiff & { commands?: string[]; verification?: Verification }) | { error: string }> {
+  async review(id: string): Promise<(import("./worktree").SessionDiff & { commands?: string[]; verification?: Verification; impact?: import("./intelligence").ChangeImpact }) | { error: string }> {
     const entry = this.entries.get(id);
     if (!entry) return { error: "No such session." };
     if (!this.opts.worktrees || !entry.workspace) {
@@ -270,15 +328,18 @@ export class SessionRegistry {
     if (!this.opts.verification) return this.opts.worktrees.review(entry.workspace);
     try {
       const review = await this.opts.worktrees.inspectChanges(entry.workspace, !!entry.primary);
-      return { ...review, commands: this.opts.verification.commands,
+      let impact;
+      try { impact = entry.session?.workspaceTools?.changes(review.files); }
+      catch { /* An unavailable index must not prevent inspecting the diff. */ }
+      return { ...review, ...(impact ? { impact } : {}), commands: this.opts.verification.commands,
         verification: entry.verification?.revision === review.revision ? entry.verification : undefined };
     } catch (err) { return { error: err instanceof Error ? err.message : "Review failed." }; }
   }
 
-  async verify(id: string, revision: string) {
+  async verify(id: string, revision: string, worker = false) {
     const entry = this.entries.get(id);
     if (!entry || !this.opts.verification || !this.opts.worktrees) return { error: "Checks unavailable." };
-    if (this.landing || entry.checking || entry.status !== "ready" || entry.session?.isRunning()) return { error: "Wait for the current task to finish." };
+    if ((!worker && this.tasks.busy(id)) || this.landing || entry.checking || entry.status !== "ready" || entry.session?.isRunning()) return { error: "Wait for the current task to finish." };
     entry.checking = true;
     entry.verification = undefined;
     try {
@@ -302,6 +363,7 @@ export class SessionRegistry {
     if (!this.opts.worktrees || !entry.branch || !entry.workspace) {
       return { ok: false, error: "This session has no branch to land." };
     }
+    if (this.tasks.busy(id)) return { ok: false, error: "Wait for the task to finish." };
     if (this.opts.verification && (entry.primary || entry.checking || entry.session?.isRunning() ||
         !entry.verification?.passed || entry.verification.revision !== opts.revision)) {
       return { ok: false, error: "Run checks on the current changes before landing." };
@@ -344,6 +406,7 @@ export class SessionRegistry {
   }
 
   async closeAll(): Promise<void> {
+    await this.tasks.shutdown();
     for (const [id, close] of this.closers) {
       try { await close(); } catch {}
       this.entries.delete(id);

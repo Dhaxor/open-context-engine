@@ -189,3 +189,25 @@ rhythm, with 4px half steps for tight controls.
 Exercise the built workspace with `node scripts/check-studio.cjs` in Chromium.
 Check both desktop and narrow layouts, failed checks, correction, landing
 and draft isolation across sessions.
+
+### Studio 3.0 · project workspace
+
+- Align the project sidebar and inspector with the 60px task header. Reserve
+  224px for project navigation and 332px for the inspector. Drag or use the
+  arrow keys to adjust the inspector between 292px and 480px. Collapse it
+  into an overlay at 1080px and collapse project navigation at 900px.
+- Keep all three panes on graphite `--void`. Separate them with `--edge`.
+  Use `--panel` for the composer and dialogs. The active branch and selected
+  inspector view use cyan on `--prompt-dim`. Use amber for a pending approval.
+  Bundle Plex Sans and Mono locally. Retain the compact spine for embedded hosts.
+- Show the task goal and proposed scope before starting. Keep progress beside
+  the current task, with attempts, reported tokens and explicit pause and cancel
+  buttons. Logs expand in place. Show passing results for the exact snapshot
+  inside Review. Keep the final merge under human control.
+- Trace a file from its source node to indexed references, dependencies and
+  candidate tests. Use 40px minimum hit areas for file and symbol links, show
+  why a test matched and distinguish a file name match from an indexed edge.
+  Open the source in a large native dialog. Save only on request and surface a
+  stale revision before overwriting a user's edits.
+- Exercise the new controls in `scripts/check-studio.cjs` with the real CLI
+  server, temporary worktrees, a deterministic local model and Chromium.
