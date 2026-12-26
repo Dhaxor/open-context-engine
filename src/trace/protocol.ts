@@ -181,6 +181,7 @@ export interface Checkpoint {
 // ─── approvals ───────────────────────────────────────────────────────────────
 
 export interface PendingApproval {
+  onceOnly?: boolean;
   id: string;
   call: ToolCall;
   title: string;
@@ -218,6 +219,7 @@ export type RunPhase = "idle" | "thinking" | "retrieving" | "calling-tool" | "aw
 // ─── the event union ─────────────────────────────────────────────────────────
 
 export type TraceEvent =
+  | { type: "cleared" }
   /** Full session state — sent first on every (re)connect so a client can
    *  render without replaying history it does not have. */
   | { type: "session"; meta: SessionMeta }

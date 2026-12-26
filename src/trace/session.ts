@@ -68,6 +68,28 @@ export type Unsubscribe = () => void;
 const DEFAULT_BUFFER = 2000;
 
 export class TraceSession {
+  workspaceTools?: import("./intelligence").WorkspaceTools;
+  editing = false;
+  private saveId?: string;
+
+  resumeHistory(id: string) {
+    if (this.isRunning() || !this.workspaceTools?.sessions().some(s => s.id === id)) throw Error("Conversation unavailable.");
+    const saved = this.opts.sessionStore?.load(id);
+    if (!saved) throw Error("Conversation not found.");
+    // Fork the messages. A checkpoint from a different branch must never
+    // be allowed to rewind files in the current working tree.
+    const data = JSON.parse(saved.session);
+    if (data.version !== 1 || !Array.isArray(data.messages)) throw Error("Unsupported conversation.");
+    const replay = transcriptEvents(data.messages, { turnOffset: 0, checkpoints: [] });
+    this.reset();
+    this.opts.agent.importSession(saved.session);
+    this.turn = replay.turns;
+    this.title = saved.title;
+    this.opts.ledger.setTurn(this.turn);
+    for (const event of replay.events) this.emit(event);
+    this.emitContext();
+  }
+
   private buffer: TraceEnvelope[] = [];
   private seq = 0;
   private subscribers = new Set<(e: TraceEnvelope) => void>();
@@ -166,7 +188,7 @@ export class TraceSession {
   }
 
   getPhase(): RunPhase { return this.phase; }
-  isRunning(): boolean { return this.running !== null; }
+  isRunning(): boolean { return this.running !== null || this.editing; }
   checkpoints(): Checkpoint[] { return this.opts.checkpoints.list(); }
 
   private emit(event: TraceEvent, agentId?: string): TraceEnvelope {
@@ -297,8 +319,8 @@ export class TraceSession {
    * is machine-written, so its `@` tokens are code (decorators, emails), not
    * file mentions.
    */
-  async prompt(text: string, opts: { label?: string } = {}): Promise<void> {
-    if (this.running) throw new Error("A turn is already running — interrupt it first.");
+  async prompt(text: string, opts: { label?: string; task?: boolean; onUsage?: (n: number) => void } = {}): Promise<void> {
+    if (this.isRunning()) throw new Error("A turn is already running — interrupt it first.");
     const query = text.trim();
     if (!query) return;
     const shown = opts.label?.trim() || query;
@@ -312,16 +334,25 @@ export class TraceSession {
     // late. The `@path` text stays in the prompt: the model needs to know which
     // file the sentence is about, not just that one was attached.
     const mentions = opts.label ? [] : extractMentions(query);
-    if (mentions.length) await this.mention(mentions);
     this.running = new AbortController();
+    try { if (mentions.length) await this.mention(mentions); }
+    catch (error) { this.running = null; throw error; }
     this.emit({ type: "turn_start", turn: this.turn, prompt: shown });
     this.setPhase("thinking");
 
+    if (opts.task) this.opts.permissions.setTaskActive(true);
+    let exhausted = false;
     try {
       await this.opts.agent.run(query, {
         signal: this.running.signal,
-        onStream: ev => this.onAgentEvent(ev),
+        onStream: ev => {
+          if (ev.type === "run_end") exhausted = !!ev.stats?.exhaustedBudget;
+          this.onAgentEvent(ev);
+          if (ev.type === "usage" && ev.usage) opts.onUsage?.(ev.usage.inputTokens + ev.usage.outputTokens);
+        },
       });
+      if (opts.task && exhausted) throw Error("Agent reached its step limit. Review before resuming.");
+      if (opts.task && this.running.signal.aborted) throw Error("Aborted");
     } catch (err: any) {
       const message = String(err?.message ?? err);
       if (/abort/i.test(message)) {
@@ -330,7 +361,9 @@ export class TraceSession {
       } else {
         this.emit({ type: "notice", level: "error", message });
       }
+      if (opts.task) throw err;
     } finally {
+      if (opts.task) this.opts.permissions.setTaskActive(false);
       this.running = null;
       this.closeTurn(shown);
       this.setPhase("idle");
@@ -445,7 +478,7 @@ export class TraceSession {
   private persist(): void {
     if (!this.opts.sessionStore) return;
     try {
-      this.opts.sessionStore.save(this.opts.id, this.title || "untitled", this.opts.agent.exportSession(), this.turn, undefined, this.exportTrace());
+      this.opts.sessionStore.save(this.saveId ?? this.opts.id, this.title || "untitled", this.opts.agent.exportSession(), this.turn, undefined, this.exportTrace());
     } catch {}
   }
 
@@ -496,29 +529,37 @@ export class TraceSession {
    * so the transcript shows what was run — otherwise the model's next turn
    * would inherit a workspace that changed for reasons the record cannot explain.
    */
-  async runShell(command: string): Promise<void> {
+  async runShell(command: string): Promise<string> {
+    if (this.isRunning()) throw Error("Wait for the current operation.");
+    this.running = new AbortController();
+    try { return await this.executeShell(command, this.running.signal); }
+    finally { this.running = null; this.setPhase("idle"); }
+  }
+
+  private async executeShell(command: string, signal: AbortSignal): Promise<string> {
     const run = this.opts.runCommand;
     if (!run) {
       this.emit({ type: "notice", level: "error", message: "Shell commands are disabled by policy." });
-      return;
+      return "Shell disabled by policy.";
     }
     const call = { id: `sh-${this.seq + 1}`, name: "run-command", arguments: { command } };
     const decision = await this.opts.permissions.check(call);
     if (decision.behavior === "deny") {
       this.emit({ type: "notice", level: "warn", message: `Not run: ${decision.reason}` });
-      return;
+      return "Not run: " + decision.reason;
     }
 
     this.emit({ type: "tool_call", call });
     this.setPhase("calling-tool", command.slice(0, 60));
     const started = Date.now();
     try {
-      const result = await run(command);
+      const result = await run(command, signal);
       this.emit({
         type: "tool_result",
         id: call.id, name: call.name, ok: true,
         ms: Date.now() - started, chars: result.length, result,
       });
+      return result;
     } catch (err: any) {
       const message = String(err?.message ?? err);
       this.emit({
@@ -526,6 +567,7 @@ export class TraceSession {
         id: call.id, name: call.name, ok: false,
         ms: Date.now() - started, chars: message.length, result: message,
       });
+      return message;
     } finally {
       this.setPhase("idle");
     }
@@ -536,15 +578,18 @@ export class TraceSession {
   interrupt(): boolean {
     if (!this.running) return false;
     this.running.abort();
+    for (const id of this.pendingApproval()) this.approve(id, "deny");
     return true;
   }
 
   private requestApproval(req: ApprovalRequest): Promise<ApprovalDecision> {
+    if (this.running?.signal.aborted) return Promise.resolve("deny");
     const id = `ap-${this.seq + 1}`;
     const kind = approvalKind(req.call.name);
     const path = String(req.call.arguments?.path ?? "");
     const callers = path && this.opts.callersOf ? this.opts.callersOf(path) : undefined;
     const request: PendingApproval = {
+      ...(this.opts.permissions.isTaskActive() ? { onceOnly: true } : {}),
       id,
       call: req.call,
       title: req.title,
@@ -606,6 +651,9 @@ export class TraceSession {
   }
 
   reset(): void {
+    this.buffer = [];
+    this.saveId = this.opts.sessionStore?.newId();
+    this.emit({ type: "cleared" });
     this.opts.agent.reset();
     this.opts.plan.clear();
     this.opts.ledger.clear();

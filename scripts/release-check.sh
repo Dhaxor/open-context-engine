@@ -54,6 +54,10 @@ for required in \
   package/dist/trace/studio/index.html \
   package/dist/trace/studio/studio.js \
   package/dist/trace/studio/studio.css \
+  package/dist/trace/studio/editor.js \
+  package/dist/trace/studio/editor.css \
+  package/dist/trace/studio/editor.worker.js \
+  package/dist/trace/studio/THIRD-PARTY.txt \
   package/README.md \
   package/LICENSE; do
   grep -qx "$required" "$LISTING" || fail "missing from tarball: ${required#package/}"

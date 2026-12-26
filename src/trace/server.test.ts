@@ -474,3 +474,13 @@ describe("Trace server static assets", () => {
     expect((await fetch(`${base()}/api/session`)).status).toBe(401);
   });
 });
+
+it("does not fall back to the default project for an unknown root or leak files without authorization", async () => {
+  session.workspaceTools = { paths: () => ["a.ts"] } as any;
+  const body = { action: "paths" };
+  expect((await post("/api/workspace?project=99",body)).status).toBe(404);
+  expect((await api("/api/sessions?project=-1")).status).toBe(404);
+  expect((await fetch(base() + "/api/workspace", { method: "POST", body: JSON.stringify(body) })).status).toBe(401);
+  expect(await (await post("/api/workspace",body)).json()).toEqual(["a.ts"]);
+  expect((await post("/api/workspace?session=absent",body)).status).toBe(404);
+});

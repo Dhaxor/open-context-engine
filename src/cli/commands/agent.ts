@@ -124,6 +124,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--embedding-provider <provider>", "Embedding provider (separate from the LLM provider)")
     .option("--embedding-model <model>", "Embedding model")
     .option("--api-key <key>", "LLM API key"))
+    .option("--project <directory>", "Additional trusted workspace (repeatable)", (value: string, previous: string[]) => [...previous, value], [] as string[])
     .option("--port <n>", "Port to listen on (default: an open one)")
     .option("--host <host>", "Interface to bind (default 127.0.0.1 — loopback only)")
     .option("--no-open", "Do not open a browser")
@@ -147,61 +148,28 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .action(async (opts) => {
     const diag = io.diagnosticsFor(opts);
 
-    // Resolve the branch BEFORE building, so the primary session reports which
-    // checkout it is on. Once siblings exist, "which one am I looking at" is the
-    // first question, and an unlabelled main session is the confusing one.
-    const { WorktreeManager } = await import("../../trace/worktree");
-    const worktrees = new WorktreeManager({ repoRoot: opts.workspace || process.cwd() });
-    const parallel = opts.parallel !== false && await worktrees.isRepo();
-    const mainBranch = parallel ? (await worktrees.list()).find(w => w.main)?.branch : undefined;
-
-    const built = await buildSession({
-      opts: { ...opts, branch: mainBranch },
-      diag, interactive: true, traced: true,
-      resolveConfig: (o) => resolveConfig(o, io),
-      fatal: io.fatal,
-    });
-    if (!built.trace) io.fatal("Trace session could not be built.");
-
-    const { startTraceServer } = await import("../../trace/server");
     const pathMod = await import("path");
-
-    // Parallel sessions need git worktrees for isolation: two agents editing one
-    // checkout see each other's half-finished edits. Without a repository the
-    // harness runs one session, which is the pre-existing behaviour.
-    const { SessionRegistry } = await import("../../trace/registry");
-    if (!parallel && opts.parallel !== false) {
-      diag.progress("Not a git repository — running a single session.\n");
-    }
-
-    const registry = new SessionRegistry({
-      verification: { commands: opts.check, policy: built.ctx.getPolicy() },
-      ...(parallel ? { worktrees } : {}),
-      build: async ({ workspace, title, branch }) => {
-        // A sibling session is the same stack rooted at its own worktree.
-        const child = await buildSession({
-          opts: { ...opts, workspace: workspace || opts.workspace, branch, index: opts.index },
-          diag, interactive: true, traced: true,
-          resolveConfig: (o) => resolveConfig(o, io),
-          fatal: (message) => { throw new Error(message); },
-        });
-        if (!child.trace) throw new Error(`Could not start a session for ${title}.`);
-        return { session: child.trace, close: child.close };
-      },
+    const { realpathSync } = await import("fs");
+    const { openStudioProject } = await import("../studio-project");
+    const projects = [...new Set<string>([opts.workspace, ...opts.project].map(p => realpathSync(p)))];
+    if (projects.length > 6 || (projects.length > 1 && opts.storePath)) io.fatal("Use up to six projects with separate default stores.");
+    const openProject = (workspace: string, first: boolean) => openStudioProject({
+      opts: { ...opts, workspace, ...(first ? {} : { resume: undefined, continue: false }) },
+      diag, resolveConfig: (o) => resolveConfig(o, io), fatal: io.fatal,
     });
-    registry.adopt(built.sessionId, { session: built.trace, close: built.close }, {
-      title: mainBranch ?? "main",
-      workspace: built.config.workspaceRoot,
-      branch: mainBranch,
-    });
+    const opened: Awaited<ReturnType<typeof openProject>>[] = [];
+    try {
+      for (const workspace of projects) opened.push(await openProject(workspace, !opened.length));
+    } catch (error) { await Promise.all(opened.map(p => p.close())); throw error; }
+    const { startTraceServer } = await import("../../trace/server");
+    const { built } = opened[0];
 
     // Assets sit beside the compiled server (dist/trace/studio). Absent until
     // `npm run build:studio` has run — the API still serves, and the static
     // handler says so rather than 404ing blankly.
     const staticDir = pathMod.join(__dirname, "..", "..", "trace", "studio");
     const server = await startTraceServer({
-      session: built.trace,
-      ...(parallel ? { registry } : {}),
+      session: opened[0].session, registry: opened[0].registry, projects: opened,
       port: opts.port ? Number(opts.port) : 0,
       host: opts.host,
       ...(opts.headless ? {} : { staticDir }),
@@ -217,7 +185,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
       process.on("SIGINT", stop);
     });
     await server.close();
-    await registry.closeAll();
+    await Promise.all(opened.map(p => p.close()));
   });
 }
 

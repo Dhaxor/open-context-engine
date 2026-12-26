@@ -11,6 +11,9 @@ async function checkStudio() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-check-"));
   const cwd = path.join(root, "sample-project");
   fs.mkdirSync(cwd);
+  const second = path.join(root,"second-project");
+  fs.mkdirSync(second);
+  fs.writeFileSync(path.join(second,"second.js"),"module.exports = 0;\n");
   const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root, HOME: root, USERPROFILE: root };
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   // Exercise the real agent loop with deterministic local streaming responses.
@@ -19,8 +22,16 @@ async function checkStudio() {
     ["str-replace", { path: "index.js", old_str: "exports = 1;", new_str: "exports = ;" }],
   ];
   let count = 0;
+  const prompts = [];
   const model = require("node:http").createServer((req, res) => {
-    req.resume();
+    if (req.url === "/preview") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<h1>Local fixture</h1>");
+      return;
+    }
+    let body = "";
+    req.on("data", data => { body += data; });
+    req.on("end", () => prompts.push(body));
     const call = replies[count++];
     const delta = call ? { tool_calls: [{ id: "call-" + count, index: 0, type: "function",
       function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { content: "Ready for review." };
@@ -35,24 +46,28 @@ async function checkStudio() {
     git("config", "user.name", "Test");
     git("config", "user.email", "test@example.invalid");
     fs.writeFileSync(path.join(cwd, "index.js"), "module.exports = 1;\n");
+    fs.writeFileSync(path.join(cwd,"index.test.js"),"const value = require('./index.js');\n");
     git("add", ".");
     git("commit", "-qm", "init");
     model.listen(0, "127.0.0.1");
     await once(model, "listening");
     env.OLLAMA_BASE_URL = "http://127.0.0.1:" + model.address().port;
-    server = spawn(process.execPath, [require.resolve("../dist/cli/index.js"), "trace", "--no-open", "--no-mcp", "--auto-edit",
-      "-p", "ollama", "--embedding-provider", "none", "--check", "node --check index.js"], { cwd, env });
-    const url = await new Promise((resolve, reject) => {
-      let out = "";
-      const timer = setTimeout(() => reject(Error("Studio startup timeout")), 30000);
-      server.on("exit", () => { clearTimeout(timer); reject(Error("Studio stopped")); });
-      server.stderr.on("data", data => process.stderr.write(data));
-      server.stdout.on("data", data => {
-        out += data;
-        const match = out.match(/http:\/\/\S+#token=\S+/);
-        if (match) { clearTimeout(timer); resolve(match[0]); }
+    const launch = async () => {
+      server = spawn(process.execPath, [require.resolve("../dist/cli/index.js"), "trace", "--no-open", "--no-mcp", "--auto-edit",
+        "-p", "ollama", "--embedding-provider", "none", "--project", second, "--check", "node --check index.js"], { cwd, env });
+      return new Promise((resolve, reject) => {
+        let out = "";
+        const timer = setTimeout(() => reject(Error("Studio startup timeout")), 30000);
+        server.on("exit", () => { clearTimeout(timer); reject(Error("Studio stopped")); });
+        server.stderr.on("data", data => process.stderr.write(data));
+        server.stdout.on("data", data => {
+          out += data;
+          const match = out.match(/http:\/\/\S+#token=\S+/);
+          if (match) { clearTimeout(timer); resolve(match[0]); }
+        });
       });
-    });
+    };
+    const url = await launch();
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1366, height: 800 } });
     page.setDefaultTimeout(12000);
@@ -65,9 +80,45 @@ async function checkStudio() {
     };
     await page.goto(url);
     await page.getByText("Work in sample-project").waitFor();
+    await page.getByLabel("Project", { exact: true }).waitFor();
     await shot("desktop");
+    await page.getByLabel("Project", { exact: true }).selectOption("1");
+    await page.getByText("Work in second-project").waitFor();
+    await button(/^Files$/).click();
+    await button(/second.js/).first().waitFor();
+    assert.equal(await page.locator(".wb-file").count(),1);
+    await page.getByLabel("Project", { exact: true }).selectOption("0");
+    await page.getByText("Work in sample-project").waitFor();
+    await button(/^Files$/).click();
+    await button("Trace impact of index.js").click();
+    await page.getByText("Candidate tests", {exact:false}).waitFor();
+    await page.getByLabel("Project note").fill("Keep module exports numeric.");
+    await button("Save note").click();
+    await page.getByText("Keep module exports numeric.").first().waitFor();
+    await shot("impact");
+    await page.locator(".wb-root").click();
+    await page.locator(".monaco-editor").first().waitFor();
+    await shot("editor");
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("// local edit");
+    await button("Save file").click();
+    await page.waitForFunction(() => !document.querySelector(".wb-modal footer button").disabled);
+    assert.match(fs.readFileSync(path.join(cwd,"index.js"),"utf8"), /local edit/);
+    fs.writeFileSync(path.join(cwd,"index.js"), "module.exports = 1;\n");
+    await button("Save file").click();
+    await page.locator(".wb-modal").getByText(/changed on disk/).waitFor();
+    await page.locator(".wb-modal").getByRole("button",{name:"Close",exact:true}).click();
+    await button("Evidence").click();
     await button(/Map the architecture/).click();
     assert.match(await page.getByLabel("Message").inputValue(), /entry points/);
+    await button("Toggle command console").click();
+    await page.getByLabel("Shell command").fill("node -v");
+    await page.locator(".wb-console form button").click();
+    await button(/^Yes/).click();
+    await page.locator(".wb-console pre").getByText(/v\d+\.\d+/).waitFor();
+    await button("Add command tab").click();
+    await page.locator(".wb-console pre").getByText(/fresh shell/).waitFor();
+    await button("Hide console").click();
     page.once("dialog", d => d.accept("Fix parser"));
     await button("New parallel session").click();
     await page.locator(".taskname").getByText("Fix parser").waitFor();
@@ -88,8 +139,11 @@ async function checkStudio() {
     fs.writeFileSync(file, "module.exports = 2;\n");
     await button("Refresh").click();
     await button("Run checks").click();
-    await page.getByText("Checks passed").waitFor();
+    await page.locator(".review").getByText("Checks passed").waitFor();
+    await button("Split").click();
+    await page.locator(".wb-split").first().waitFor();
     await shot("review");
+    await button("Inline").click();
     await page.setViewportSize({ width: 375, height: 812 });
     await shot("mobile-review");
     await button("Land changes").click();
@@ -98,8 +152,61 @@ async function checkStudio() {
     await page.locator(".taskname").getByText("main").waitFor();
     assert.match(await page.getByLabel("Message").inputValue(), /entry points/);
     await shot("mobile");
+    await button("Open inspector").click();
+    await button(/^Files$/).click();
+    await shot("mobile-files");
+    await button("Close inspector").click();
+    await page.setViewportSize({ width: 1366, height: 800 });
+    replies[count] = ["str-replace", { path: "index.js", old_str: "exports = 2;", new_str: "exports = ;" }];
+    replies[count+2] = ["str-replace", { path: "index.js", old_str: "exports = ;", new_str: "exports = 3;" }];
+    await button(/^Run task$/).click();
+    await page.getByLabel("Goal and plan").fill("Update @index.js to export three");
+    await page.locator(".wb-scope summary").click();
+    await page.locator(".wb-scope").getByText(/index.js/).first().waitFor();
+    await shot("task-dialog");
+    await button("Start task").click();
+    await page.locator(".wb-task").getByText(/Checks passed/).first().waitFor({timeout:30000});
+    await page.getByText(/Repairs 1\/2/).waitFor();
+    assert(prompts.some(p => p.includes("Indexed evidence") && p.includes("index.js")));
+    assert(prompts.some(p => p.includes("SyntaxError")));
+    await shot("task-complete");
+    assert.equal(fs.readFileSync(path.join(cwd,"index.js"),"utf8"),"module.exports = 2;\n");
+    await button(/^Review/).click();
+    await page.locator(".review").getByText("Checks passed").waitFor();
+    assert(await button("Land changes").isEnabled());
+    await page.locator(".review").getByRole("button",{name:"Close",exact:true}).first().click();
+    await button(/^History$/).click();
+    await page.locator(".wb-modal .wb-path").first().click();
+    await page.getByText("Ready for review.").first().waitFor();
+    await button("Local preview").click();
+    await page.getByLabel("Local URL").fill("https://example.org/");
+    await page.locator(".wb-preview button").click();
+    await page.getByText("Use a local development server on a different port.").waitFor();
+    await page.getByLabel("Local URL").fill(new URL(page.url()).origin);
+    await page.locator(".wb-preview button").click();
+    assert.equal(await page.locator(".wb-modal iframe").count(), 0);
+    await page.getByLabel("Local URL").fill(env.OLLAMA_BASE_URL + "/preview");
+    await page.locator(".wb-preview button").click();
+    await page.frameLocator("iframe").getByText("Local fixture").waitFor();
+    await page.keyboard.press("Escape");
+    // The journal can reattach, but must never execute on restart.
+    const beforeRestart = count;
+    await page.goto("about:blank");
+    const done = once(server, "exit");
+    server.kill("SIGINT");
+    await done;
+    await page.goto(await launch());
+    await button(/Reattach worktree/).click();
+    await button("Resume task").waitFor();
+    assert.equal(count, beforeRestart);
+    await button(/^Review/).click();
+    assert(await button("Land changes").isDisabled());
+    await page.keyboard.press("Escape");
+    await button("Resume task").click();
+    await page.locator(".wb-task summary").filter({hasText:/Checks passed/}).waitFor();
+    assert.equal(count, beforeRestart + 1);
     assert.deepEqual(errors, []);
-    console.log("Studio review, failure, repair, verification, landing and session drafts passed");
+    console.log("Studio projects, editor conflicts, impact, tasks, history, review, failure, repair, verification, landing and session drafts passed");
   } finally {
     model.close();
     await browser?.close();

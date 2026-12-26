@@ -97,6 +97,8 @@
     }
   },
   "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/ibm-plex-sans": "^6.0.0",
     "@huggingface/transformers": "^4.3.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^26.6.12",
@@ -104,6 +106,8 @@
     "@types/react-dom": "^19.3.0",
     "cmdk": "^1.1.1",
     "esbuild": "^0.28.2",
+    "lucide-react": "^0.577.0",
+    "monaco-editor": "^0.55.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

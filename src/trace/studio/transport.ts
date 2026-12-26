@@ -28,7 +28,10 @@ export interface TraceTransport {
   switchTo(sessionId: string | null): void;
   getSessionId(): string | null;
 
-  sessions(): Promise<{ sessions: any[]; parallel: boolean }>;
+  sessions(): Promise<{ sessions: any[]; parallel: boolean; projects?: string[]; tasks?: import("../tasks").Task[]; commands?: string[] }>;
+  workspace?(action: string, fields?: Record<string,unknown>): Promise<any>;
+  switchProject?(index: number): void;
+  task?(control: string, id: string, fields?: Record<string,unknown>): Promise<any>;
   createSession(title: string): Promise<any>;
   reviewSession(id: string): Promise<any>;
   verifySession?(id: string, revision: string): Promise<any>;
@@ -37,7 +40,7 @@ export interface TraceTransport {
 
   files(query: string): Promise<string[]>;
   prompt(text: string): Promise<any>;
-  shell(command: string): Promise<any>;
+  shell(command: string, capture?: boolean): Promise<any>;
   mention(paths: string[]): Promise<any>;
   interrupt(): Promise<any>;
   approve(id: string, decision: ApprovalDecision): Promise<any>;

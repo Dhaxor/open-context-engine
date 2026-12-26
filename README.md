@@ -126,6 +126,58 @@ chat loop.
 launch. Useful flags: `--port`, `--no-open`, `--headless` (API only),
 `--no-parallel`.
 
+### Studio 3.0
+
+Open related projects in one browser workspace. Repeat `--project` for up to
+five additional trusted directories. Each project has its own sessions, index
+and task queue. The same check commands apply to every project you open.
+
+```bash
+oce trace --project ../api --watch --auto-edit --check "npm test"
+```
+
+- **History** searches conversation titles in the current checkout. Opening a
+  conversation copies its messages into a new conversation. Files stay put
+  and the old conversation's checkpoints cannot rewind the new one.
+- **Files** opens indexed UTF-8 files up to 512 KB in a locally bundled Monaco
+  editor. Save checks the original revision and refreshes the index. If a file
+  changed on disk, copy your edits and reopen it. Use `--watch` for external edits.
+- **Impact** traces incoming references, dependencies, symbols and candidate
+  tests. A name match is a suggestion. It cannot establish test coverage.
+  Save decisions as source-linked notes. A task can reuse a note when its
+  related file still matches that revision. Evidence shows what entered
+  and left the context window during the latest turn.
+- The **command console** keeps separate output tabs for one-shot shell
+  commands. Each command starts at the checkout root with the same policy
+  and approvals as `!command`. **Local preview** embeds a running loopback
+  development server in a sandboxed frame. Some apps block embedding.
+
+### Run an autonomous task
+
+1. Launch Trace at a trusted Git repository with at least one `--check` command.
+   Use `--auto-edit` to let the agent change files without prompting for each
+   edit, or leave the default approvals on. Tasks refuse `--full-auto`.
+2. Select **Run task**, edit the goal and plan, and inspect the proposed scope.
+   A task started from the primary session creates a separate worktree from
+   the current commit. Uncommitted files and ignored dependencies do not
+   follow it. To prepare dependencies first, create a parallel session, use
+   its console, then start the task there.
+3. Set up to five repairs and a reported token limit. These limits apply to
+   agent responses, not billing. A provider may omit usage, and the response
+   that reaches the limit can overshoot it. One task runs at a time per
+   project. A prerequisite orders work without merging the branches.
+4. Trace runs the supplied checks after edits. The checks can execute code
+   from the working tree on your machine. Failed output (up to 4,000 characters)
+   can go to the model. Choose trusted checks that keep secrets out of logs.
+   Repeated identical failures, a changed snapshot and exhausted limits stop
+   the task. Pause or cancel requests interrupt the agent. An in-flight check
+   can finish before the stop takes effect.
+5. Tasks continue while the server is running. On restart, reattach the
+   original worktree and explicitly resume. Trace stores goals, task progress
+   and project notes under `~/.open-context/studio`. Dismissing a task removes
+   its journal and keeps the checkout. Use **Review** to compare the diff inline
+   or side by side, inspect the impact summary, then decide whether to land.
+
 ### Review and verify in Studio
 
 In a Git repository, launch Studio with the checks you require for this project.

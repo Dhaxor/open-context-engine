@@ -1,7 +1,7 @@
 // Build the Trace Studio bundle.
 //
 // Mirrors extension/build.js — esbuild, no second build system in this repo.
-// Everything is bundled into two files served from dist/trace/studio, so React
+// Everything is bundled into static files served from dist/trace/studio, so React
 // and cmdk stay devDependencies: the published package ships static assets, not
 // a runtime dependency on a UI framework.
 //
@@ -56,9 +56,6 @@ function shell(css, jsStamp, cssStamp) {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
 <title>Trace</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" />
 <style>${css}</style>
 <link rel="stylesheet" href="/studio.css?v=${cssStamp}" />
 </head>
@@ -81,7 +78,7 @@ const options = {
   sourcemap: !minify,
   minify,
   // esbuild emits the imported CSS beside the JS using the entry's name.
-  loader: { ".css": "css" },
+  loader: { ".css": "css", ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl" },
   logLevel: "info",
 };
 
@@ -98,6 +95,20 @@ async function writeShell() {
 
 async function run() {
   fs.mkdirSync(outdir, { recursive: true });
+  const bundled = ["@fontsource/ibm-plex-sans", "@fontsource/ibm-plex-mono", "lucide-react", "monaco-editor"];
+  const notices = bundled.map(name => name + "\n\n" +
+    fs.readFileSync(path.join(__dirname, "node_modules", name, "LICENSE"), "utf8"));
+  fs.writeFileSync(path.join(outdir, "THIRD-PARTY.txt"), notices.join("\n\n"));
+  // Keep the source editor off the initial conversation path.
+  for (const [name, entry] of Object.entries({
+    editor: "src/trace/studio/editor.ts",
+    "editor.worker": "node_modules/monaco-editor/esm/vs/editor/editor.worker.js",
+  })) {
+    const config = { ...options, entryPoints: [entry], outfile: path.join(outdir, name + ".js"),
+      globalName: name === "editor" ? "TraceEditor" : undefined };
+    if (watch) await (await esbuild.context(config)).watch();
+    else await esbuild.build(config);
+  }
   if (watch) {
     const ctx = await esbuild.context({
       ...options,

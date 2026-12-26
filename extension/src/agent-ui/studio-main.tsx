@@ -8,6 +8,7 @@
  */
 
 import "../../../src/trace/studio/styles.css";
+import "../../../src/trace/studio/workbench.css";
 import "./studio-vscode.css";
 import { mount } from "../../../src/trace/studio/app";
 import { cssVariables } from "../../../src/trace/tokens";

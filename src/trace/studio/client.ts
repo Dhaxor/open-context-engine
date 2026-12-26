@@ -25,6 +25,7 @@ export class TraceClient implements TraceTransport {
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Null addresses the server's active session; an id pins this client to one. */
+  private project = 0;
   private sessionId: string | null = null;
 
   constructor(private token: string, private handlers: TraceClientHandlers) {}
@@ -42,19 +43,21 @@ export class TraceClient implements TraceTransport {
   connect(from = this.cursor): void {
     this.stopped = false;
     this.close();
-    const params = new URLSearchParams({ token: this.token });
+    const params = new URLSearchParams({ token: this.token, project: String(this.project) });
     if (from > 0) params.set("since", String(from));
     if (this.sessionId) params.set("session", this.sessionId);
     const source = new EventSource(`/api/events?${params.toString()}`);
     this.source = source;
 
     source.addEventListener("open", () => {
+      if (source !== this.source) return;
       this.retryMs = RECONNECT_MIN_MS;
       this.handlers.onConnectionChange(true);
     });
 
     source.addEventListener("trace", (ev) => {
       try {
+        if (source !== this.source) return;
         const envelope = JSON.parse((ev as MessageEvent).data) as TraceEnvelope;
         // Track the cursor here, not in the reducer: reconnect must resume from
         // what was RECEIVED even if the view chose to ignore something.
@@ -64,6 +67,7 @@ export class TraceClient implements TraceTransport {
     });
 
     source.addEventListener("error", () => {
+      if (source !== this.source) return;
       this.handlers.onConnectionChange(false);
       source.close();
       if (this.stopped) return;
@@ -105,13 +109,26 @@ export class TraceClient implements TraceTransport {
 
   getSessionId(): string | null { return this.sessionId; }
 
-  async sessions(): Promise<{ sessions: any[]; parallel: boolean }> {
-    const res = await fetch(`/api/sessions?token=${encodeURIComponent(this.token)}`, {
+  async sessions() {
+    const res = await fetch(this.withSession("/api/sessions"), {
       headers: { Authorization: `Bearer ${this.token}` },
     });
     return res.ok ? res.json() : { sessions: [], parallel: false };
   }
 
+  workspace(action: string, fields: Record<string, unknown> = {}) {
+    return this.post("/api/workspace", { ...fields, action });
+  }
+  task(control: string, id: string, fields: Record<string, unknown> = {}) {
+    return this.post("/api/sessions", { ...fields, action: "task", control, id });
+  }
+  switchProject(index: number) {
+    this.project = index;
+    this.sessionId = null;
+    this.cursor = 0;
+    this.handlers.onReset?.();
+    this.connect(0);
+  }
   createSession(title: string) { return this.post("/api/sessions", { action: "create", title }); }
   reviewSession(id: string) { return this.post("/api/sessions", { action: "review", id }); }
   verifySession(id: string, revision: string) { return this.post("/api/sessions", { action: "verify", id, revision }); }
@@ -138,15 +155,16 @@ export class TraceClient implements TraceTransport {
   /** Registry routes address the server, not a session; everything else is
    *  scoped to the one this client is pinned to. */
   private withSession(route: string): string {
-    if (!this.sessionId || route === "/api/sessions") return route;
-    return `${route}?session=${encodeURIComponent(this.sessionId)}`;
+    const params = new URLSearchParams({ project: String(this.project) });
+    if (this.sessionId && route !== "/api/sessions") params.set("session", this.sessionId);
+    return route + "?" + params;
   }
 
   /** Ranked indexed paths for the composer's `@` menu. Failures produce an
    *  empty menu rather than an error banner on every keystroke. */
   async files(query: string): Promise<string[]> {
     try {
-      const params = new URLSearchParams({ q: query, token: this.token });
+      const params = new URLSearchParams({ q: query, project: String(this.project) });
       if (this.sessionId) params.set("session", this.sessionId);
       const res = await fetch(`/api/files?${params.toString()}`, {
         headers: { Authorization: `Bearer ${this.token}` },
@@ -158,7 +176,7 @@ export class TraceClient implements TraceTransport {
   }
 
   prompt(text: string) { return this.post("/api/prompt", { text }); }
-  shell(command: string) { return this.post("/api/shell", { command }); }
+  shell(command: string, capture = false) { return this.post("/api/shell", { command, capture }); }
   mention(paths: string[]) { return this.post("/api/mention", { paths }); }
   interrupt() { return this.post("/api/interrupt", {}); }
   approve(id: string, decision: ApprovalDecision) { return this.post("/api/approve", { id, decision }); }

@@ -48,6 +48,7 @@ const DEFAULT_EDIT_TOOLS = ["str-replace", "create-file", "remove-file"];
 export class PermissionManager {
   private mode: ApprovalMode;
   private ask?: PermissionManagerOptions["ask"];
+  private taskActive = false;
   private alwaysAllowed: Set<string>;
   private editTools: Set<string>;
   private alwaysAsk: Set<string>;
@@ -73,8 +74,13 @@ export class PermissionManager {
     for (const n of names) this.mutatingTools.add(n);
   }
 
+  /** Remembered shell grants from a conversation never authorize a background task. */
+  setTaskActive(active: boolean) { this.taskActive = active; }
+  isTaskActive() { return this.taskActive; }
+
   needsApproval(toolName: string): boolean {
     if (!this.mutatingTools.has(toolName)) return false;
+    if (this.taskActive && !this.editTools.has(toolName)) return true;
     if (this.alwaysAllowed.has(toolName)) return false;
     if (this.alwaysAsk.has(toolName)) return true;
     if (this.mode === "full-auto") return false;
@@ -89,7 +95,7 @@ export class PermissionManager {
     }
     const decision = await this.ask(describeToolCall(call));
     if (decision === "deny") return { behavior: "deny", reason: "the user declined this action" };
-    if (decision === "always") this.alwaysAllowed.add(call.name);
+    if (decision === "always" && !this.taskActive) this.alwaysAllowed.add(call.name);
     return { behavior: "allow" };
   }
 

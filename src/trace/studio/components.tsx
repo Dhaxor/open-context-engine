@@ -9,6 +9,7 @@
  */
 
 import * as React from "react";
+import { Bug, ListChecks, Waypoints } from "lucide-react";
 import type {
   Checkpoint, ContextEntry, ContextSnapshot, EditProposal, PendingApproval,
   PlanStep, RetrievalTrace, SessionMeta,
@@ -32,6 +33,7 @@ export interface SessionSummary {
   error?: string;
   changedFiles: number;
   running: boolean;
+  needsApproval?: boolean;
   active: boolean;
 }
 
@@ -184,12 +186,18 @@ const STARTERS = [
 function EmptyTranscript({ meta, onDraft }: { meta: SessionMeta | null; onDraft: (text: string) => void }) {
   return (
     <section className="start">
-      <div className="mono">{meta?.branch ?? "Local workspace"} · {meta?.indexedChunks?.toLocaleString() ?? 0} chunks</div>
+      <svg width="148" height="52" viewBox="0 0 148 52" fill="none" aria-hidden="true">
+        <path d="M6 26H140 M22 26C38 26 38 6 54 6H74C90 6 90 26 106 26 M44 26C60 26 60 46 76 46H118" stroke="currentColor" strokeWidth="1.5"/>
+        {[ [6,26],[22,26],[54,6],[76,46],[106,26],[118,46],[140,26] ].map(([cx,cy]) =>
+          <circle key={cx} cx={cx} cy={cy} r="4" fill="var(--void)" stroke="currentColor" strokeWidth="1.5"/>)}
+        <circle cx="74" cy="26" r="6" fill="currentColor"/>
+      </svg>
+      <div className="mono">{meta?.branch ?? "Local workspace"} · {meta?.indexedChunks?.toLocaleString() ?? 0} {meta?.indexedChunks === 1 ? "chunk" : "chunks"}</div>
       <h1>Work in {meta ? basename(meta.workspace) : "this workspace"}</h1>
       <p>{meta?.indexedChunks ? "Start with a question or draft a task below." : "No indexed context yet. Run oce index for code search."}</p>
       {STARTERS.map(([label, text], i) => (
         <button type="button" key={label} onClick={() => onDraft(text)}>
-          <span className="mono">0{i + 1}</span>{label}<span aria-hidden="true">↗</span>
+          {i === 0 ? <Waypoints/> : i === 1 ? <ListChecks/> : <Bug/>}{label}<span aria-hidden="true">↗</span>
         </button>
       ))}
     </section>
@@ -404,9 +412,9 @@ export function ApprovalCard({ approval, onApprove }: {
         <button ref={allowRef} type="button" className="btn" data-variant="primary" onClick={() => onApprove(approval.id, "allow")}>
           Yes <kbd>y</kbd>
         </button>
-        <button type="button" className="btn" onClick={() => onApprove(approval.id, "always")}>
+        {!approval.onceOnly && <button type="button" className="btn" onClick={() => onApprove(approval.id, "always")}>
           Always <kbd>a</kbd>
-        </button>
+        </button>}
         <button type="button" className="btn" data-variant="danger" onClick={() => onApprove(approval.id, "deny")}>
           No <kbd>n</kbd>
         </button>
@@ -417,7 +425,8 @@ export function ApprovalCard({ approval, onApprove }: {
 
 // ─── evidence rail ───────────────────────────────────────────────────────────
 
-export function EvidenceRail({ open, context, entries, plan, onContext, onCite, onEditPlan, onDismiss }: {
+export function EvidenceRail({ open, context, beforeTurn, entries, plan, onContext, onCite, onEditPlan, onDismiss }: {
+  beforeTurn?: ContextSnapshot | null;
   onEditPlan?: () => void;
   onDismiss?: () => void;
   /** Narrow viewports collapse the rail; this opens it as an overlay. */
@@ -464,6 +473,7 @@ export function EvidenceRail({ open, context, entries, plan, onContext, onCite, 
         </div>
       </div>
 
+      {context && beforeTurn && <ContextChanges current={context} before={beforeTurn}/>}
       {plan.length > 0 && (
         <div className="rail-section">
           <div className="label"><span>Plan · {plan.filter(s => s.status === "completed").length}/{plan.length}</span>
@@ -686,7 +696,7 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
         />
         {running
           ? <button type="button" className="btn" onClick={onInterrupt}>Stop <kbd>esc</kbd></button>
-          : <button type="button" className="btn" data-variant="primary" disabled={!value.trim()} onClick={submit}>Send</button>}
+          : <button type="button" className="btn" data-variant="primary" disabled={disabled || !value.trim()} onClick={submit}>Send</button>}
       </div>
     </div>
   );
@@ -708,7 +718,7 @@ export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
       </span>
       {meta && (
         <span title={meta.searchMode === "hybrid" ? "Semantic + keyword ranking" : "Matched by keyword only. Semantic ranking needs an embedding provider."}>
-          <b>{meta.indexedChunks.toLocaleString()}</b> chunks · {meta.searchMode}
+          <b>{meta.indexedChunks.toLocaleString()}</b> {meta.indexedChunks === 1 ? "chunk" : "chunks"} · {meta.searchMode}
         </span>
       )}
       {meta?.branch && (
@@ -735,6 +745,7 @@ export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
 }
 
 export interface SessionReview {
+  impact?: import("../intelligence").ChangeImpact;
   revision?: string;
   commands?: string[];
   canLand?: boolean;
@@ -772,6 +783,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const [limit, setLimit] = React.useState(600);
   const lines = React.useMemo(() => (review ? parseDiff(review.diff, limit) : []), [review, limit]);
+  const [split, compare] = React.useState(false);
   const result = review?.verification;
   const locked = checking || busy;
   const dismiss = () => { if (!locked) onClose(); };
@@ -795,6 +807,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
               {" "}<span className="fail">−{review.stat.removed}</span>
             </span>
           )}
+          <button className="btn split-toggle" aria-pressed={split} onClick={() => compare(v => !v)}>{split ? "Inline" : "Split"}</button>
           <button type="button" className="icon-btn" aria-label="Close" disabled={locked} onClick={dismiss}>✕</button>
         </header>
 
@@ -805,6 +818,13 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
             <button className="btn" disabled={locked} onClick={onRefresh}>Refresh</button>
             <button className="btn" disabled={locked} onClick={onVerify}>Run checks</button>
           </div>
+          {review.impact && review.files.length > 0 && <details className="review-impact">
+            <summary>Impact · {review.impact.callers.length} referencing {review.impact.callers.length === 1 ? "file" : "files"} · {review.impact.tests.length} candidate {review.impact.tests.length === 1 ? "test" : "tests"}</summary>
+            <p>Analyzed {review.impact.analyzed} of {review.files.length} changed files using the index. Matches do not prove coverage.</p>
+            {review.impact.tests.map(t => <p key={t.path}>{t.path} · {t.via}</p>)}
+            {!!review.impact.callers.length && <p>Referenced by {review.impact.callers.join(", ")}</p>}
+            {!!review.impact.dependencies.length && <p>Depends on {review.impact.dependencies.join(", ")}</p>}
+          </details>}
           {!result || checking ? <p className="mono">{["git diff --check", ...review.commands ?? []].join(" · ")}</p> :
             result.checks.map((check, i) => <details key={i}>
               <summary data-passed={check.passed}>{check.passed ? "✓" : "×"} {check.name} · {duration(check.duration)}</summary>
@@ -822,7 +842,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
               new: {review.untracked.join(", ")}
             </p>
           ) : null}
-          {lines.map((line, i) => <div key={i} className={line.kind}>{line.text || " "}</div>)}
+          {split ? <SplitDiff lines={lines}/> : lines.map((line, i) => <div key={i} className={line.kind}>{line.text || " "}</div>)}
           {review && review.diff.split("\n").length > limit &&
             <button type="button" className="btn" onClick={() => setLimit(n => n + 600)}>Show more lines</button>}
         </div>
@@ -853,4 +873,45 @@ export function Notices({ notices, onDismiss }: { notices: Notice[]; onDismiss: 
       ))}
     </div>
   );
+}
+
+function SplitDiff({ lines }: { lines: ReturnType<typeof parseDiff> }) {
+  const rows: React.ReactNode[] = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (line.kind !== "rem" && line.kind !== "add") {
+      if (line.kind === "ctx" && line.text.startsWith(" ")) {
+        rows.push(<div className="wb-split" key={i}><div>{line.text}</div><div>{line.text}</div></div>);
+      } else rows.push(<div className={line.kind} key={i}>{line.text}</div>);
+      i++;
+      continue;
+    }
+    const removed = [], added = [];
+    while (lines[i]?.kind === "rem") removed.push(lines[i++].text);
+    while (lines[i]?.kind === "add") added.push(lines[i++].text);
+    for (let j = 0; j < Math.max(removed.length, added.length); j++) {
+      rows.push(<div key={i + "-" + j} className="wb-split">
+        <div className={removed[j] ? "rem" : ""}>{removed[j]}</div>
+        <div className={added[j] ? "add" : ""}>{added[j]}</div>
+      </div>);
+    }
+  }
+  return <>{rows}</>;
+}
+
+function ContextChanges({ before, current }: { before: ContextSnapshot; current: ContextSnapshot }) {
+  const labels = (snapshot: ContextSnapshot) => new Set(snapshot.entries.filter(e => !e.evicted)
+    .map(e => e.lines ? e.label + ":" + e.lines : e.label));
+  const prev = labels(before), now = labels(current);
+  const added = [...now].filter(label => !prev.has(label));
+  const dropped = [...prev].filter(label => !now.has(label));
+  const change = current.usedTokens - before.usedTokens;
+  if (!added.length && !dropped.length && !change) return null;
+  return <details className="rail-section context-delta"><summary>
+    This turn · {change > 0 ? "+" : ""}{change.toLocaleString()} tokens
+  </summary>
+    <span>{added.length} sources added · {dropped.length} removed</span>
+    {added.map(label => <div key={label}>+ {label}</div>)}
+    {dropped.map(label => <div key={label}>− {label}</div>)}
+  </details>;
 }
