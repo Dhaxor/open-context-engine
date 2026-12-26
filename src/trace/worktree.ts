@@ -14,6 +14,7 @@
  */
 
 import { execFile } from "child_process";
+import { GITIGNORE } from "../core/store-dir";
 import { launch } from "../core/program";
 import * as fs from "fs";
 import * as os from "os";
@@ -144,7 +145,7 @@ export class WorktreeManager {
       await this.exec(["worktree", "remove", ...(opts.force ? ["--force"] : []), target], this.opts.repoRoot);
       if (opts.deleteBranch) {
         // Best-effort: an unmerged branch is worth keeping, not worth failing on.
-        try { await this.exec(["branch", "-D", opts.deleteBranch], this.opts.repoRoot); } catch {}
+        try { await this.exec(["branch", "-d", opts.deleteBranch], this.opts.repoRoot); } catch {}
       }
       return { ok: true };
     } catch (err: any) {
@@ -195,6 +196,61 @@ export class WorktreeManager {
     return { files, untracked, diff, stat: summarize(diff) };
   }
 
+  // A first run writes the same untracked ignore file in both checkouts.
+  // Landing that generated file would overwrite its twin in the target.
+  private async addArgs(cwd: string): Promise<string[]> {
+    const name = ".open-context/.gitignore";
+    const file = path.join(cwd, name);
+    if (fs.existsSync(file) && fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === GITIGNORE &&
+        !(await this.exec(["ls-files", "--", name], cwd)).stdout &&
+        !(await this.exec(["ls-tree", "HEAD", "--", name], cwd)).stdout) {
+      return ["add", "-A", "--", ":(exclude,top)" + name];
+    }
+    return ["add", "-A"];
+  }
+
+  /** A temporary Git index includes new files without disturbing staged
+   * hunks. The tree id covers file modes, binary contents and deletions too. */
+  async snapshot(cwd: string, primary = false) {
+    const git = async (args: string[]) => (await this.exec(args, cwd)).stdout.trim();
+    const head = await git(["rev-parse", "HEAD"]);
+    const target = (await this.exec(["rev-parse", "HEAD"], this.opts.repoRoot)).stdout.trim();
+    const base = primary ? head : await git(["merge-base", head, target]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-review-"));
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, "index") };
+      const temporary = async (...args: string[]) => {
+        const program = launch("git", args);
+        return (await run(program.file, program.args, { ...program.options, cwd, env })).stdout.trim();
+      };
+      if (await git(["ls-files", "-u"])) throw new Error("Resolve Git conflicts before reviewing.");
+      await temporary("read-tree", head);
+      await temporary(...await this.addArgs(cwd));
+      const tree = await temporary("write-tree");
+      return { head, tree, base, target, revision: [head, tree, target].join(":") };
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  async inspectChanges(cwd: string, primary: boolean) {
+    const snapshot = await this.snapshot(cwd, primary);
+    const { base, tree, revision, target } = snapshot;
+    const diff = (await this.exec(["diff", "--no-ext-diff", "--no-textconv", base, tree, "--"], cwd)).stdout;
+    const names = async (args: string[]) => (await this.exec(args, cwd)).stdout.split("\0").filter(Boolean);
+    const files = await names(["diff", "--name-only", "-z", base, tree, "--"]);
+    const untracked = (await names(["ls-files", "-z", "--others", "--exclude-standard"])).filter(name => files.includes(name));
+    return { files, untracked, diff, stat: { ...summarize(diff), files: files.length },
+      revision, canLand: !primary && base === target, behind: !primary && base !== target };
+  }
+
+  async checkDiff(cwd: string, base: string, tree: string) {
+    try {
+      await this.exec(["diff", "--check", base, tree, "--"], cwd);
+      return { passed: true, output: "No whitespace errors or new conflict markers." };
+    } catch (err: any) {
+      return { passed: false, output: String(err.stdout || cleanGitError(err)).slice(0, 8000) };
+    }
+  }
+
   /**
    * Fold a session's branch into `target`.
    *
@@ -203,17 +259,38 @@ export class WorktreeManager {
    * session stays visible in history as one reviewable unit rather than
    * dissolving into the target branch.
    */
-  async land(input: { worktreePath: string; branch: string; target: string; message: string }): Promise<WorktreeResult> {
+  async land(input: { worktreePath: string; branch: string; target: string; message: string; revision?: string }): Promise<WorktreeResult> {
     try {
+      const cwd = input.worktreePath;
+      const git = async (args: string[], dir = cwd) => (await this.exec(args, dir)).stdout.trim();
+      const stale = { ok: false, error: "Changes or target moved. Review and run checks again." };
+      const expected = input.revision ? await this.snapshot(cwd) : undefined;
+      if (expected) {
+        if (expected.revision !== input.revision || expected.target !== expected.base ||
+            await git(["branch", "--show-current"]) !== input.branch ||
+            await this.currentBranch() !== input.target) return stale;
+        if (await git(["status", "--porcelain", "--untracked-files=no"], this.opts.repoRoot)) {
+          return { ok: false, error: "Commit or stash changes in the target checkout first." };
+        }
+      }
       const dirty = await this.changedFiles(input.worktreePath);
       if (dirty.length) {
-        await this.exec(["add", "-A"], input.worktreePath);
-        await this.exec(["commit", "-m", input.message], input.worktreePath);
+        await this.exec(expected ? await this.addArgs(cwd) : ["add", "-A"], cwd);
+        if (expected && await git(["write-tree"]) !== expected.tree) return stale;
+        if (!expected || await git(["rev-parse", "HEAD^{tree}"]) !== expected.tree) {
+          await this.exec(["commit", "-m", input.message], cwd);
+        }
       }
       // The merge happens in the MAIN checkout: a worktree cannot check out a
       // branch another worktree already holds.
-      await this.exec(["checkout", input.target], this.opts.repoRoot);
-      await this.exec(["merge", "--no-ff", "-m", input.message, input.branch], this.opts.repoRoot);
+      let ref = input.branch;
+      if (expected) {
+        ref = await git(["rev-parse", "HEAD"]);
+        if (await git(["rev-parse", ref + "^{tree}"]) !== expected.tree ||
+            await git(["rev-parse", "HEAD"], this.opts.repoRoot) !== expected.target ||
+            await this.currentBranch() !== input.target) return stale;
+      } else await this.exec(["checkout", input.target], this.opts.repoRoot);
+      await this.exec(["merge", "--no-ff", "--no-overwrite-ignore", "-m", input.message, ref], this.opts.repoRoot);
       return { ok: true };
     } catch (err: any) {
       return { ok: false, error: cleanGitError(err) };

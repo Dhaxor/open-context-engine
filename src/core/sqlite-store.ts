@@ -107,7 +107,7 @@ export interface SqliteStoreOptions {
    */
   keywordOnly?: "explicit" | "fallback";
   /** See OpenContextConfig.onMismatch. */
-  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade";
+  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade" | "stage";
   /**
    * Which embedding model builds the vectors, e.g. "ollama:nomic-embed-text".
    * Vectors from two models live in different spaces even at the same
@@ -485,6 +485,7 @@ export class SqliteStore {
     }
     if (onMismatch === "refuse" || (onMismatch === "upgrade" && builtWith !== null)) throw this.mismatch(found, builtWith);
     if (busy) throw new IndexBusyError(found.run!, builtWith);
+    if (onMismatch === "stage" && found.populated) throw this.mismatch(found, builtWith);
   }
 
   /** null when there is no file. */
@@ -927,9 +928,9 @@ export class SqliteStore {
 
   /** Snapshot the live database (WAL-safe) into destFile via SQLite's online
    *  backup API — the file is a complete, consistent, openable database. */
-  async backupTo(destFile: string): Promise<void> {
+  async backupTo(destFile: string, guard?: () => void): Promise<void> {
     await fs.promises.mkdir(path.dirname(destFile), { recursive: true });
-    await this.db.backup(destFile);
+    await this.db.backup(destFile, guard ? { progress: () => { guard(); return 256; } } : undefined);
   }
 
   getExpectedDimension(): number { return this.expectedDim; }

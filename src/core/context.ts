@@ -151,12 +151,13 @@ export class OpenContext {
       ...(keywordOnly ? { keywordOnly } : {}),
       ...(config.onMismatch ? { onMismatch: config.onMismatch } : {}),
     });
+    const verifying = config.onMismatch === "verify" || config.onMismatch === "stage";
     const open = async (): Promise<void> => {
-      if (config.onMismatch === "verify" && !keywordOnly) await ctx.verifyBeforeRebuild(embeddingModel);
+      if (verifying && !keywordOnly) await ctx.verifyBeforeRebuild(embeddingModel);
       ctx.store = store();
       await ctx.store.initialize();
     };
-    const deadline = config.onMismatch === "verify" || config.onMismatch === "upgrade" ? Infinity : Date.now() + OPEN_PATIENCE_MS;
+    const deadline = verifying || config.onMismatch === "upgrade" ? Infinity : Date.now() + OPEN_PATIENCE_MS;
     await ctx.afterOtherRuns(open, () => Date.now() < deadline);
     ctx.queryCache = new QueryCache(ctx.searchConfig.queryCacheSize ?? 128);
     ctx.retriever = new HybridRetriever(ctx.store, ctx.embedder, ctx.searchConfig, ctx.reranker, ctx.queryCache);

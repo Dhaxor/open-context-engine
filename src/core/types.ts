@@ -116,13 +116,14 @@ export interface OpenContextConfig {
    *   "refuse"   throw IndexMismatchError and change nothing, also when the
    *              index has nothing in it: another process may be about to fill
    *              it. For commands that read an index someone else built.
-   *   "upgrade"  the same, but an index without vectors is rebuilt with them.
+   *   "stage"    verify the provider, then signal a populated mismatch to buildIndex.
+   *   "upgrade"  like refuse, but an index without vectors is rebuilt with them.
    *
    * An index that another process is building at the moment is not rebuilt.
    * "verify" and "upgrade" wait until that is done and look again; "rebuild"
    * throws IndexBusyError after a few seconds.
    */
-  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade";
+  onMismatch?: "rebuild" | "verify" | "refuse" | "upgrade" | "stage";
   /** Called once when an open or an index run has to wait for the run of
    *  another process on the same index. Type-only import, as above. */
   onWait?: (run: import("./index-run").IndexRun) => void;

@@ -114,7 +114,8 @@ export class TraceClient implements TraceTransport {
 
   createSession(title: string) { return this.post("/api/sessions", { action: "create", title }); }
   reviewSession(id: string) { return this.post("/api/sessions", { action: "review", id }); }
-  landSession(id: string) { return this.post("/api/sessions", { action: "land", id }); }
+  verifySession(id: string, revision: string) { return this.post("/api/sessions", { action: "verify", id, revision }); }
+  landSession(id: string, revision?: string) { return this.post("/api/sessions", { action: "land", id, revision }); }
   closeSession(id: string, discardChanges = false) {
     return this.post("/api/sessions", { action: "close", id, discardChanges });
   }

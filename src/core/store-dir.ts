@@ -6,7 +6,7 @@ import * as path from "path";
  * committing them. The index, sessions, memories, and audit log are one
  * machine's data, and the index alone can be hundreds of MB.
  */
-const GITIGNORE = `# Written by oce. The index, sessions, memories, and audit log stay on this
+export const GITIGNORE = `# Written by oce. The index, sessions, memories, and audit log stay on this
 # machine; commit the files listed below to share them. Edit this as you like:
 # oce never overwrites it.
 *

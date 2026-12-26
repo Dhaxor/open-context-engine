@@ -156,7 +156,11 @@ export class ContextService implements vscode.Disposable {
                 const { config, keywordReason } = await this.resolveConfig(this.requireWorkspaceRoot());
                 const theirs = this.isOthersIndex(config.embedding, config.workspaceRoot);
                 const keep = theirs && !this._mayReplace;
-                const { ctx, kept } = await openIndex(config, keep);
+                // On Windows a live SQLite handle prevents unlink. A writer
+                // can change the schema in place, so the old reader no longer
+                // has a complete index. Search beside it until the run ends.
+                const waiting = this._movedOver && isInTheWay(readStoreIdentity(storeDirOf(config))?.run);
+                const { ctx, kept } = await openIndex(config, keep, waiting);
                 // Beside it for no reason of ours: another process is building it.
                 const reason = keywordReason ?? (isBeside(ctx) ? { kind: "rebuilt" as const } : undefined);
                 const others = !!reason && (theirs || isBeside(ctx));
@@ -168,6 +172,7 @@ export class ContextService implements vscode.Disposable {
                     ctx.close();
                     return null;
                 }
+                this._waitingBeside = waiting;
                 this._context = ctx;
                 this._keywordReason = reason;
                 this._keptIndex = kept && { ...kept, ...settingsToChange(kept) };
@@ -820,6 +825,7 @@ export class ContextService implements vscode.Disposable {
     private _mayReplace = false;
     /** The open index was closed for one that another process has finished. */
     private _movedOver = false;
+    private _waitingBeside = false;
 
     /** The index in the folder as this window last found or made it, and the
      *  embedding settings of then. `others`: it is not for these. VS Code keeps
@@ -876,7 +882,7 @@ export class ContextService implements vscode.Disposable {
             const next = store.wasReplaced() ? readStoreIdentity(ctx.getStorePath()) : null;
             const replaced = next && (forRun || !ctx.getChunkCount() || (next.populated && !store.isReplacementUnfinished()));
             const main = isBeside(ctx) ? readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() })) : null;
-            if (!replaced && !(main?.populated && !main.run && this.isNew(main))) return false;
+            if (!replaced && !(main?.populated && !main.run && (this._waitingBeside || this.isNew(main)))) return false;
         } catch {
             return false; // a broken store is for the next search to report
         }
@@ -892,9 +898,11 @@ export class ContextService implements vscode.Disposable {
     public waitsForAnother(): boolean {
         const ctx = this._context;
         try {
-            if (!ctx?.getChunkCount()) return false;
+            if (!ctx) return false;
             if (isBeside(ctx)) return !!readStoreIdentity(storeDirOf({ workspaceRoot: ctx.getWorkspaceRoot() }))?.run;
-            return ctx.getStore().wasReplaced() && ctx.getStore().isReplacementUnfinished();
+            const store = ctx.getStore();
+            return store.wasReplaced() && (store.isReplacementUnfinished() ||
+                isInTheWay(readStoreIdentity(ctx.getStorePath())?.run));
         } catch {
             return false; // a broken store is for the run to report
         }

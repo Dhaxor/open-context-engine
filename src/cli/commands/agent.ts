@@ -128,6 +128,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--host <host>", "Interface to bind (default 127.0.0.1 — loopback only)")
     .option("--no-open", "Do not open a browser")
     .option("--headless", "Serve the API only; do not serve Studio or open a browser")
+    .option("--check <command>", "Required review command (repeatable, runs only on request)", (value: string, previous: string[]) => [...previous, value], [] as string[])
     .option("--no-parallel", "Single session only; do not offer git-worktree-isolated parallel sessions")
     .option("--auto-edit", "Approval mode: file edits run without asking, shell still asks")
     .option("--full-auto", "Approval mode: nothing asks (containers/CI)")
@@ -174,6 +175,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     }
 
     const registry = new SessionRegistry({
+      verification: { commands: opts.check, policy: built.ctx.getPolicy() },
       ...(parallel ? { worktrees } : {}),
       build: async ({ workspace, title, branch }) => {
         // A sibling session is the same stack rooted at its own worktree.

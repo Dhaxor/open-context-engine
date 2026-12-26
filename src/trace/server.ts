@@ -198,6 +198,9 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     const target = resolveSession(url);
     if (!target.session) return sendJson(res, 404, { error: target.error });
     const s = target.session;
+    if (opts.registry?.busy(s) && route !== "/api/interrupt" && route !== "/api/approve") {
+      return sendJson(res, 409, { error: "Wait for verification or landing to finish." });
+    }
 
     switch (route) {
       case "/api/prompt": {
@@ -301,8 +304,13 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         const result = await registry.review(String(body?.id ?? ""));
         return "error" in result ? sendJson(res, 404, result) : sendJson(res, 200, result);
       }
+      case "verify": {
+        const result = await registry.verify(String(body?.id ?? ""), String(body?.revision ?? ""));
+        return sendJson(res, "error" in result ? 409 : 200, result);
+      }
       case "land": {
         const result = await registry.land(String(body?.id ?? ""), {
+          revision: String(body?.revision ?? ""),
           ...(body?.target ? { target: String(body.target) } : {}),
           ...(body?.message ? { message: String(body.message) } : {}),
         });
@@ -317,7 +325,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         return sendJson(res, result.ok ? 200 : 409, result);
       }
       default:
-        return sendJson(res, 400, { error: "action must be create, activate, review, land, or close" });
+        return sendJson(res, 400, { error: "action must be create, activate, review, verify, land, or close" });
     }
   }
 

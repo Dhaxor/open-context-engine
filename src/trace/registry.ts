@@ -11,6 +11,7 @@
  * per id and deduplicated: two clicks on "new session" produce one session.
  */
 
+import { verifyChanges, type CheckConfig, type Verification } from "./verification";
 import { TraceSession } from "./session";
 import { Worktree, WorktreeManager, branchNameFor } from "./worktree";
 
@@ -28,6 +29,9 @@ export interface SessionEntry {
   createdAt: string;
   /** Files changed in this session's worktree, refreshed on demand. */
   changedFiles?: string[];
+  primary?: boolean;
+  verification?: Verification;
+  checking?: boolean;
 }
 
 /** What a client sees. The TraceSession itself never crosses the wire. */
@@ -57,6 +61,7 @@ export interface SessionRegistryOptions {
   worktrees?: WorktreeManager;
   /** Hard cap; each session holds an index open. Default 6. */
   maxSessions?: number;
+  verification?: CheckConfig;
 }
 
 const DEFAULT_MAX = 6;
@@ -68,13 +73,18 @@ export class SessionRegistry {
   private listeners = new Set<() => void>();
   private activeId: string | null = null;
   private counter = 0;
+  private landing = false;
+
+  busy(session: TraceSession): boolean {
+    return this.landing || [...this.entries.values()].some(entry => entry.session === session && entry.checking);
+  }
 
   constructor(private opts: SessionRegistryOptions) {}
 
   /** Adopt the session the server already started, as the primary entry. */
   adopt(id: string, handle: BuiltSessionHandle, spec: { title: string; workspace: string; branch?: string }): SessionEntry {
     const entry: SessionEntry = {
-      id, title: spec.title, status: "ready",
+      id, primary: true, title: spec.title, status: "ready",
       workspace: spec.workspace, branch: spec.branch,
       session: handle.session, createdAt: new Date().toISOString(),
     };
@@ -226,13 +236,14 @@ export class SessionRegistry {
   async close(id: string, opts: { discardChanges?: boolean } = {}): Promise<{ ok: boolean; keptWorktree?: string; error?: string }> {
     const entry = this.entries.get(id);
     if (!entry) return { ok: false, error: "No such session." };
+    if (entry.checking || this.landing) return { ok: false, error: "Wait for verification to finish." };
     if (this.entries.size === 1) return { ok: false, error: "Cannot close the last session." };
 
     try { await this.closers.get(id)?.(); } catch {}
     this.closers.delete(id);
 
     let keptWorktree: string | undefined;
-    if (this.opts.worktrees && entry.workspace && entry.branch) {
+    if (this.opts.worktrees && !entry.primary && entry.workspace && entry.branch) {
       const changed = await this.opts.worktrees.changedFiles(entry.workspace);
       if (changed.length && !opts.discardChanges) {
         keptWorktree = entry.workspace;
@@ -249,13 +260,32 @@ export class SessionRegistry {
   }
 
   /** What a session changed, for review before landing it. */
-  async review(id: string): Promise<import("./worktree").SessionDiff | { error: string }> {
+  async review(id: string): Promise<(import("./worktree").SessionDiff & { commands?: string[]; verification?: Verification }) | { error: string }> {
     const entry = this.entries.get(id);
     if (!entry) return { error: "No such session." };
     if (!this.opts.worktrees || !entry.workspace) {
       return { error: "This session has no worktree of its own, so there is nothing to compare." };
     }
-    return this.opts.worktrees.review(entry.workspace);
+    if (!this.opts.verification) return this.opts.worktrees.review(entry.workspace);
+    try {
+      const review = await this.opts.worktrees.inspectChanges(entry.workspace, !!entry.primary);
+      return { ...review, commands: this.opts.verification.commands,
+        verification: entry.verification?.revision === review.revision ? entry.verification : undefined };
+    } catch (err) { return { error: err instanceof Error ? err.message : "Review failed." }; }
+  }
+
+  async verify(id: string, revision: string) {
+    const entry = this.entries.get(id);
+    if (!entry || !this.opts.verification || !this.opts.worktrees) return { error: "Checks unavailable." };
+    if (this.landing || entry.checking || entry.status !== "ready" || entry.session?.isRunning()) return { error: "Wait for the current task to finish." };
+    entry.checking = true;
+    entry.verification = undefined;
+    try {
+      const result = await verifyChanges(this.opts.worktrees, entry.workspace, !!entry.primary, revision, this.opts.verification);
+      entry.verification = result;
+      return result;
+    } catch (err) { return { error: err instanceof Error ? err.message : "Checks failed." }; }
+    finally { entry.checking = false; }
   }
 
   /**
@@ -265,26 +295,37 @@ export class SessionRegistry {
    * its worktree removed — leaving it open next to a merged branch invites
    * committing to a branch that is already history.
    */
-  async land(id: string, opts: { target?: string; message?: string } = {}): Promise<{ ok: boolean; error?: string; branch?: string }> {
+  async land(id: string, opts: { target?: string; message?: string; revision?: string } = {}): Promise<{ ok: boolean; error?: string; branch?: string }> {
     const entry = this.entries.get(id);
     if (!entry) return { ok: false, error: "No such session." };
     if (!this.opts.worktrees || !entry.branch || !entry.workspace) {
       return { ok: false, error: "This session has no branch to land." };
     }
-    const target = opts.target ?? await this.opts.worktrees.currentBranch();
-    if (!target) return { ok: false, error: "Could not determine a branch to merge into." };
-    if (target === entry.branch) return { ok: false, error: "A session cannot be merged into itself." };
+    if (this.opts.verification && (entry.primary || entry.checking || entry.session?.isRunning() ||
+        !entry.verification?.passed || entry.verification.revision !== opts.revision)) {
+      return { ok: false, error: "Run checks on the current changes before landing." };
+    }
+    if (this.landing || [...this.entries.values()].some(e => e.checking || (e.primary && e.session?.isRunning()))) {
+      return { ok: false, error: "The workspace is busy. Wait for the current operation to finish." };
+    }
+    this.landing = true;
+    try {
+      const target = opts.target ?? await this.opts.worktrees.currentBranch();
+      if (!target) return { ok: false, error: "Could not determine a branch to merge into." };
+      if (target === entry.branch) return { ok: false, error: "A session cannot be merged into itself." };
 
-    const result = await this.opts.worktrees.land({
-      worktreePath: entry.workspace,
-      branch: entry.branch,
-      target,
-      message: opts.message ?? `Trace session: ${entry.title}`,
-    });
-    if (!result.ok) return { ok: false, error: result.error };
+      const result = await this.opts.worktrees.land({
+        ...(this.opts.verification ? { revision: opts.revision } : {}),
+        worktreePath: entry.workspace,
+        branch: entry.branch,
+        target,
+        message: opts.message ?? `Trace session: ${entry.title}`,
+      });
+      if (!result.ok) return { ok: false, error: result.error };
+    } finally { this.landing = false; }
 
-    // The branch is merged; force removal is safe and the tree is now clean.
-    await this.close(id, { discardChanges: true });
+    // A user can save a file during a merge. Never force-remove that edit.
+    await this.close(id);
     return { ok: true, branch: entry.branch };
   }
 

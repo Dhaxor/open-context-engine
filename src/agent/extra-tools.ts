@@ -9,6 +9,7 @@ export interface ShellToolOptions {
   allowlist?: string[];
   timeoutMs?: number;
   maxOutputChars?: number;
+  onExit?: (code: number | null) => void;
   /** Execute under an OS sandbox: network denied, writes limited to the
    *  workspace + temp dirs. macOS Seatbelt / Linux bubblewrap; Windows has
    *  no OS sandbox (scrubbed env + allowlist still apply). Default: off. */
@@ -68,9 +69,9 @@ export function shellTool(opts: ShellToolOptions): ToolDefinition {
       const to = clamp(Number(args.timeout_ms ?? timeoutMs), 1000, 300_000);
       if (sandboxRequested(opts) || (opts as { sandboxForce?: boolean }).sandboxForce === true) {
         const profile = detectSandbox(cwd);
-        return runSandboxed(profile, opts.workspaceRoot, cmd, cwd, to, scrubbedEnv());
+        return runSandboxed(profile, opts.workspaceRoot, cmd, cwd, to, scrubbedEnv(), undefined, opts.onExit);
       }
-      return runShell(cmd, cwd, to, maxOutput);
+      return runShell(cmd, cwd, to, maxOutput, opts.onExit);
     },
   };
 }
@@ -119,7 +120,7 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
   return out;
 }
 
-async function runShell(cmd: string, cwd: string, timeoutMs: number, maxOutput: number): Promise<string> {
+async function runShell(cmd: string, cwd: string, timeoutMs: number, maxOutput: number, onExit?: ShellToolOptions["onExit"]): Promise<string> {
   return new Promise((resolve) => {
     // Scrubbed env: the agent's own API keys (and any other secrets in the
     // parent env) must not be readable by arbitrary model-chosen commands.
@@ -137,6 +138,7 @@ async function runShell(cmd: string, cwd: string, timeoutMs: number, maxOutput: 
     const timer = setTimeout(() => { killed = true; try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);
+      onExit?.(killed ? null : code);
       const parts: string[] = [];
       parts.push(`$ ${cmd}`);
       parts.push(`cwd: ${cwd}`);

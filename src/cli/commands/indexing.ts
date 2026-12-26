@@ -10,22 +10,19 @@ export function registerIndexingCommands(program: import("commander").Command, i
   const { text, json, progress, error } = io;
 
   withStoreOptions(program.command("index").argument("[workspace]", "Folder to index, same as -w").description("Index workspace").option("-w, --workspace <path>", "Workspace root", process.cwd()).option("-p, --provider <provider>", "Embedding provider").option("-m, --model <model>", "Embedding model").option("--api-key <key>", "API key").option("--incremental", "Incremental").option("--no-embed-cache", "Disable the shared embedding cache")).action(async (_workspace, opts) => {
-    const ctx = await OpenContext.create(resolveConfig(opts, io, { mayRebuild: true }));
-    try {
-      text("Indexing..."); const r = opts.incremental ? await ctx.incrementalIndex((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`)) : await ctx.indexWorkspace((s,c,t) => t > 0 && progress(`\r[${s}] ${c}/${t}`));
-      text(`\nDone in ${r.duration}ms | New: ${r.newlyIndexed.length} | Existing: ${r.alreadyIndexed.length} | Removed: ${r.removed.length} | Chunks: ${ctx.getChunkCount()}`);
-      const degraded = keywordOnlyWarning(ctx.getStatus());
-      if (degraded) error(degraded);
-      if (r.failed?.length) {
-        error(`\n⚠ ${r.failed.length} file(s) failed to embed and were left out. To try them again, run the same command.`);
-        if (r.failedReason) error(`  Reason: ${r.failedReason}`);
-        process.exitCode = 1;
-      }
-    } finally {
-      // Release the store before exit: process teardown would too, but an
-      // open handle also locks the db against `oce clean` on Windows and
-      // keeps WAL files on disk.
-      ctx.close();
+    const config = resolveConfig(opts, io, { mayRebuild: true });
+    const { buildIndex } = await import("../../core/safe-index");
+    text("Indexing...");
+    const { result: r, status, chunks } = await buildIndex(config, !!opts.incremental, (s,c,t) => {
+      if (t > 0) progress(`\r[${s}] ${c}/${t}`);
+    });
+    text(`\nDone in ${r.duration}ms | New: ${r.newlyIndexed.length} | Existing: ${r.alreadyIndexed.length} | Removed: ${r.removed.length} | Chunks: ${chunks}`);
+    const degraded = keywordOnlyWarning(status);
+    if (degraded) error(degraded);
+    if (r.failed?.length) {
+      error(`\n⚠ ${r.failed.length} file(s) failed to embed and were left out. To try them again, run the same command.`);
+      if (r.failedReason) error(`  Reason: ${r.failedReason}`);
+      process.exitCode = 1;
     }
   });
 

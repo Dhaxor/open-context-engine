@@ -6,6 +6,7 @@ import { allowV8Flags } from "../core/ast-graph-shared";
 import { createCliIo, CliFatalError, CliIo, stopOnClosedPipe } from "./io";
 import { checkWorkspaces } from "./workspace";
 import { failInitialize } from "../mcp/startup-error";
+import { registerDoctor } from "./commands/doctor";
 import { registerIndexingCommands } from "./commands/indexing";
 import { registerSearchCommands } from "./commands/search";
 import { registerAgentCommands } from "./commands/agent";
@@ -28,6 +29,7 @@ export function buildProgram(io: CliIo = createCliIo()): import("commander").Com
   program.showHelpAfterError("(add --help to see what it takes)");
   checkWorkspaces(program, io);
   registerIndexingCommands(program, io);
+  registerDoctor(program, io);
   registerSearchCommands(program, io);
   registerAgentCommands(program, io);
   registerMcpCommand(program, io);

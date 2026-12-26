@@ -124,6 +124,24 @@ describe("an index that another process rebuilds while it is open here", { timeo
         await other.incrementalIndex();
         other.close();
     }
+    /** Replace a live database. Windows locks its path, so use the same
+     * SQLite backup transaction as oce index rather than unlinking it. */
+    async function replaceKeywordIndex(): Promise<void> {
+        if (process.platform !== "win32") {
+            fs.rmSync(storeDir(), { recursive: true });
+            await indexElsewhere({ keywordOnly: "fallback" });
+            return;
+        }
+        const temp = fs.mkdtempSync(path.join(os.tmpdir(), "oce-replacement-"));
+        const replacement = await OpenContext.create({ workspaceRoot: root(), storePath: temp, embedding: ollama, keywordOnly: "fallback" });
+        try {
+            await replacement.incrementalIndex();
+            await replacement.getStore().backupTo(path.join(storeDir(), "context.db"));
+        } finally {
+            replacement.close();
+            fs.rmSync(temp, { recursive: true, force: true });
+        }
+    }
     /** `oce index` still at work: it has read every file and stored the first. */
     async function startElsewhere(config: Partial<OpenContextConfig>): Promise<() => Promise<void>> {
         const other = await OpenContext.create({ workspaceRoot: root(), embedding: ollama, ...config });
@@ -173,9 +191,8 @@ describe("an index that another process rebuilds while it is open here", { timeo
 
     it("searches the new one when it was made for the same settings", async () => {
         expect(await found("alpha")).toEqual(["a.ts"]);
-        fs.rmSync(storeDir(), { recursive: true });
         add("b.ts", "beta");
-        await indexElsewhere({ keywordOnly: "fallback" });
+        await replaceKeywordIndex();
         expect(await found("beta")).toEqual(["b.ts"]);
     });
 
@@ -233,8 +250,7 @@ describe("an index that another process rebuilds while it is open here", { timeo
     it("puts what the watcher sees into the new one", async () => {
         expect(await found("alpha")).toEqual(["a.ts"]);
         await svc.startWatching();
-        fs.rmSync(storeDir(), { recursive: true });
-        await indexElsewhere({ keywordOnly: "fallback" });
+        await replaceKeywordIndex();
         add("b.ts", "beta");
         await vi.waitFor(async () => expect(await filesIn()).toEqual(["a.ts", "b.ts"]), { timeout: 40_000, interval: 200 });
         // Now for settings this window can't use: into the keyword index beside it.
@@ -369,9 +385,13 @@ describe("an index that another process rebuilds while it is open here", { timeo
     it("stays when a run is asked for while the other process is at work, and the watcher goes on", async () => {
         await choose({ "embedding.provider": "ollama", autoIndex: true });
         await run("openContext.indexWorkspace");
+        const original = (await svc.getContext()).getStore();
         const finish = await startElsewhere(anotherModel);
+        const oldReaderAvailable = original.isReplacementUnfinished();
         expect(await found("alpha")).toEqual(["a.ts"]);
-        expect(await svc.getStatus()).toMatchObject({ searchMode: "hybrid" });
+        // With in-place replacement the old model is gone. Only the
+        // independent keyword index can answer before the writer finishes.
+        expect(await svc.getStatus()).toMatchObject({ searchMode: oldReaderAvailable ? "hybrid" : "keyword-only" });
         vscode.window._messages.length = 0;
         await withoutWaiting(() => run("openContext.indexWorkspace"));
         expect(messages()).toMatch(/1 files.*another process, such as oce index, is building the index of this folder\. .*run "Open Context: Index Workspace" when that has finished/);
@@ -549,8 +569,7 @@ describe("an index that another process rebuilds while it is open here", { timeo
         review.record({ id: "edit", kind: "str-replace", path: "b.ts", oldContents: before, newContents: after, diff: "" } as any);
         expect(await found("alpha")).toEqual(["a.ts"]);
         for (const [change, name] of [["undo", "beta"], ["redo", "gamma"]] as const) {
-            fs.rmSync(storeDir(), { recursive: true });
-            await indexElsewhere({ keywordOnly: "fallback" });
+            await replaceKeywordIndex();
             await review[change]("edit");
             expect(await filesIn()).toEqual(["a.ts", "b.ts"]);
             expect(await found(name)).toEqual(["b.ts"]);
@@ -574,14 +593,12 @@ describe("an index that another process rebuilds while it is open here", { timeo
 
     it("re-indexes and removes a single file in the new one", async () => {
         expect(await found("alpha")).toEqual(["a.ts"]);
-        fs.rmSync(storeDir(), { recursive: true });
-        await indexElsewhere({ keywordOnly: "fallback" });
+        await replaceKeywordIndex();
         const file = path.join(root(), "b.ts");
         vscode.workspace._files.set(file, "export function beta() { return 2; }\n");
         await run("openContext.reindexFile", vscode.Uri.file(file));
         expect(await filesIn()).toEqual(["a.ts", "b.ts"]);
-        fs.rmSync(storeDir(), { recursive: true });
-        await indexElsewhere({ keywordOnly: "fallback" });
+        await replaceKeywordIndex();
         await run("openContext.removeFromIndex", { path: "a.ts" });
         expect(await filesIn()).toEqual([]);
     });
