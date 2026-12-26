@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 — Trace Studio 4.0 and the Universal Agent Hub
+
+- **Hand off the next turn.** Enable installed Codex, Claude Code, OpenCode, Gemini CLI, ACP or Ollama assistants. Switching shares the current conversation and tool output with the chosen assistant. External programs run with your account permissions.
+- **Run independent tasks together.** Use up to four workers per project, order tasks by prerequisites and pause work with overlapping predicted scope. Set repair and usage thresholds, then request an optional second-agent review before deciding what to land.
+- **Trace Intelligence 2.0** connects cross-project searches, source-linked decisions, previous check failures, language server references and LCOV coverage. The queue separates candidate tests from checks that actually ran.
+- **Review in Studio.** Draft comments on a diff or local browser preview. Reverting a text hunk invalidates earlier checks. Opt in to an interactive terminal or open a draft GitHub PR from a verified snapshot after confirmation.
+
 ## 0.11.0 — Studio 3.0, autonomous tasks and Trace Intelligence
 
 - **Studio 3.0** adds multiple trusted projects, session history, an indexed file editor, command tabs, local preview and side-by-side review.

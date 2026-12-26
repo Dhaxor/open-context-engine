@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.11.0">
+<link rel="stylesheet" href="/oce.css?v=0.12.0">
 <style>
   section.doc h2 { font-family: var(--mono); font-size: 20px; margin-top: 44px; }
   section.doc h3 { font-size: 14px; font-family: var(--mono); color: var(--ink-3); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; margin-top: 18px; }
@@ -81,6 +81,19 @@
 
   <section class="doc">
     <!-- changelog:start -->
+    <h2 id="v0-12-0">0.12.0 <span class="tagline">Trace Studio 4.0 and the Universal Agent Hub</span> <span class="date">2026-12-26</span></h2>
+    <ul>
+      <li><strong>Hand off the next turn.</strong> Enable installed Codex, Claude Code, OpenCode, Gemini CLI, ACP or Ollama assistants. Switching shares the current conversation and tool output with the chosen assistant. External programs run with your account permissions.</li>
+      <li><strong>Run independent tasks together.</strong> Use up to four workers per project, order tasks by prerequisites and pause work with overlapping predicted scope. Set repair and usage thresholds, then request an optional second-agent review before deciding what to land.</li>
+      <li><strong>Trace Intelligence 2.0</strong> connects cross-project searches, source-linked decisions, previous check failures, language server references and LCOV coverage. The queue separates candidate tests from checks that actually ran.</li>
+      <li><strong>Review in Studio.</strong> Draft comments on a diff or local browser preview. Reverting a text hunk invalidates earlier checks. Opt in to an interactive terminal or open a draft GitHub PR from a verified snapshot after confirmation.</li>
+    </ul>
+    <h3>VS Code extension</h3>
+    <ul>
+      <li><strong>Stop a turn while the model is responding.</strong> The shared agent checks for cancellation when the response arrives, before acting on proposed tools.</li>
+      <li>The extension keeps its compact Trace view. For the Universal Agent Hub, parallel task queue and project intelligence, launch browser Studio with <code>oce trace</code> from the matching npm package.</li>
+    </ul>
+
     <h2 id="v0-11-0">0.11.0 <span class="tagline">Studio 3.0, autonomous tasks and Trace Intelligence</span> <span class="date">2026-12-26</span></h2>
     <ul>
       <li><strong>Studio 3.0</strong> adds multiple trusted projects, session history, an indexed file editor, command tabs, local preview and side-by-side review.</li>
@@ -430,7 +443,7 @@
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.11.0<br>No telemetry. The index stays on your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.12.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">
