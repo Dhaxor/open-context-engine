@@ -1,5 +1,10 @@
 # Change Log
 
+## 0.11.0 — follow context changes in Trace
+
+- **Compare context across turns.** In the Trace editor tab, expand the turn summary to see how token usage changed and which sources entered or left the context window.
+- **Review changes side by side.** Switch between inline and split diffs in the session review.
+
 ## 0.10.0 — verify changes before merging
 
 - **Keep searching during a rebuild.** When another process is replacing the index, the extension can use a separate keyword index while it waits. This also handles Windows, where the database can change in place while the extension has it open.

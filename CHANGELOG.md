@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — Studio 3.0, autonomous tasks and Trace Intelligence
 
 - **Studio 3.0** adds multiple trusted projects, session history, an indexed file editor, command tabs, local preview and side-by-side review.
 - **Autonomous tasks** run on isolated Git branches, verify changes, feed failures into bounded repairs and stop for human review. Pause, redirect or recover work from the local journal.

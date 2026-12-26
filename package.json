@@ -1,7 +1,7 @@
 {
   "name": "@dhaxor/open-context",
   "mcpName": "io.github.Dhaxor/open-context-engine",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Local-first code retrieval and coding agent — hybrid semantic + keyword search over your codebase, served to any AI over MCP. Can run fully offline.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
