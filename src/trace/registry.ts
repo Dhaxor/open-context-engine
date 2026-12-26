@@ -11,6 +11,10 @@
  * per id and deduplicated: two clicks on "new session" produce one session.
  */
 
+import { hunkAt } from "./hunks";
+import { GitHub } from "./github";
+import { isKeyishPath } from "../core/utils";
+import { runCheck } from "./verification";
 import { TaskQueue, type TaskHost } from "./tasks";
 import { verifyChanges, type CheckConfig, type Verification } from "./verification";
 import { TraceSession } from "./session";
@@ -65,6 +69,9 @@ export interface SessionRegistryOptions {
   maxSessions?: number;
   verification?: CheckConfig;
   taskDir?: string;
+  workers?: number;
+  prepare?: string;
+  github?: GitHub;
 }
 
 const DEFAULT_MAX = 6;
@@ -83,11 +90,23 @@ export class SessionRegistry {
     return this.landing || [...this.entries.values()].some(entry => entry.session === session && (entry.checking || this.tasks.busy(entry.id)));
   }
 
-  constructor(private opts: SessionRegistryOptions) { this.tasks = new TaskQueue(opts.taskDir); }
+  constructor(private opts: SessionRegistryOptions) { this.tasks = new TaskQueue(opts.taskDir, opts.workers); }
 
   private worker(entry: SessionEntry): TaskHost {
     return {
       session: entry.session!,
+      prepare: this.opts.prepare ? async () => {
+        const result = await runCheck(entry.workspace, this.opts.prepare!, this.opts.verification?.policy);
+        if (!result.passed) throw Error("Setup failed. Check the trusted preparation command in this checkout.");
+      } : undefined,
+      assess: async (agent, goal, revision, signal) => {
+        const snapshot = await this.opts.worktrees!.inspectChanges(entry.workspace,false);
+        if (snapshot.revision !== revision || snapshot.files.some(isKeyishPath)) throw Error("Review the changed files locally.");
+        if (snapshot.diff.length > 80000) throw Error("Split this change before requesting independent review.");
+        const hub = entry.session?.hub;
+        if (!hub || hub.selected === agent) throw Error("Choose a different reviewer.");
+        return hub.consult(agent, "Find concrete regressions and unmet requirements. Cite paths and tests. Your review is advisory.\nGoal: " + goal + "\nPatch:\n" + snapshot.diff, signal);
+      },
       review: async () => this.opts.worktrees!.inspectChanges(entry.workspace, false),
       verify: async revision => {
         const result = await this.verify(entry.id, revision, true);
@@ -97,9 +116,49 @@ export class SessionRegistry {
     };
   }
 
-  taskInfo() { return { tasks: this.tasks.list(), commands: this.opts.verification?.commands ?? [] }; }
+  invalidate(session:TraceSession){
+    for(const entry of this.entries.values()) if(entry.session===session){
+      entry.verification=undefined;
+      this.tasks.invalidate(entry.id);
+    }
+  }
+  async revertHunk(id:string, revision:string, index:number) {
+    const entry=this.entries.get(id);
+    const session=entry?.session;
+    if(!entry || entry.primary || !session?.workspaceTools || !this.opts.worktrees || session.isRunning() || this.busy(session))
+      throw Error("Open an idle, isolated branch.");
+    entry.checking=true;
+    try {
+      const patch=await this.opts.worktrees.inspectChanges(entry.workspace,false);
+      if(patch.revision!==revision)throw Error("Branch changed. Refresh review.");
+      const hunk=hunkAt(patch.diff,index);
+      if(!patch.files.includes(hunk.file))throw Error("Missing patch path.");
+      const current=session.workspaceTools.document(hunk.file);
+      const text=hunk.reverse(current.text);
+      entry.verification=undefined;
+      await session.workspaceTools.save(hunk.file,current.revision,text);
+      this.tasks.invalidate(id);
+      return {ok:true};
+    } finally {entry.checking=false;}
+  }
 
-  async task(action: string, id: string, params: { goal?: string; limit?: number; budget?: number; after?: string }) {
+  async delivery(s:TraceSession,action:string,fields:Record<string,unknown>) {
+    const github=this.opts.github;
+    const entry=[...this.entries.values()].find(e=>e.session===s);
+    if (!github || !entry || !this.opts.worktrees) throw Error("Enable GitHub at launch for this workspace.");
+    if (action==="list") return github.list(entry.workspace);
+    if (action==="feedback") return github.feedback(entry.workspace,Number(fields.number));
+    if (action!=="draft" || entry.primary || !entry.branch || !entry.verification?.passed ||
+      fields.confirm !== github.repo || entry.verification.revision !== fields.revision || s.isRunning() || this.busy(s))
+      throw Error("Verify this isolated branch and confirm the repository before publishing.");
+    entry.checking=true;
+    try {return await github.draft(this.opts.worktrees,entry.workspace,entry.verification.revision,entry.branch,entry.title);}
+    finally {entry.checking=false;}
+  }
+
+  taskInfo() { return { github:this.opts.github?.repo, workers:this.tasks.capacity, prepare:this.opts.prepare, tasks: this.tasks.list(), commands: this.opts.verification?.commands ?? [] }; }
+
+  async task(action: string, id: string, params: { goal?: string; limit?: number; budget?: number; after?: string; requires?: string[]; maxUSD?: number; reviewer?: string; agent?: string }) {
     if (!this.opts.taskDir || !this.opts.worktrees || !this.opts.verification) throw Error("Tasks are unavailable.");
     if (this.landing) throw Error("Wait for landing.");
     if (action === "start") {
@@ -107,9 +166,15 @@ export class SessionRegistry {
       if (!entry?.session || entry.primary || !entry.branch || entry.checking) throw Error("Start a parallel session first.");
       if (!this.opts.verification.commands.length) throw Error("Start Trace with at least one --check command.");
       if (entry.session.meta().mode === "full-auto") throw Error("Use suggest or auto-edit to keep shell approval enabled.");
-      entry.verification = undefined;
+      if (params.requires && (!Array.isArray(params.requires) || params.requires.length > 32 || params.requires.some(p => typeof p !== "string")))
+        throw Error("Invalid prerequisites.");
+      const hub = entry.session.hub;
+      const agent = params.agent || hub?.selected || "trace";
+      if (params.reviewer && (params.reviewer === agent || !hub?.caller(params.reviewer))) throw Error("Choose another enabled agent as reviewer.");
+      if (!hub && agent!=="trace")throw Error("Agent unavailable.");
       this.tasks.enqueue(this.worker(entry), { session: id, title: entry.title, workspace: entry.workspace,
-        branch: entry.branch, goal: String(params.goal ?? ""), limit: params.limit ?? 2, budget: params.budget ?? 50000, after: params.after });
+        branch: entry.branch, goal: String(params.goal ?? ""), limit: params.limit ?? 2, budget: params.budget ?? 50000, after: params.after, requires:params.requires, agent, maxUSD:params.maxUSD, reviewer:params.reviewer });
+      entry.verification = undefined;
     } else if (action === "recover") {
       const t = this.tasks.get(id);
       if (!t || this.entries.has(t.session) || this.entries.size >= (this.opts.maxSessions ?? DEFAULT_MAX)) throw Error("Cannot recover this session.");
@@ -368,7 +433,7 @@ export class SessionRegistry {
         !entry.verification?.passed || entry.verification.revision !== opts.revision)) {
       return { ok: false, error: "Run checks on the current changes before landing." };
     }
-    if (this.landing || [...this.entries.values()].some(e => e.checking || (e.primary && e.session?.isRunning()))) {
+    if (this.landing || this.tasks.executing || [...this.entries.values()].some(e => e.checking || (e.primary && e.session?.isRunning()))) {
       return { ok: false, error: "The workspace is busy. Wait for the current operation to finish." };
     }
     this.landing = true;

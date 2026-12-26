@@ -425,7 +425,8 @@ export function ApprovalCard({ approval, onApprove }: {
 
 // ─── evidence rail ───────────────────────────────────────────────────────────
 
-export function EvidenceRail({ open, context, beforeTurn, entries, plan, onContext, onCite, onEditPlan, onDismiss }: {
+export function EvidenceRail({ open, context, beforeTurn, entries, plan, onContext, onCite, onEditPlan, onDismiss, children }: {
+  children?: React.ReactNode;
   beforeTurn?: ContextSnapshot | null;
   onEditPlan?: () => void;
   onDismiss?: () => void;
@@ -497,11 +498,11 @@ export function EvidenceRail({ open, context, beforeTurn, entries, plan, onConte
           <span>in the window now</span>
           <span className="num">{entries.filter(e => !e.evicted).length}</span>
         </div>
-        {entries.length === 0 && (
+        {entries.length === 0 && (children ?? (
           <p className="empty">
             Search results appear here in ranked order. Pin a source to keep it across turns.
           </p>
-        )}
+        ))}
         {entries.map(entry => (
           <ChunkRow key={entry.id} entry={entry} onContext={onContext} onCite={onCite} />
         ))}
@@ -769,7 +770,9 @@ export interface SessionReview {
  * read-only on purpose — landing is one decision about the whole session, and
  * a per-hunk staging UI here would duplicate what git already does better.
  */
-export function ReviewPanel({ title, review, busy, onLand, onClose, checking, onVerify, onRefresh, error }: {
+export function ReviewPanel({ title, review, busy, onLand, onClose, checking, onVerify, onRefresh, error, publish, annotate, revert }: {
+  revert?:(index:number)=>void;
+  publish?:()=>void; annotate?:(line:string)=>void;
   checking: boolean;
   onVerify: () => void;
   onRefresh: () => void;
@@ -815,6 +818,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
           <div className="check-head">
             <strong aria-live="polite">{checking ? "Checking…" : result?.stale ? "Changed during checks" :
               result ? result.passed ? "Checks passed" : "Checks failed" : "Not checked"}</strong>
+            {publish&&review.canLand&&result?.passed&&<button className="btn" disabled={locked} onClick={publish}>Open draft PR</button>}
             <button className="btn" disabled={locked} onClick={onRefresh}>Refresh</button>
             <button className="btn" disabled={locked} onClick={onVerify}>Run checks</button>
           </div>
@@ -842,7 +846,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
               new: {review.untracked.join(", ")}
             </p>
           ) : null}
-          {split ? <SplitDiff lines={lines}/> : lines.map((line, i) => <div key={i} className={line.kind}>{line.text || " "}</div>)}
+          {split ? <SplitDiff lines={lines}/> : lines.map((line, i) => <div key={i} className={line.kind}>{revert && review?.canLand && line.text.startsWith("@@ ") && <button className="btn" disabled={locked} onClick={()=>revert(i)}>Revert hunk</button>}{annotate && (line.kind==="add"||line.kind==="rem")&&<button type="button" className="desk-comment" aria-label={"Comment on diff line "+(i+1)} disabled={locked} onClick={()=>annotate([...lines.slice(0,i)].reverse().find(l=>l.text.startsWith("+++ "))?.text+"\n"+line.text)}>+</button>}{line.text || " "}</div>)}
           {review && review.diff.split("\n").length > limit &&
             <button type="button" className="btn" onClick={() => setLimit(n => n + 600)}>Show more lines</button>}
         </div>

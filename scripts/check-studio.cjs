@@ -16,6 +16,27 @@ async function checkStudio() {
   fs.mkdirSync(second, { recursive: true });
   fs.writeFileSync(path.join(second,"second.js"),"module.exports = 0;\n");
   const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root, HOME: root, USERPROFILE: root };
+  // Keep Chromium visible to the CLI despite using an isolated test HOME.
+  env.PLAYWRIGHT_BROWSERS_PATH ??= path.dirname(path.dirname(path.dirname(chromium.executablePath())));
+  const extras = [];
+  const acp = path.join(root,"advisor");
+  if (process.platform !== "win32") {
+    fs.writeFileSync(acp,`#!/usr/bin/env node
+const send=message=>console.log(JSON.stringify({jsonrpc:"2.0",...message}));
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+  const {method,id,params}=JSON.parse(line);
+  if(method==="initialize")send({id,result:{protocolVersion:1,agentCapabilities:{}}});
+  if(method==="session/new")send({id,result:{sessionId:"sample"}});
+  if(method==="session/prompt"){
+    const q=params.prompt[0].text;
+    const text=q.includes("Connection test")?"OK":q.includes("concrete regressions")?"Independent review complete":
+      q.includes("Ready for review.")?"History received":"Fresh ACP response";
+    send({method:"session/update",params:{sessionId:"sample",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text}}}});
+    send({id,result:{stopReason:"end_turn"}});
+  }
+});`,{mode:0o700});
+    extras.push("--terminal","--acp",acp);
+  }
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   // Exercise the real agent loop with deterministic local streaming responses.
   const replies = [
@@ -27,7 +48,7 @@ async function checkStudio() {
   const model = require("node:http").createServer((req, res) => {
     if (req.url === "/preview") {
       res.writeHead(200, { "content-type": "text/html" });
-      res.end("<h1>Local fixture</h1>");
+      res.end('<meta name="viewport" content="width=device-width"><h1>Local fixture</h1><button onclick="this.textContent=\'Complete\'">Start</button>');
       return;
     }
     let body = "";
@@ -62,7 +83,7 @@ async function checkStudio() {
     await once(model, "listening");
     env.OLLAMA_BASE_URL = "http://127.0.0.1:" + model.address().port;
     const launch = async () => {
-      server = spawn(process.execPath, [require.resolve("../dist/cli/index.js"), "trace", "--no-open", "--no-mcp", "--auto-edit",
+      server = spawn(process.execPath, [require.resolve("../dist/cli/index.js"), "trace", "--inspect-app", env.OLLAMA_BASE_URL+"/preview", "--no-open", "--no-mcp", "--auto-edit", "--workers","2","--prepare","node --version",...extras,
         "-p", "ollama", "--embedding-provider", "none", "--project", second, "--check", "node --check index.js"], { cwd, env });
       return new Promise((resolve, reject) => {
         let out = "";
@@ -76,6 +97,8 @@ async function checkStudio() {
         });
       });
     };
+    const runCli = require("node:util").promisify(require("node:child_process").execFile);
+    await runCli(process.execPath,[require.resolve("../dist/cli/index.js"), "browser-test",env.OLLAMA_BASE_URL+"/preview","--mobile","--click","Start","--expect","Complete"],{cwd,env});
     const url = await launch();
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1366, height: 800 } });
@@ -91,9 +114,45 @@ async function checkStudio() {
     await page.getByText("Work in sample-project").waitFor();
     await page.getByLabel("Project", { exact: true }).waitFor();
     await shot("desktop");
+    await button(/^Intelligence$/).click();
+    await page.getByLabel("Search projects").fill("second");
+    await page.locator(".desk").getByText(/second\.js/).first().waitFor();
+    await shot("finder");
+    await page.keyboard.press("Escape");
+    await button(/^Task queue/).click();
+    await page.getByText("0 / 2 workers",{exact:false}).waitFor();
+    await button("Close task queue").click();
+    await button("Agent hub").click();
+    if(extras.length) {
+      const row=page.locator(".desk-engine").filter({hasText:"Custom agent"});
+      await row.getByRole("button",{name:"Test"}).click();
+      await row.getByText(/Connected/).waitFor();
+    }
+    await shot("agents");
+    await page.keyboard.press("Escape");
+    if(extras.length) {
+      await button("Interactive terminal").click();
+      await page.waitForFunction(()=>!document.querySelector(".wb-modal footer button").disabled);
+      await page.locator(".xterm-helper-textarea").focus();
+      await page.keyboard.type("export TRACE_DESK=retained");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(()=>document.querySelector(".xterm-rows").textContent.includes("TRACE_DESK"));
+      await shot("terminal");
+      await button("Close").first().click();
+      await button("Interactive terminal").click();
+      await page.waitForFunction(()=>!document.querySelector(".wb-modal footer button").disabled);
+      await page.locator(".xterm-helper-textarea").focus();
+      await page.keyboard.type('echo test-$TRACE_DESK');
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(()=>document.querySelector(".xterm-rows").textContent.includes("test-retained"));
+      await button("End shell").click();
+      await page.locator(".wb-modal").waitFor({state:"hidden"});
+      assert.equal(await page.locator(".wb-inspector").count(),1);
+    }
     await page.getByLabel("Project", { exact: true }).selectOption("1");
     await page.locator(".taskname").getByText("main").waitFor();
-    await button(/^Files$/).click();
+    assert.equal(await page.locator(".wb-inspector").count(),1);
+    await page.locator(".wb-inspector > header").getByRole("button",{name:"Files"}).click();
     await button(/second.js/).first().waitFor();
     assert.equal(await page.locator(".wb-file").count(),1);
     page.once("dialog", d => d.accept("Fix parser"));
@@ -102,7 +161,7 @@ async function checkStudio() {
     const secondBranch = checkout(second);
     await page.getByLabel("Project", { exact: true }).selectOption("0");
     await page.getByText("Work in sample-project").waitFor();
-    await button(/^Files$/).click();
+    await page.locator(".wb-inspector > header").getByRole("button",{name:"Files"}).click();
     await button("Trace impact of index.js").click();
     await page.getByText("Candidate tests", {exact:false}).waitFor();
     await page.getByLabel("Project note").fill("Keep module exports numeric.");
@@ -168,7 +227,7 @@ async function checkStudio() {
     assert.match(await page.getByLabel("Message").inputValue(), /entry points/);
     await shot("mobile");
     await button("Open inspector").click();
-    await button(/^Files$/).click();
+    await page.locator(".wb-inspector > header").getByRole("button",{name:"Files"}).click();
     await shot("mobile-files");
     await button("Close inspector").click();
     await page.setViewportSize({ width: 1366, height: 800 });
@@ -178,6 +237,7 @@ async function checkStudio() {
     await page.getByLabel("Goal and plan").fill("Update @index.js to export three");
     await page.locator(".wb-scope summary").click();
     await page.locator(".wb-scope").getByText(/index.js/).first().waitFor();
+    if (extras.length) await page.locator('select[name="reviewer"]').selectOption("acp");
     await shot("task-dialog");
     await button("Start task").click();
     await page.locator(".wb-task").getByText(/Checks passed/).first().waitFor({timeout:30000});
@@ -185,6 +245,17 @@ async function checkStudio() {
     assert(prompts.some(p => p.includes("Indexed evidence") && p.includes("index.js")));
     assert(prompts.some(p => p.includes("SyntaxError")));
     await shot("task-complete");
+    await button("View task queue").click();
+    await page.locator(".board summary").first().click();
+    if(extras.length) await page.getByText("Independent review complete").waitFor();
+    await page.locator(".board").getByText(/Preparing isolated worktree/).waitFor();
+    await page.locator(".board").getByText("Changed files",{exact:true}).waitFor();
+    await page.locator(".board").getByText(/~[1-9].* tokens/).waitFor();
+    await shot("queue");
+    await page.setViewportSize({width:375,height:812});
+    await shot("queue-mobile");
+    await page.setViewportSize({width:1366,height:800});
+    await button("Close task queue").click();
     assert.equal(fs.readFileSync(path.join(cwd,"index.js"),"utf8"),"module.exports = 2;\n");
     await button(/^Review/).click();
     await page.locator(".review").getByText("Checks passed").waitFor();
@@ -193,6 +264,16 @@ async function checkStudio() {
     await button(/^History$/).click();
     await page.locator(".wb-modal .wb-path").first().click();
     await page.getByText("Ready for review.").first().waitFor();
+    if(extras.length){
+      await button("Select agent").click();
+      await page.locator(".desk-engine").filter({hasText:"Custom agent"}).getByRole("button",{name:"Use"}).click();
+      await page.locator(".agent-button").filter({hasText:"Custom agent"}).waitFor();
+      await page.getByLabel("Message").fill("Did you receive previous turns?");
+      await button("Send").click();
+      await page.getByText("History received").waitFor();
+      await button("Select agent").click();
+      await page.locator(".desk-engine").first().getByRole("button",{name:"Use"}).click();
+    }
     await button("Local preview").click();
     await page.getByLabel("Local URL").fill("https://example.org/");
     await page.locator(".wb-preview button").click();
@@ -203,7 +284,16 @@ async function checkStudio() {
     await page.getByLabel("Local URL").fill(env.OLLAMA_BASE_URL + "/preview");
     await page.locator(".wb-preview button").click();
     await page.frameLocator("iframe").getByText("Local fixture").waitFor();
-    await page.keyboard.press("Escape");
+    await button("Inspect mobile").click();
+    await button("Annotate h1 Local fixture").waitFor({timeout:30000}).catch(async err=>{
+      console.error(await page.locator(".wb-modal").innerText(),errors);
+      await shot("inspect-error");
+      throw err;
+    });
+    await shot("mobile-inspect");
+    page.once("dialog",d=>d.accept("Improve heading"));
+    await button("Annotate h1 Local fixture").click();
+    assert.match(await page.getByLabel("Message").inputValue(),/Improve heading/);
     // The journal can reattach, but must never execute on restart.
     const beforeRestart = count;
     await page.goto("about:blank");
@@ -220,6 +310,18 @@ async function checkStudio() {
     await button("Resume task").click();
     await page.locator(".wb-task summary").filter({hasText:/Checks passed/}).waitFor();
     assert.equal(count, beforeRestart + 1);
+    await button(/^Review/).click();
+    page.once("dialog",d=>d.accept("Keep the public API stable"));
+    await button(/Comment on diff line/).last().click();
+    await page.locator(".review").waitFor({state:"hidden"});
+    assert.match(await page.getByLabel("Message").inputValue(),/index.js[\s\S]*Keep the public API stable/);
+    assert.equal(count,beforeRestart+1);
+    await button(/^Review/).click();
+    page.once("dialog",d=>d.accept());
+    await button("Revert hunk").first().click();
+    await page.locator(".review").getByText(/has not changed anything/).waitFor();
+    assert(await button("Land changes").isDisabled());
+    assert.equal(fs.readFileSync(path.join(checkout(cwd),"index.js"),"utf8"), "module.exports = 2;\n");
     assert.deepEqual(errors, []);
     console.log("Studio projects, editor conflicts, impact, tasks, history, review, failure, repair, verification, landing and session drafts passed");
   } finally {

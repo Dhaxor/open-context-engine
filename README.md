@@ -126,7 +126,7 @@ chat loop.
 launch. Useful flags: `--port`, `--no-open`, `--headless` (API only),
 `--no-parallel`.
 
-### Studio 3.0
+### Studio 4.0
 
 Open related projects in one browser workspace. Repeat `--project` for up to
 five additional trusted directories. Each project has its own sessions, index
@@ -152,6 +152,46 @@ oce trace --project ../api --watch --auto-edit --check "npm test"
   and approvals as `!command`. **Local preview** embeds a running loopback
   development server in a sandboxed frame. Some apps block embedding.
 
+#### Universal Agent Hub
+
+Use **Agent hub** to test an enabled assistant or give it the next turn.
+For example, start with the native Ollama provider and enable installed agents
+for handoff. The second example starts with Codex and enables a custom ACP server.
+
+```bash
+oce trace -p ollama --hub codex,claude,opencode,gemini,ollama --workers 2 --check "npm test"
+oce trace --agent codex --acp /absolute/path/to/agent --check "npm test"
+```
+
+- Codex and Claude Code run non-interactively. OpenCode, Gemini CLI and
+  `--acp` use Agent Client Protocol over stdio. Sign in to each program
+  separately. **Discover** queries Ollama on port 11434. The native Trace
+  provider remains available. With an external `--agent` it defaults to
+  Ollama unless you supply `-p`.
+- Handoff sends the new assistant the system prompt and conversation,
+  including prior tool output. The connection test also makes a real request.
+  Check provider terms, data sharing and cost before opting in.
+- Trace requests tool calls through its own approval loop and denies ACP
+  permission requests. External programs run with your user permissions and
+  environment in a temporary directory. Only enable programs you trust.
+- **Interactive terminal** requires `--terminal` and the optional native PTY
+  package. This gives authenticated Studio clients direct shell access outside
+  the agent approval flow. Closing the dialog detaches. **End shell** stops it.
+
+#### Trace Intelligence 2.0
+
+**Intelligence** searches indexed files, symbols, session titles and decisions
+across open projects. The empty query shows project memory and lets you clear
+check history. Task plans suggest related files and tests, flag outdated
+decisions and show past failure fingerprints. The history stores check names,
+file paths and fingerprints locally, without raw check output.
+
+For richer **Impact** results, put an LCOV report at `coverage/lcov.info` or
+pass `--lsp /absolute/path/to/server` for an installed language server that
+accepts `--stdio`. Definitions, implementations and references are filtered
+to indexed files. An older coverage report is marked stale. Candidate tests
+are suggestions. Only operator-supplied checks execute.
+
 ### Run an autonomous task
 
 1. Launch Trace at a trusted Git repository with at least one `--check` command.
@@ -160,12 +200,20 @@ oce trace --project ../api --watch --auto-edit --check "npm test"
 2. Select **Run task**, edit the goal and plan, and inspect the proposed scope.
    A task started from the primary session creates a separate worktree from
    the current commit. Uncommitted files and ignored dependencies do not
-   follow it. To prepare dependencies first, create a parallel session, use
-   its console, then start the task there.
-3. Set up to five repairs and a reported token limit. These limits apply to
-   agent responses, not billing. A provider may omit usage, and the response
-   that reaches the limit can overshoot it. One task runs at a time per
-   project. A prerequisite orders work without merging the branches.
+   follow it. Supply a trusted command such as `--prepare "npm ci"` to run
+   once per task before the first attempt, or prepare the worktree manually.
+3. Set up to five repairs and a token threshold. Trace estimates missing
+   token counts (marked ~). With `--rates trace=1=3,ollama=0=0` you can also
+   set a dollar threshold using your own input and output prices per million
+   tokens. This stops on missing usage and applies to primary responses only.
+   A single response can overshoot the threshold. Extra calls such as
+   delegation or summarization can incur additional charges.
+   The default is one worker per project. Use `--workers 2` through
+   `--workers 4` for parallel tasks. Overlapping predicted files hold work
+   in the queue. Select prerequisites to wait for their verified snapshots.
+   Branches remain separate. An optional second agent receives the goal and
+   patch after checks pass for advisory review. Choose human review alone
+   when using a dollar threshold.
 4. Trace runs the supplied checks after edits. The checks can execute code
    from the working tree on your machine. Failed output (up to 4,000 characters)
    can go to the model. Choose trusted checks that keep secrets out of logs.
@@ -199,6 +247,32 @@ oce trace --check "npm run typecheck" --check "npm test"
   result for the exact Git snapshot. If files or the target commit change,
   refresh and repeat verification. Update a branch that is behind the target
   before landing. Only Git-visible files are checked for changes.
+
+- In inline review, comment on an added or removed line to draft feedback.
+  Revert a text hunk on an isolated branch after confirmation. The server
+  checks the patch revision and the file contents, then invalidates checks.
+- `--github OWNER/REPO` enables a single project's GitHub panel through a
+  previously authenticated `gh`. Issues and PR feedback become editable
+  drafts. Publishing requires explicit confirmation. It pushes a new branch
+  with a snapshot commit to that repo and opens a draft PR. Check the diff
+  for sensitive files first.
+
+#### Inspect a running application
+
+Install the optional Playwright peer alongside Trace and run
+`npx playwright install chromium`. Use a trusted, running loopback app.
+
+```bash
+oce trace --inspect-app http://127.0.0.1:3000
+oce browser-test http://127.0.0.1:3000 --mobile --click "Save" --expect "Saved"
+```
+
+In **Local preview**, inspect a fresh desktop or mobile capture and select
+a marked element to draft a comment. The inspected URL is fixed at launch.
+The smoke test supports repeated button clicks by accessible name and fails
+on missing expected text, load errors, page exceptions or horizontal overflow.
+These checks use a fresh browser context and block cross-origin HTTP requests.
+They test the server at that URL, which may differ from a task's worktree.
 
 Developers can exercise the full browser flow after `npm run build` with
 `node scripts/check-studio.cjs` (requires Playwright and Chromium). It uses

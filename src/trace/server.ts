@@ -42,6 +42,7 @@ export interface TraceServerOptions {
   token?: string;
   /** Directory of built Studio assets. Absent = API only. */
   staticDir?: string;
+  inspectApp?: string;
   onLog?: (message: string) => void;
 }
 
@@ -67,6 +68,7 @@ const APPROVAL_MODES = new Set<ApprovalMode>(["suggest", "auto-edit", "full-auto
 const HEARTBEAT_MS = 15_000;
 
 export async function startTraceServer(opts: TraceServerOptions): Promise<TraceServer> {
+  let inspecting=false;
   const projects = opts.projects ?? [opts];
   const project = (url: URL) => {
     const id = url.searchParams.get("project") ?? "0";
@@ -162,6 +164,8 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       // The session list is about the registry, not about any one session.
       if (route === "/api/sessions") {
         const extra = session.workspaceTools ? {
+          terminal: !!session.terminal,
+          inspectApp:opts.inspectApp,
           projects: projects.map(p => p.session.meta().workspace),
           ...registry?.taskInfo(),
         } : {};
@@ -215,25 +219,70 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       const file = String(body?.file ?? "");
       try {
         switch (body?.action) {
+          case "inspect": {
+            if (!opts.inspectApp || inspecting) throw Error("Browser inspection is disabled or already running.");
+            inspecting=true;
+            try {
+              const {inspectApp}=await import("./browser");
+              return sendJson(res,200,await inspectApp(opts.inspectApp,body.mobile===true));
+            } finally {inspecting=false;}
+          }
+          case "github": {
+            if (!registry) throw Error("Git project required.");
+            return sendJson(res,200,await registry.delivery(s,String(body.control),body));
+          }
+          case "terminal": {
+            if (!s.terminal || !token || !["127.0.0.1","localhost","::1"].includes(host)) throw Error("Start Trace on loopback with --terminal in a trusted project.");
+            if (body.control !== "read" && body.control !== "stop" && (registry?.busy(s) || s.isRunning()))
+              throw Error("Wait for the current operation before using the terminal.");
+            return sendJson(res,200,s.terminal.handle(String(body.control),body));
+          }
+          case "agents": return sendJson(res, 200, s.hub?.list() ?? null);
+          case "discover": return sendJson(res, 200, await s.hub?.discover());
           case "paths": return sendJson(res, 200, tools.paths());
           case "document": return sendJson(res, 200, tools.document(file));
           case "scope": {
-            const files = tools.related(String(body.goal ?? ""));
-            return sendJson(res, 200, { files, ...tools.changes(files) });
+            return sendJson(res, 200, tools.forecast(String(body.goal ?? "")));
           }
-          case "impact": return sendJson(res, 200, tools.impact(file));
+          case "lookup": {
+            const query = String(body.query ?? "");
+            return sendJson(res,200,projects.map((p,index) => {
+              const tool = p === project(url) ? tools : p.session.workspaceTools;
+              return { index, workspace:p.session.meta().workspace, hits:tool?.lookup(query) ?? [],
+                sessions: tool?.sessions().filter(row=>row.title.toLowerCase().includes(query.toLowerCase())).slice(0,8) ?? [],
+                notes:tool?.memory().filter(n=>n.text.toLowerCase().includes(query.toLowerCase())).slice(0,8) ?? [] };
+            }));
+          }
+          case "outcomes": return sendJson(res,200,tools.outcomes());
+          case "clearOutcomes": tools.forgetOutcomes(); return sendJson(res,200,[]);
+          case "memory": return sendJson(res,200,tools.memory());
+          case "references": return sendJson(res,200,await tools.references(file, Number(body.line), String(body.symbol)));
+          case "impact": return sendJson(res, 200, {...tools.impact(file),coverage:tools.coverage([file])[0], language:!!tools.languageServer});
           case "history": return sendJson(res, 200, tools.sessions());
           case "notes": return sendJson(res, 200, tools.notes());
           case "note": return sendJson(res, 200, tools.changeNote(file, body.text, body.remove));
         }
         if (s.isRunning() || registry?.busy(s)) throw Error("Wait for the current task.");
+        if (body?.action === "handoff") return sendJson(res,200,s.handoff(String(body.agent)));
+        if (body?.action === "probe" && s.hub) {
+          s.editing = true;
+          try {
+            const reply = await s.hub.consult(String(body.agent), "Connection test. Reply with OK.");
+            if (!reply.trim()) throw Error("No answer from agent.");
+            return sendJson(res,200,s.hub.list());
+          } finally { s.editing=false; }
+        }
         if (body?.action === "resume") {
           s.resumeHistory(String(body.id));
           return sendJson(res, 200, { ok: true });
         }
         if (body?.action === "save") {
           s.editing = true;
-          try { return sendJson(res, 200, await tools.save(file, body.revision, body.text)); }
+          try {
+            const saved=await tools.save(file, body.revision, body.text);
+            registry?.invalidate(s);
+            return sendJson(res,200,saved);
+          }
           finally { s.editing = false; }
         }
       } catch (error) { return sendJson(res, 409, { error: failureMessage(error) }); }
@@ -333,6 +382,10 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
 
     const action = String(body?.action ?? "");
     switch (action) {
+      case "hunk": {
+        try {return sendJson(res,200,await registry.revertHunk(String(body.id), String(body.revision),Number(body.index)));}
+        catch(error){return sendJson(res,409,{error:failureMessage(error)});}
+      }
       case "task": {
         try { return sendJson(res, 200, await registry.task(String(body.control), String(body.id), body)); }
         catch (err) { return sendJson(res, 409, { error: failureMessage(err) }); }
@@ -395,8 +448,12 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     close: async () => {
       // A captured command may still be waiting for a browser approval.
       for (const {session,registry} of projects) {
+        session.terminal?.close();
         session.interrupt();
-        for (const entry of registry?.list() ?? []) registry?.get(entry.id)?.interrupt();
+        for (const entry of registry?.list() ?? []) {
+          registry?.get(entry.id)?.terminal?.close();
+          registry?.get(entry.id)?.interrupt();
+        }
       }
       // Open SSE responses keep the server alive forever otherwise.
       for (const res of openStreams) { try { res.end(); } catch {} }

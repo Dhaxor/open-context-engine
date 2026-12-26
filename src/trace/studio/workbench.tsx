@@ -1,7 +1,10 @@
 import * as React from "react";
 import { ArrowDownRight, ArrowUpLeft, BookMarked, Check, ChevronsUpDown, FileCode2,
-  FolderGit2, GitBranch, History, Network, PanelLeftClose, Pause, Play, Plus, RotateCw,
+  Bot, Layers3, Github, FolderGit2, GitBranch, History, Network, PanelLeftClose, Pause, Play, Plus, RotateCw,
   Search, Square, Terminal, TestTubeDiagonal, X } from "lucide-react";
+import type { HubData } from "./desk";
+import type { LensHit } from "../language";
+import type { WorkspaceTools } from "../intelligence";
 import type { Task } from "../tasks";
 import type { Impact, Note, DocumentView, ChangeImpact } from "../intelligence";
 import type { SessionMeta } from "../../agent/session-store";
@@ -9,7 +12,7 @@ import type { SessionSummary } from "./components";
 import type { TraceTransport } from "./transport";
 import { basename } from "../format";
 
-export type Job = Task & { attached?: boolean; stopping?: string };
+export type Job = Task & { attached?: boolean; stopping?: string; waiting?: string };
 type Client = TraceTransport;
 type Open = (file: string, line?: number) => void;
 const message = (e: unknown) => e instanceof Error ? e.message : "Operation failed";
@@ -21,7 +24,7 @@ export function Icon({ label, children, onClick, disabled }: {
   return <button type="button" className="wb-icon" title={label} aria-label={label} onClick={onClick} disabled={disabled}>{children}</button>;
 }
 
-function Modal({ title, close, children, wide }: {
+export function Modal({ title, close, children, wide }: {
   title: string; close: () => void; children: React.ReactNode; wide?: boolean;
 }) {
   const ref = React.useRef<HTMLDialogElement>(null);
@@ -34,7 +37,8 @@ function Modal({ title, close, children, wide }: {
 }
 
 export function Navigator({ projects, project, switchProject, sessions, jobs, select, create, close, collapse,
-  recover, history, palette, children }: {
+  recover, history, palette, go, board, github, children }: {
+  go: (action:string)=>void; board:boolean; github?:string;
   projects: string[]; project: number; switchProject: (n: number) => void;
   sessions: SessionSummary[]; jobs: Job[]; select: (id: string) => void;
   create?: () => void; close: (id: string) => void; collapse: () => void;
@@ -47,8 +51,12 @@ export function Navigator({ projects, project, switchProject, sessions, jobs, se
       <Icon label="Hide navigation" onClick={collapse}><PanelLeftClose/></Icon></header>
     <label className="wb-project" title={projects[project]}><FolderGit2/>
       <select aria-label="Project" value={project} onChange={e => switchProject(+e.target.value)}>
-        {projects.map((p,i) => <option key={p} value={i}>{projects.some(q => q !== p && basename(p) === basename(q)) ? p : basename(p)}</option>)}
+        {projects.map((p,i) => <option key={p} value={i}>{projects.some(q => q !== p && basename(p) === basename(q)) ? (i+1)+" · "+basename(p)+" ("+p+")" : basename(p)}</option>)}
       </select><ChevronsUpDown/></label>
+    <button onClick={()=>go("agents")}><Bot/> Agent hub</button>
+    <button aria-pressed={board} onClick={()=>go("board")}><Layers3/> Task queue <kbd>{jobs.filter(busy).length} live</kbd></button>
+    <button onClick={()=>go("find")}><Network/> Intelligence</button>
+    {github && <button onClick={()=>go("github")}><Github/> GitHub</button>}
     <button onClick={palette}><Search/> Commands <kbd>Ctrl K</kbd></button>
     <button onClick={history}><History/> History</button>
     <div className="wb-label">Sessions {create && <Icon label="New parallel session" onClick={create}><Plus/></Icon>}</div>
@@ -203,7 +211,9 @@ export function Inspector({ client, opened, close, cite, insert, version, childr
 function ImpactMap({ client, file, cite, insert, focus }: {
   client: Client; file: string; cite: Open; insert: (s: string) => void; focus: (s: string) => void;
 }) {
-  const [map, set] = React.useState<Impact>();
+  const [map, set] = React.useState<Impact & {language?:boolean;coverage?:ReturnType<WorkspaceTools["coverage"]>[number]}>();
+  const [references,display]=React.useState<LensHit[]>();
+  const [pending,checking]=React.useState(false);
   const [notes, remember] = React.useState<Note[]>([]);
   const [text, edit] = React.useState("");
   const [error, fail] = React.useState("");
@@ -225,6 +235,10 @@ function ImpactMap({ client, file, cite, insert, focus }: {
     {!map && !error && "Tracing connections…"}
     {map && <>
       <button className="wb-path wb-root" onClick={() => cite(file)}><Network/><span>{file}<small>Open source</small></span></button>
+      {map.coverage && <details className="lens-coverage"><summary>LCOV · {map.coverage.hit}/{map.coverage.total} lines {map.coverage.stale?" · Outdated":""}</summary>
+        <small>{new Date(map.coverage.generated).toLocaleString()} · local report</small>
+        {map.coverage.missed.map(line=><button className="wb-path" key={line} onClick={()=>cite(file,line)}>Uncovered · L{line}</button>)}
+      </details>}
       {(["incoming","outgoing","tests"] as const).map(side => <section key={side}>
         <div className="wb-label">{side === "incoming" ? <ArrowUpLeft/> : side === "tests" ? <TestTubeDiagonal/> : <ArrowDownRight/>}
           {{ incoming:"Referenced by", outgoing:"Depends on", tests:"Candidate tests" }[side]} · {map[side].length}</div>
@@ -237,7 +251,14 @@ function ImpactMap({ client, file, cite, insert, focus }: {
       <button className="btn" onClick={() => insert("Analyze the impact on @" + file + ". Check these references and candidate tests:\n" +
         [...map.incoming,...map.outgoing,...map.tests].slice(0,12).map(r => r.path).join("\n"))}>Draft impact review</button>
       {!!map.symbols.length && <details><summary>Symbols · {map.symbols.length}</summary>
-        {map.symbols.map((s,i) => <button className="wb-path" key={i} onClick={() => cite(file,s.line)}>{s.name} · L{s.line}</button>)}</details>}
+        {map.symbols.map((s,i) => <div className="wb-file" key={i}><button className="wb-path" onClick={() => cite(file,s.line)}>{s.name} · L{s.line}</button>
+          {map.language&&<Icon label={"Find references to "+s.name} disabled={pending} onClick={async()=>{
+            checking(true);fail("");
+            try{display(await client.workspace!("references",{file,line:s.line,symbol:s.name}));}
+            catch(e){fail(message(e));}finally{checking(false);}
+          }}><Network/></Icon>}</div>)}
+        {pending?"Querying language server…":references?.length===0?"No indexed references.":references?.map((r,i)=>
+          <button className="wb-path" key={i} onClick={()=>cite(r.path,r.line)}>{r.kind} · {r.path}:{r.line}</button>)}</details>}
       <div className="wb-label"><BookMarked/> Project memory</div>
       {notes.filter(n => n.path === file).map(n => <div className="wb-file" key={n.id}>
         <span>{n.text}<small>Source · {n.revision.slice(0,8)}</small></span>
@@ -251,7 +272,7 @@ function ImpactMap({ client, file, cite, insert, focus }: {
 }
 
 function TaskScope({ client, goal }: { client: Client; goal: string }) {
-  const [scope, set] = React.useState<ChangeImpact & {files: string[]}>();
+  const [scope, set] = React.useState<ChangeImpact & ReturnType<WorkspaceTools["forecast"]>>();
   React.useEffect(() => {
     let live = true;
     set(undefined);
@@ -265,18 +286,23 @@ function TaskScope({ client, goal }: { client: Client; goal: string }) {
     <summary><Network/> Likely scope · {scope.files.length} {scope.files.length === 1 ? "file" : "files"} · {scope.tests.length} candidate {scope.tests.length === 1 ? "test" : "tests"}</summary>
     <small>From this checkout’s index. The task can edit other files.</small>
     {scope.files.filter(file => !scope.tests.some(t => t.path === file)).map(file => <div key={file}>{file}</div>)}
+    {scope.memory.map(n=><small key={n.id}>Decision · {n.text}</small>)}
+    {scope.likely.map(p=><small key={p}>Connected · {p}</small>)}
+    {scope.coverage.map(c=><small key={c.path}>LCOV · {c.path} · {c.hit}/{c.total} lines {c.stale?"· outdated":""}</small>)}
     {scope.tests.map(test => <div key={test.path}><TestTubeDiagonal/> {test.path} · {test.via}</div>)}
   </details>;
 }
 
-export function TaskDialog({ client, jobs, commands, initial, start, close, parallel, isolated }: {
+export function TaskDialog({ client, jobs, commands, initial, start, close, parallel, isolated, hub, prepare }: {
   client: Client;
   jobs: Job[]; commands: string[]; initial: string; close: () => void; parallel: boolean; isolated: boolean;
-  start: (goal: string, limit: number, budget: number, after?: string) => Promise<void>;
+  hub?:HubData; prepare?:string;
+  start: (goal: string, limit: number, budget: number, requires: string[], reviewer?:string, maxUSD?:number) => Promise<void>;
 }) {
   const [goal, edit] = React.useState(initial);
   const [waiting, wait] = React.useState(false);
   const [error, fail] = React.useState("");
+  const reviewers=hub?.engines.filter(e=>e.enabled&&e.available&&e.id!=="trace"&&e.id!==hub.selected)??[];
   const candidates = jobs.filter(t => t.stage !== "cancelled" && t.stage !== "ready");
   return <Modal title="Run a task" close={() => { if (!waiting) close(); }}>
     <form className="wb-form" onSubmit={async e => {
@@ -284,17 +310,24 @@ export function TaskDialog({ client, jobs, commands, initial, start, close, para
       const data = new FormData(e.currentTarget);
       wait(true);
       try {
-        await start(goal.trim(), Number(data.get("limit")), Number(data.get("budget")), String(data.get("after") || "") || undefined);
+        await start(goal.trim(), Number(data.get("limit")), Number(data.get("budget")), data.getAll("after").map(String), String(data.get("reviewer")||"")||undefined, data.get("price")?Number(data.get("price")):undefined);
         close();
       } catch (err) { fail(message(err)); wait(false); }
     }}>
       <label>Goal and plan<textarea required autoFocus rows={5} maxLength={12000} value={goal} onChange={e => edit(e.target.value)} placeholder="What should change, and what should stay the same?"/></label>
       {goal.trim() && <TaskScope client={client} goal={goal}/>}
       <div className="wb-fields"><label>Repair attempts<input name="limit" type="number" min="0" max="5" required defaultValue="2"/></label>
-        <label>Reported tokens<input name="budget" type="number" min="1000" max="500000" required defaultValue="50000"/></label></div>
-      {!!candidates.length && <label>Start after<select name="after"><option value="">Next available slot</option>
-        {candidates.map(t => <option key={t.id} value={t.id}>{t.title} passes checks</option>)}</select></label>}
-      <small>{isolated ? "Uses this isolated branch." : "Creates a separate Git worktree."} Runs while the server is open. Approval prompts may pause progress. Token totals are checked after model responses.</small>
+        <label>Token threshold<input name="budget" type="number" min="1000" max="500000" required defaultValue="50000"/></label></div>
+      {hub?.engines.find(e=>e.id===hub.selected)?.priced&&<label>Model spend threshold in USD (optional)<input name="price" type="number" min="0.001" step="0.001"/>
+        <small>Primary model only. Stops after a reported response and may overshoot. Requires human review only.</small></label>}
+      {!!candidates.length && <fieldset><legend>Wait for checks on these tasks</legend>
+        {candidates.map(t => <label className="desk-dependency" key={t.id}><input type="checkbox" name="after" value={t.id}/>{t.title}</label>)}
+        <small>Orders work without merging branches.</small></fieldset>}
+      {!!reviewers.length && <label>Independent reviewer<select name="reviewer"><option value="">Human review only</option>
+        {reviewers.map(e=><option key={e.id} value={e.id}>{e.label}</option>)}</select>
+        <small>Shares the goal and diff after checks pass. The review is advisory.</small></label>}
+      {prepare&&<small>First run executes <code>{prepare}</code> in this checkout.</small>}
+      <small>{isolated ? "Uses this isolated branch." : "Creates a separate Git worktree."} Runs while the server is open. Approval prompts may pause progress. Token totals are checked after each model response. ~ indicates estimated usage.</small>
       {!parallel ? "Open a Git project with parallel sessions enabled." : !commands.length ?
         <p>Start Trace with a trusted check, for example <code>oce trace --check "npm test"</code>.</p> :
         <><strong>Checks run on the worktree</strong><code>{["git diff --check", ...commands].join("\n")}</code>
@@ -308,14 +341,16 @@ export function TaskDialog({ client, jobs, commands, initial, start, close, para
 export function TaskStrip({ job, control }: { job: Job; control: (action: string, goal?: string) => void }) {
   const [goal, edit] = React.useState(job.goal);
   return <section className="wb-task">
-    <div><details><summary><b>{job.stage}</b> · {job.detail}</summary>
+    <div><details><summary><b>{job.stage}</b> · {job.waiting??job.detail}</summary>
       <small>{job.goal}</small>
+      {!!job.repeated?.length&&<small>Previously repaired failure · {job.repeated.join(", ")}</small>}
+      {job.assessment&&<pre>{job.reviewer} · Advisory review{"\n"}{job.assessment}</pre>}
       {!!job.sources?.length && <small>Related files · {job.sources.join(", ")}</small>}
       {job.log.map((l,i) => <small key={i}>{new Date(l.time).toLocaleTimeString()} · {l.stage} · {l.detail}</small>)}
       {["paused","blocked"].includes(job.stage) && <>
         <textarea aria-label="Revise task" value={goal} onChange={e => edit(e.target.value)}/>
         <button className="btn" disabled={!goal.trim()} onClick={() => control("resume",goal)}>Resume with edits</button></>}
-    </details><small>Repairs {job.retries}/{job.limit} · {job.tokens.toLocaleString()}/{job.budget.toLocaleString()} tokens</small></div>
+    </details><small>Repairs {job.retries}/{job.limit} · {job.estimated?"~":""}{job.tokens.toLocaleString()}/{job.budget.toLocaleString()} tokens</small></div>
     {job.stopping ? "Stopping…" : busy(job) ? <>
       <Icon label="Pause task" onClick={() => control("pause")}><Pause/></Icon>
       <Icon label="Cancel task" onClick={() => control("cancel")}><Square/></Icon>
@@ -366,7 +401,21 @@ export function Console({ client, disabled, close }: { client: Client; disabled:
   </section>;
 }
 
-export function Preview({ close }: { close: () => void }) {
+export function Preview({ close, address, inspect, annotate }: {
+  close: () => void;
+  address?: string;
+  inspect: (mobile:boolean) => Promise<import("../browser").Inspection>;
+  annotate: (label:string) => void;
+}) {
+  const [capture, setCapture] = React.useState<import("../browser").Inspection>();
+  const [pending, wait] = React.useState(false);
+  async function snapshot(mobile:boolean) {
+    wait(true);
+    fail("");
+    try { setCapture(await inspect(mobile)); }
+    catch(e) { fail(e instanceof Error?e.message:"Cannot capture app."); }
+    finally { wait(false); }
+  }
   const [src, open] = React.useState("");
   const [error, fail] = React.useState("");
   return <Modal title="Local preview" wide close={close}>
@@ -378,12 +427,27 @@ export function Preview({ close }: { close: () => void }) {
         if (!["http:", "https:"].includes(url.protocol)) throw Error();
         if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) throw Error();
         if (url.port === location.port) throw Error();
+        setCapture(undefined);
         open(url.href);
         fail("");
       } catch { fail("Use a local development server on a different port."); }
-    }}><input aria-label="Local URL" name="url" placeholder="http://localhost:3000" required/><button className="btn">Preview</button></form>
+    }}><input aria-label="Local URL" name="url" defaultValue={address} placeholder="http://localhost:3000" required/><button className="btn">Preview</button></form>
     {error && <span role="alert">{error}</span>}
-    {src ? <iframe title="Local app" sandbox="allow-scripts" referrerPolicy="no-referrer" src={src}/> :
+    {address && <div className="desk-capture">
+      <button className="btn" disabled={pending} onClick={()=>snapshot(false)}>Inspect desktop</button>
+      <button className="btn" disabled={pending} onClick={()=>snapshot(true)}>Inspect mobile</button>
+      <small role="status">{pending?"Capturing…":capture?"Choose an element to comment":"Capture "+address}</small>
+    </div>}
+    {capture ? <section className="desk-snapshot">
+      {capture.problems.map((p,i)=><p role="alert" key={i}>{p}</p>)}
+      <div style={{maxWidth:capture.width}}>
+        <img alt="App snapshot" src={"data:image/jpeg;base64,"+capture.image}/>
+        {capture.targets.map((target,i)=><button key={i} title={target.description} aria-label={"Annotate "+target.description}
+          onClick={()=>annotate(capture.width+"×"+capture.height+" · "+target.description)}
+          style={{left:100*target.left/capture.width+"%",top:100*target.top/capture.height+"%",
+            width:100*target.width/capture.width+"%",height:100*target.height/capture.height+"%"}}/>)}
+      </div>
+    </section> : src ? <iframe title="Local app" sandbox="allow-scripts" referrerPolicy="no-referrer" src={src}/> :
       <p>Enter a running localhost URL. The isolated preview blocks popups and form submissions. Apps that need storage may require a browser tab.</p>}
   </Modal>;
 }

@@ -211,3 +211,23 @@ and draft isolation across sessions.
   stale revision before overwriting a user's edits.
 - Exercise the new controls in `scripts/check-studio.cjs` with the real CLI
   server, temporary worktrees, a deterministic local model and Chromium.
+
+### Studio 4.0 · from source to verified change
+
+- Keep the existing 224px navigation, resizable evidence pane and 60px header.
+  Graphite surfaces share the same background. Use borders for depth and the
+  4px spacing unit. Use 8px between related controls and 16–24px between areas.
+  Retain Plex Sans for the 14px reading layer, 22px view headings and Plex
+  Mono for paths, check durations, model usage and revision identifiers.
+- Give the active task or draft the central pane. Put the next-turn agent at
+  the composer and show the selected engine in cyan. A handoff retains the
+  conversation. Disclose shared context before the first request.
+- Connect sources, dependencies, proposed tests and changed files with thin
+  branches. Each file row has a 40px minimum target. Keep predictions separate
+  from checks that ran. Show estimates with ~ and verified results in green.
+- Show queue stages along a single path. Put blocking reasons, attempts,
+  evidence and advisory reviews under the relevant job. On small screens
+  wrap actions and let approvals take priority over the queue.
+- Use native dialogs for local preview, terminal and agent choice. Preview
+  annotations and diff comments create drafts. Require confirmation for hunk
+  reversal and external delivery. Invalidate old checks after a revision changes.

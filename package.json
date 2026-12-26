@@ -85,14 +85,19 @@
     "openai": "^7.82.1",
     "sqlite-vec": "^0.1.9",
     "tree-sitter-wasms": "^0.1.13",
+    "vscode-jsonrpc": "^8.2.1",
     "web-tree-sitter": "~0.25.10",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@huggingface/transformers": ">=3.0.0"
+    "@huggingface/transformers": ">=3.0.0",
+    "playwright": ">=1.58.2"
   },
   "peerDependenciesMeta": {
     "@huggingface/transformers": {
+      "optional": true
+    },
+    "playwright": {
       "optional": true
     }
   },
@@ -104,6 +109,8 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "cmdk": "^1.1.1",
     "esbuild": "^0.28.2",
     "lucide-react": "^0.577.0",
@@ -114,5 +121,8 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
+  },
+  "optionalDependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.19"
   }
 }

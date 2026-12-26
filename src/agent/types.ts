@@ -83,6 +83,9 @@ export interface EditProposal {
 }
 
 export interface AgentRunOptions {
+  /** Session-scoped adapter, decided before the turn starts. */
+  caller?: import("./providers").LLMCaller;
+  onModelResponse?: (usage: TokenUsage | undefined, estimate: number) => void;
   onStream?: (event: StreamEvent) => void;
   signal?: AbortSignal;
   /** Fired once per turn when remembered context was injected into the system
