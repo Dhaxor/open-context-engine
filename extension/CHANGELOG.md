@@ -1,5 +1,10 @@
 # Change Log
 
+## 0.12.0 — Trace agent cancellation
+
+- **Stop a turn while the model is responding.** The shared agent checks for cancellation when the response arrives, before acting on proposed tools.
+- The extension keeps its compact Trace view. For the Universal Agent Hub, parallel task queue and project intelligence, launch browser Studio with `oce trace` from the matching npm package.
+
 ## 0.11.0 — follow context changes in Trace
 
 - **Compare context across turns.** In the Trace editor tab, expand the turn summary to see how token usage changed and which sources entered or left the context window.
