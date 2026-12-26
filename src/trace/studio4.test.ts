@@ -293,7 +293,15 @@ describe("GitHub snapshot delivery", () => {
     expect(run).not.toHaveBeenCalled();
     expect(await draft("head:tree:base")).toEqual({ url: "https://github.com/org/repo/pull/42" });
     expect(run.mock.calls[0][1]).toEqual(["commit-tree", "tree", "-p", "base", "-m", "Title"]);
-    expect(run.mock.calls[1][1][1]).toBe("https://github.com/org/repo.git");
+    expect(run.mock.calls[1]).toEqual([
+      "git",
+      [
+        "-c", "credential.https://github.com.helper=",
+        "-c", "credential.https://github.com.helper=!gh auth git-credential",
+        "push", "https://github.com/org/repo.git", "a".repeat(40) + ":refs/heads/trace/test-tree",
+      ],
+      "cwd",
+    ]);
     expect(run.mock.calls[2][1]).toContain("--draft");
     expect(() => new GitHub("org/../evil")).toThrow();
     manager.inspectChanges.mockResolvedValue({ revision: "head:tree:base", canLand: true, files: [".env"] });

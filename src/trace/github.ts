@@ -94,9 +94,15 @@ export class GitHub {
     const commit = await this.run("git", ["commit-tree", tree, "-p", parent, "-m", title], cwd);
     if (!/^[0-9a-f]{40,64}$/.test(commit)) throw Error("Could not create a snapshot commit.");
     const head = branch + "-" + tree.slice(0, 10);
+    // Use the same account as gh pr create. Scope the helper to this one
+    // GitHub push, without saving configuration or reading any credentials.
     await this.run(
       "git",
-      ["push", "https://github.com/" + this.repo + ".git", commit + ":refs/heads/" + head],
+      [
+        "-c", "credential.https://github.com.helper=",
+        "-c", "credential.https://github.com.helper=!gh auth git-credential",
+        "push", "https://github.com/" + this.repo + ".git", commit + ":refs/heads/" + head,
+      ],
       cwd,
     );
     try {
