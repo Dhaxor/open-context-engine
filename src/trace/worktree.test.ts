@@ -345,3 +345,44 @@ it("requires a fresh review when the merge target advances", async () => {
   expect(fs.existsSync(path.join(root, "child.ts"))).toBe(false);
   expect(fs.existsSync(path.join(cwd, "child.ts"))).toBe(true);
 });
+
+it.each(["clean", "edited ignore", "late file"])("closes an indexed session after landing with %s", async scenario => {
+  if (!gitAvailable) return;
+  const { SessionRegistry } = await import("./registry");
+  const { ensureStoreDir } = await import("../core/store-dir");
+  const root = await repo();
+  const wt = manager(root);
+  let onClose = () => {};
+  const handle = { session: { isRunning: () => false } as any, close: async () => onClose() };
+  const registry = new SessionRegistry({ worktrees: wt, verification: { commands: [] }, build: async () => handle });
+  registry.adopt("primary", handle, { workspace: root, title: "main", branch: "main" });
+  const entry = await registry.create("indexed");
+  const cwd = entry.workspace;
+  const dir = path.join(cwd, ".open-context");
+  ensureStoreDir(dir);
+  fs.writeFileSync(path.join(dir, "context.db"), "local only");
+  fs.writeFileSync(path.join(cwd, "new.txt"), "ok\n");
+  const edit = scenario === "edited ignore" ? path.join(dir, ".gitignore") : path.join(dir, "config.json");
+  onClose = () => { if (scenario !== "clean") fs.writeFileSync(edit, "keep me"); };
+  const { revision } = await wt.snapshot(cwd);
+  expect(await registry.verify(entry.id, revision)).toMatchObject({ passed: true });
+  expect(await registry.land(entry.id, { revision })).toMatchObject({ ok: true });
+  expect(fs.existsSync(cwd)).toBe(scenario !== "clean");
+  if (scenario !== "clean") expect(fs.readFileSync(edit, "utf8")).toBe("keep me");
+  else expect((await run("git", ["branch", "--list", "trace/indexed"], { cwd: root })).stdout.trim()).toBe("");
+}, 20000);
+
+it("restores the generated ignore file when Git refuses removal", async () => {
+  if (!gitAvailable) return;
+  const { ensureStoreDir, GITIGNORE } = await import("../core/store-dir");
+  const root = await repo();
+  const wt = manager(root);
+  const { worktree } = await wt.create("trace/locked");
+  const cwd = worktree!.path;
+  const dir = path.join(cwd, ".open-context");
+  ensureStoreDir(dir);
+  await run("git", ["worktree", "lock", cwd], { cwd: root });
+  expect((await wt.remove(cwd)).ok).toBe(false);
+  expect(fs.readFileSync(path.join(dir, ".gitignore"), "utf8")).toBe(GITIGNORE);
+  await run("git", ["worktree", "unlock", cwd], { cwd: root });
+});

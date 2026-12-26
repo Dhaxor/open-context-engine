@@ -2,8 +2,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { defaultStorePath, OpenContext, type ProgressCb } from "./context";
-import { readStoreIdentity, IndexBusyError, IndexMismatchError } from "./sqlite-store";
-import { isInTheWay } from "./index-run";
+import { IndexBusyError, IndexMismatchError } from "./sqlite-store";
+import { isInTheWay, liveRun, RUN_KEY } from "./index-run";
 import type { OpenContextConfig } from "./types";
 
 /**
@@ -29,8 +29,6 @@ export async function buildIndex(config: OpenContextConfig, incremental: boolean
   if (current) {
     try { return await run(current); } finally { current.close(); }
   }
-  const old = readStoreIdentity(dir);
-  if (old?.run && isInTheWay(old.run)) throw new IndexBusyError(old.run);
   const Database = require("better-sqlite3") as typeof import("better-sqlite3");
   const target = path.join(dir, "context.db");
   const inode = () => fs.statSync(target, { bigint: true }).ino;
@@ -40,6 +38,11 @@ export async function buildIndex(config: OpenContextConfig, incremental: boolean
   try {
     const version = () => monitor.pragma("data_version", { simple: true });
     const before = version();
+    // A writer may already have committed its claim by the time we read
+    // data_version. Later claims are covered by the version check below.
+    const marker = monitor.prepare("SELECT value FROM meta WHERE key = ?").get(RUN_KEY) as { value: string } | undefined;
+    const active = liveRun(marker?.value);
+    if (isInTheWay(active)) throw new IndexBusyError(active);
     staging = fs.mkdtempSync(path.join(os.tmpdir(), "oce-rebuild-"));
     const ctx = await OpenContext.create({ ...config, storePath: staging });
     try {
@@ -58,6 +61,7 @@ export async function buildIndex(config: OpenContextConfig, incremental: boolean
       return report;
     } finally { ctx.close(); }
   } catch (err) {
+    if (err instanceof IndexBusyError) throw err;
     throw new Error(`Existing index kept. ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   } finally {
     monitor.close();

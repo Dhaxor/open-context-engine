@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 — verify changes before merging
+
+- **Check a parallel session before it lands.** Start Studio with `oce trace --check "npm run typecheck" --check "npm test"` in a trusted repository. In Review, run the checks and expand each result to see its output. A change to the Git snapshot or the target commit requires a fresh check. Without a `--check` option, Studio runs only `git diff --check`.
+- **Pick up a task where you left it.** Studio keeps a separate draft for each session while the page is open. You can revise a plan in the composer, inspect the source and token count of each piece of evidence, and review new files and commits on the branch.
+- **Keep the previous index during a rebuild.** When a model, search mode or schema change requires a replacement, the one-shot `oce index` command builds it separately. A failed replacement leaves the previous index available with its original settings. Allow space for both indexes during the rebuild.
+- **Diagnose setup issues offline.** Run `oce doctor` to check the runtime, SQLite, Git, local index and provider and MCP settings. Use `oce doctor --json` for scripts.
+
 ## 0.9.1 — the first run works
 
 **Security**

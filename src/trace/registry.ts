@@ -248,7 +248,8 @@ export class SessionRegistry {
       if (changed.length && !opts.discardChanges) {
         keptWorktree = entry.workspace;
       } else {
-        await this.opts.worktrees.remove(entry.workspace, { force: !!opts.discardChanges, deleteBranch: entry.branch });
+        const removed = await this.opts.worktrees.remove(entry.workspace, { force: !!opts.discardChanges, deleteBranch: entry.branch });
+        if (!removed.ok) keptWorktree = entry.workspace;
       }
     }
 

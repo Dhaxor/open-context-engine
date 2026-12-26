@@ -80,3 +80,27 @@ it("leaves the old vector model available if a same-dimension replacement is int
   const previous = await OpenContext.create({ ...vector, onMismatch: "refuse" });
   try { expect(await previous.search("saffron")).toContain("index.ts"); } finally { previous.close(); }
 });
+
+it("keeps a writer that claims the original store just before the version baseline", async () => {
+  const { keyword, vector, storePath } = await fixture();
+  const writer = await OpenContext.create(keyword);
+  const proto = require("better-sqlite3").prototype;
+  const pragma = proto.pragma;
+  let started = false;
+  try {
+    proto.pragma = function (name: string, ...args: unknown[]) {
+      if (!started && name === "data_version" && this.readonly && this.name === path.join(storePath, "context.db")) {
+        started = true;
+        writer.getStore().startRun();
+      }
+      return pragma.call(this, name, ...args);
+    };
+    await expect(buildIndex(vector, false)).rejects.toThrow(/being built/);
+    expect(started).toBe(true);
+    expect(readStoreIdentity(storePath)).toMatchObject({ populated: true, hasVectors: false, run: { pid: process.pid } });
+  } finally {
+    proto.pragma = pragma;
+    if (started) writer.getStore().endRun();
+    writer.close();
+  }
+});

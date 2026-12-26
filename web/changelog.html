@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.9.1">
+<link rel="stylesheet" href="/oce.css?v=0.10.0">
 <style>
   section.doc h2 { font-family: var(--mono); font-size: 20px; margin-top: 44px; }
   section.doc h3 { font-size: 14px; font-family: var(--mono); color: var(--ink-3); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; margin-top: 18px; }
@@ -81,6 +81,18 @@
 
   <section class="doc">
     <!-- changelog:start -->
+    <h2 id="v0-10-0">0.10.0 <span class="tagline">verify changes before merging</span> <span class="date">2026-12-26</span></h2>
+    <ul>
+      <li><strong>Check a parallel session before it lands.</strong> Start Studio with <code>oce trace --check &quot;npm run typecheck&quot; --check &quot;npm test&quot;</code> in a trusted repository. In Review, run the checks and expand each result to see its output. A change to the Git snapshot or the target commit requires a fresh check. Without a <code>--check</code> option, Studio runs only <code>git diff --check</code>.</li>
+      <li><strong>Pick up a task where you left it.</strong> Studio keeps a separate draft for each session while the page is open. You can revise a plan in the composer, inspect the source and token count of each piece of evidence, and review new files and commits on the branch.</li>
+      <li><strong>Keep the previous index during a rebuild.</strong> When a model, search mode or schema change requires a replacement, the one-shot <code>oce index</code> command builds it separately. A failed replacement leaves the previous index available with its original settings. Allow space for both indexes during the rebuild.</li>
+      <li><strong>Diagnose setup issues offline.</strong> Run <code>oce doctor</code> to check the runtime, SQLite, Git, local index and provider and MCP settings. Use <code>oce doctor --json</code> for scripts.</li>
+    </ul>
+    <h3>VS Code extension</h3>
+    <ul>
+      <li><strong>Keep searching during a rebuild.</strong> When another process is replacing the index, the extension can use a separate keyword index while it waits. This also handles Windows, where the database can change in place while the extension has it open.</li>
+    </ul>
+
     <h2 id="v0-9-1">0.9.1 <span class="tagline">the first run works</span> <span class="date">2026-12-25</span></h2>
     <p><strong>Security</strong></p>
     <ul>
@@ -406,7 +418,7 @@
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.9.1<br>No telemetry. The index stays on your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.10.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">
