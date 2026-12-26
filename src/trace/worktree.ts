@@ -22,6 +22,14 @@ import * as path from "path";
 import { promisify } from "util";
 
 const run = promisify(execFile);
+const storeIgnore = ".open-context/.gitignore";
+
+function pristineIgnore(cwd: string, contents = GITIGNORE): boolean {
+  const file = path.join(cwd, storeIgnore);
+  if (!fs.existsSync(file) || !fs.lstatSync(path.dirname(file)).isDirectory()) return false;
+  const stat = fs.lstatSync(file);
+  return stat.isFile() && stat.nlink === 1 && fs.readFileSync(file, "utf8") === contents;
+}
 
 export interface Worktree {
   /** Absolute path of the checkout. */
@@ -141,7 +149,18 @@ export class WorktreeManager {
    * not looked at yet.
    */
   async remove(target: string, opts: { force?: boolean; deleteBranch?: string } = {}): Promise<WorktreeResult> {
+    const file = path.join(target, storeIgnore);
+    let adjusted = false;
     try {
+      // Git checks for untracked files itself. Let only the untracked,
+      // generated file ignore itself during removal. Keep Git's check for
+      // late edits, including shared config and policy in the same folder.
+      if (!opts.force && fs.existsSync(file) &&
+          (await this.exec(["status", "--porcelain", "-uall"], target)).stdout.trim() === "?? " + storeIgnore &&
+          pristineIgnore(target)) {
+        fs.appendFileSync(file, "/.gitignore\n");
+        adjusted = true;
+      }
       await this.exec(["worktree", "remove", ...(opts.force ? ["--force"] : []), target], this.opts.repoRoot);
       if (opts.deleteBranch) {
         // Best-effort: an unmerged branch is worth keeping, not worth failing on.
@@ -149,6 +168,9 @@ export class WorktreeManager {
       }
       return { ok: true };
     } catch (err: any) {
+      if (adjusted && pristineIgnore(target, GITIGNORE + "/.gitignore\n")) {
+        fs.truncateSync(file, Buffer.byteLength(GITIGNORE));
+      }
       return { ok: false, error: cleanGitError(err) };
     }
   }
@@ -161,8 +183,9 @@ export class WorktreeManager {
   /** Files changed in a worktree, for a "what did this session do" summary. */
   async changedFiles(worktreePath: string): Promise<string[]> {
     try {
-      const { stdout } = await this.exec(["status", "--porcelain"], worktreePath);
+      const { stdout } = await this.exec(["status", "--porcelain", "-uall"], worktreePath);
       return stdout.split("\n")
+        .filter(l => l !== "?? " + storeIgnore || !pristineIgnore(worktreePath))
         .map(l => l.slice(3).trim())
         .filter(Boolean);
     } catch {
@@ -199,9 +222,8 @@ export class WorktreeManager {
   // A first run writes the same untracked ignore file in both checkouts.
   // Landing that generated file would overwrite its twin in the target.
   private async addArgs(cwd: string): Promise<string[]> {
-    const name = ".open-context/.gitignore";
-    const file = path.join(cwd, name);
-    if (fs.existsSync(file) && fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === GITIGNORE &&
+    const name = storeIgnore;
+    if (pristineIgnore(cwd) &&
         !(await this.exec(["ls-files", "--", name], cwd)).stdout &&
         !(await this.exec(["ls-tree", "HEAD", "--", name], cwd)).stdout) {
       return ["add", "-A", "--", ":(exclude,top)" + name];
