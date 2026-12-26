@@ -114,7 +114,7 @@
     "cmdk": "^1.1.1",
     "esbuild": "^0.28.2",
     "lucide-react": "^0.577.0",
-    "monaco-editor": "^0.55.1",
+    "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
