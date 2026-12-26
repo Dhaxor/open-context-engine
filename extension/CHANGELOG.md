@@ -1,5 +1,9 @@
 # Change Log
 
+## 0.10.0 — verify changes before merging
+
+- **Keep searching during a rebuild.** When another process is replacing the index, the extension can use a separate keyword index while it waits. This also handles Windows, where the database can change in place while the extension has it open.
+
 ## 0.9.1 — the first run works
 
 - **Security: an address from a folder no longer gets your key.**
