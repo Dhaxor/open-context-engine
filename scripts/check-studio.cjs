@@ -11,8 +11,9 @@ async function checkStudio() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studio-check-"));
   const cwd = path.join(root, "sample-project");
   fs.mkdirSync(cwd);
-  const second = path.join(root,"second-project");
-  fs.mkdirSync(second);
+  // Same basename and same session label must still yield independent checkouts.
+  const second = path.join(root, "other", "sample-project");
+  fs.mkdirSync(second, { recursive: true });
   fs.writeFileSync(path.join(second,"second.js"),"module.exports = 0;\n");
   const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root, HOME: root, USERPROFILE: root };
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
@@ -41,14 +42,22 @@ async function checkStudio() {
   });
   let browser, server;
   try {
-    git("init", "-q");
-    git("symbolic-ref", "HEAD", "refs/heads/main");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.invalid");
     fs.writeFileSync(path.join(cwd, "index.js"), "module.exports = 1;\n");
     fs.writeFileSync(path.join(cwd,"index.test.js"),"const value = require('./index.js');\n");
-    git("add", ".");
-    git("commit", "-qm", "init");
+    for (const repo of [cwd, second]) {
+      git("-C", repo, "init", "-q");
+      git("-C", repo, "symbolic-ref", "HEAD", "refs/heads/main");
+      git("-C", repo, "config", "user.name", "Test");
+      git("-C", repo, "config", "user.email", "test@example.invalid");
+      git("-C", repo, "add", ".");
+      git("-C", repo, "commit", "-qm", "init");
+    }
+    const checkout = repo => {
+      const entries = git("-C", repo, "worktree", "list", "--porcelain").split("\n")
+        .filter(l => l.startsWith("worktree "));
+      assert.equal(entries.length, 2, "Expected an isolated checkout for " + repo);
+      return entries[1].slice(9);
+    };
     model.listen(0, "127.0.0.1");
     await once(model, "listening");
     env.OLLAMA_BASE_URL = "http://127.0.0.1:" + model.address().port;
@@ -83,10 +92,14 @@ async function checkStudio() {
     await page.getByLabel("Project", { exact: true }).waitFor();
     await shot("desktop");
     await page.getByLabel("Project", { exact: true }).selectOption("1");
-    await page.getByText("Work in second-project").waitFor();
+    await page.locator(".taskname").getByText("main").waitFor();
     await button(/^Files$/).click();
     await button(/second.js/).first().waitFor();
     assert.equal(await page.locator(".wb-file").count(),1);
+    page.once("dialog", d => d.accept("Fix parser"));
+    await button("New parallel session").click();
+    await page.locator(".taskname").getByText("Fix parser").waitFor();
+    const secondBranch = checkout(second);
     await page.getByLabel("Project", { exact: true }).selectOption("0");
     await page.getByText("Work in sample-project").waitFor();
     await button(/^Files$/).click();
@@ -122,7 +135,9 @@ async function checkStudio() {
     page.once("dialog", d => d.accept("Fix parser"));
     await button("New parallel session").click();
     await page.locator(".taskname").getByText("Fix parser").waitFor();
-    const branch = git("worktree", "list", "--porcelain").split("\n").filter(l => l.startsWith("worktree "))[1].slice(9);
+    const branch = checkout(cwd);
+    assert.notEqual(branch, secondBranch);
+    assert.equal(fs.readFileSync(path.join(secondBranch, "second.js"), "utf8"), "module.exports = 0;\n");
     assert.equal(await page.getByLabel("Message").inputValue(), "");
     const file = path.join(branch, "index.js");
     await page.getByLabel("Message").fill("Update the parser export");

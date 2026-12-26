@@ -1,6 +1,6 @@
 /** Identical project, task and approval boundaries in Studio and Electron. */
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import * as pathMod from "node:path";
 import { realpathSync } from "node:fs";
 import { WorktreeManager } from "../trace/worktree";
@@ -11,8 +11,13 @@ import { buildSession, type BuildSessionInput } from "./session";
 export async function openStudioProject({ opts: projectOpts, diag, resolveConfig, fatal }:
   Omit<BuildSessionInput, "interactive" | "traced">) {
   const workspace = realpathSync(projectOpts.workspace);
-  const data = pathMod.join(homedir(), ".open-context", "studio", createHash("sha256").update(workspace).digest("hex"));
-  const worktrees = new WorktreeManager({ repoRoot: workspace });
+  const projectId = createHash("sha256").update(workspace).digest("hex");
+  const data = pathMod.join(homedir(), ".open-context", "studio", projectId);
+  // Distinct clones can share both a directory name and a task title.
+  const worktrees = new WorktreeManager({
+    repoRoot: workspace,
+    baseDir: pathMod.join(tmpdir(), "oce-worktrees", projectId.slice(0, 24)),
+  });
   const parallel = projectOpts.parallel !== false && await worktrees.isRepo();
   const mainBranch = parallel ? (await worktrees.list()).find(w => w.main)?.branch : undefined;
 
