@@ -97,6 +97,22 @@ jobs:
           node -p "'better-sqlite3 ' + require('better-sqlite3/package.json').version"
       - run: npx vitest run
 
+  studio-browser:
+    name: Studio agent and verified landing
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+      - run: npm ci
+      - name: Exercise the built workspace in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/check-studio.cjs
+
   extension-types:
     name: Extension typecheck
     runs-on: ubuntu-22.04

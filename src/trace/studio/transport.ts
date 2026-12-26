@@ -31,7 +31,8 @@ export interface TraceTransport {
   sessions(): Promise<{ sessions: any[]; parallel: boolean }>;
   createSession(title: string): Promise<any>;
   reviewSession(id: string): Promise<any>;
-  landSession(id: string): Promise<any>;
+  verifySession?(id: string, revision: string): Promise<any>;
+  landSession(id: string, revision?: string): Promise<any>;
   closeSession(id: string, discardChanges?: boolean): Promise<any>;
 
   files(query: string): Promise<string[]>;

@@ -34,11 +34,15 @@ function Studio({ options }: { options: StudioOptions }) {
   const host = React.useMemo<StudioHost>(() => ({ ...browserHost, ...options.host }), [options.host]);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [railOpen, setRailOpen] = React.useState(false);
+  const [parallel, setParallel] = React.useState(false);
   const [sessions, setSessions] = React.useState<SessionSummary[]>([]);
   /** Which session THIS client is looking at, which is not the same as the
    *  server's active session — another window may be viewing a different one. */
   const [viewedId, setViewedId] = React.useState<string | null>(null);
   const [reviewing, setReviewing] = React.useState<{ id: string; title: string; review: SessionReview | null } | null>(null);
+  const [checking, setChecking] = React.useState(false);
+  const [reviewError, setReviewError] = React.useState("");
+  const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [landing, setLanding] = React.useState(false);
 
   const client = React.useMemo<TraceTransport>(() => {
@@ -65,7 +69,11 @@ function Studio({ options }: { options: StudioOptions }) {
   // events, not the roster. Polling is the honest mechanism, and it only runs
   // while there is more than one session to watch.
   const refreshSessions = React.useCallback(async () => {
-    try { setSessions((await client.sessions()).sessions); } catch { /* offline */ }
+    try {
+      const list = await client.sessions();
+      setParallel(list.parallel);
+      setSessions(list.sessions);
+    } catch { /* offline */ }
   }, [client]);
 
   React.useEffect(() => {
@@ -102,7 +110,19 @@ function Studio({ options }: { options: StudioOptions }) {
     [sessions, viewedId],
   );
 
+  const current = viewedSessions.find(s => s.active);
+  const currentId = current?.id ?? viewedId ?? state.meta?.id;
+  const draftId = currentId ?? "initial";
+  const draft = drafts[draftId] ?? "";
+  const edit = (text: string) => setDrafts(old => ({ ...old, [draftId]: text }));
+  const insert = (text: string) => {
+    edit(draft ? draft + "\n" + text : text);
+    setRailOpen(false);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+  };
+
   const openReview = React.useCallback(async (id: string) => {
+    setReviewError("");
     setReviewing({ id, title: sessions.find(s => s.id === id)?.title ?? "session", review: null });
     try {
       const review = await client.reviewSession(id);
@@ -112,17 +132,31 @@ function Studio({ options }: { options: StudioOptions }) {
     }
   }, [client, sessions]);
 
+  const verify = async () => {
+    const revision = reviewing?.review?.revision;
+    if (!reviewing || !revision || !client.verifySession) return;
+    setChecking(true);
+    setReviewError("");
+    try {
+      const verification = await client.verifySession(reviewing.id, revision);
+      setReviewing(r => r?.review?.revision === revision && r?.id === reviewing.id
+        ? { ...r, review: { ...r.review!, verification } } : r);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : "Verification failed.");
+    } finally { setChecking(false); }
+  };
+
   const landSession = React.useCallback(async () => {
     if (!reviewing) return;
     setLanding(true);
     try {
-      await client.landSession(reviewing.id);
+      await client.landSession(reviewing.id, reviewing.review?.revision);
       setReviewing(null);
       // The landed session is gone; fall back to whatever the server now
       // considers active rather than streaming from a closed one.
       if (viewedId === reviewing.id) { dispatch({ type: "switch-session" }); setViewedId(null); client.switchTo(null); }
       await refreshSessions();
-    } catch { /* the error arrives as a notice */ } finally {
+    } catch (err) { setReviewError(err instanceof Error ? err.message : "Landing failed."); } finally {
       setLanding(false);
     }
   }, [client, refreshSessions, reviewing, viewedId]);
@@ -136,9 +170,16 @@ function Studio({ options }: { options: StudioOptions }) {
       ? `Close "${target?.title}"? Its ${changed} changed file${changed === 1 ? "" : "s"} stay in the worktree.`
       : `Close "${target?.title}"?`;
     if (!await host.confirm(message)) return;
-    try { await client.closeSession(id); } catch { /* surfaced as a notice */ }
+    try {
+      await client.closeSession(id);
+      if (viewedId === id) {
+        dispatch({ type: "switch-session" });
+        setViewedId(null);
+        client.switchTo(null);
+      }
+    } catch { /* surfaced as a notice */ }
     await refreshSessions();
-  }, [client, host, refreshSessions, sessions]);
+  }, [client, host, refreshSessions, sessions, viewedId]);
 
   const rewind = React.useCallback((hash: string) => {
     const target = state.checkpoints.find(c => c.hash === hash);
@@ -170,12 +211,12 @@ function Studio({ options }: { options: StudioOptions }) {
       run: () => void client.setMode(mode),
     })),
     { id: "rail", label: "Toggle the evidence rail", run: () => setRailOpen(o => !o) },
-    { id: "new-parallel", label: "New parallel session", keywords: "worktree branch fork", run: () => void createSession() },
-    ...(viewedId ? [{
+    ...(parallel ? [{ id: "new-parallel", label: "New parallel session", keywords: "worktree branch fork", run: () => void createSession() }] : []),
+    ...(parallel && currentId ? [{
       id: "review",
       label: "Review this session's changes",
       keywords: "diff merge land worktree",
-      run: () => void openReview(viewedId),
+      run: () => void openReview(currentId),
     }] : []),
     ...viewedSessions.filter(s => !s.active).map(s => ({
       id: `switch-${s.id}`,
@@ -183,7 +224,7 @@ function Studio({ options }: { options: StudioOptions }) {
       keywords: `session ${s.branch ?? ""}`,
       run: () => selectSession(s.id),
     })),
-  ], [client, createSession, host, openReview, selectSession, viewedId, viewedSessions]);
+  ], [client, createSession, host, parallel, openReview, selectSession, currentId, viewedSessions]);
 
   /**
    * One entry point for everything typed into the composer.
@@ -210,7 +251,7 @@ function Studio({ options }: { options: StudioOptions }) {
         if (name === "rail") { setRailOpen(o => !o); return; }
         if (name === "sessions") { void refreshSessions(); setPaletteOpen(true); return; }
         if (name === "review" || name === "land") {
-          if (viewedId) void openReview(viewedId);
+          if (currentId) void openReview(currentId);
           else dispatch({ type: "local-error", message: "Switch to a parallel session first." });
           return;
         }
@@ -236,7 +277,7 @@ function Studio({ options }: { options: StudioOptions }) {
         dispatch({ type: "local-error", message: `Unknown command /${name}` });
       }
     }
-  }, [client, createSession, closeSession, cycleMode, refreshSessions, rewind, state.checkpoints, viewedId]);
+  }, [client, createSession, closeSession, cycleMode, refreshSessions, rewind, currentId, openReview, state.checkpoints, viewedId]);
 
   // Desktop menu and deep-link actions arrive as ordinary DOM events (see
   // desktop/preload.js). In a browser they simply never fire, so Studio needs
@@ -262,6 +303,7 @@ function Studio({ options }: { options: StudioOptions }) {
   // y/a/n never steal a keystroke from the composer.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       const typing = e.target instanceof HTMLElement
         && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
 
@@ -290,22 +332,35 @@ function Studio({ options }: { options: StudioOptions }) {
   return (
     <div className="shell">
       <Spine checkpoints={state.checkpoints} currentTurn={currentTurn} onRewind={rewind}>
-        <SessionSwitcher
+        {parallel && <SessionSwitcher
           sessions={viewedSessions}
           onSelect={selectSession}
           onCreate={() => void createSession()}
           onClose={id => void closeSession(id)}
-        />
+        />}
       </Spine>
 
       <div className="main">
+        <header className="taskbar">
+          <strong className="brand"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18M3 12h12M3 18h6" fill="none" stroke="currentColor" strokeWidth="3"/>
+          </svg>Trace</strong>
+          <span className="taskname" title={state.meta?.workspace}>{current?.title ?? state.meta?.title ?? "Workspace"}</span>
+          <button className="btn" type="button" onClick={() => setPaletteOpen(true)} aria-label="Commands">⌘ K</button>
+          {parallel && <button className="btn" type="button" disabled={!currentId || running} onClick={() => currentId && void openReview(currentId)}>
+            Review{current?.changedFiles ? " · " + current.changedFiles : ""}
+          </button>}
+        </header>
         {!state.connected && <div className="reconnecting">Reconnecting — the session is intact and will resume where it left off.</div>}
         <Transcript
+          onDraft={insert}
           state={state}
           onCite={cite}
           onApprove={(id, decision) => void client.approve(id, decision).catch(() => {})}
         />
         <Composer
+          key={draftId}
+          value={draft} setValue={edit}
           running={running}
           disabled={running}
           onSubmit={submitComposer}
@@ -319,6 +374,9 @@ function Studio({ options }: { options: StudioOptions }) {
         context={state.context}
         entries={railEntries(state)}
         plan={state.plan}
+        onEditPlan={() => insert("Follow this revised plan and update progress as you go:\n" +
+          state.plan.map(s => "- [" + (s.status === "completed" ? "x" : " ") + "] " + s.step).join("\n"))}
+        onDismiss={() => setRailOpen(false)}
         onContext={(action, id) => void client.context(action, id).catch(() => {})}
         onCite={cite}
       />
@@ -334,6 +392,10 @@ function Studio({ options }: { options: StudioOptions }) {
           title={reviewing.title}
           review={reviewing.review}
           busy={landing}
+          checking={checking}
+          error={reviewError}
+          onRefresh={() => void openReview(reviewing.id)}
+          onVerify={() => void verify()}
           onLand={() => void landSession()}
           onClose={() => setReviewing(null)}
         />

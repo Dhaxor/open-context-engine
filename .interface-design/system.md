@@ -150,3 +150,42 @@ what the panel is *for*, not that it is empty.
   conversations into one transcript.
 - A sub-agent's work never touches the context ledger. The child works in its
   own window, and counting it would make the rail lie about the main thread's.
+
+## Studio workspace and review
+
+Design for the developer who returns to an agent mid-task. Keep the active
+branch visible, the draft recoverable and the evidence for landing beside the
+diff. Use the shared Plex scale and surface tokens above. Keep 8px as the
+rhythm, with 4px half steps for tight controls.
+
+- **Workspace header** — align `.taskbar` and `.rail-title` on a 56px minimum
+  row with 8px by 16px padding and a single bottom hairline. Use 16px/600 for
+  identity, 12px Mono for the session name. Truncate the name first so Review
+  stays reachable.
+- **First task** — center a 520px maximum column. The 28px heading leads into
+  52px minimum action rows separated by hairlines. Use `--lift` on hover
+  and `--prompt` on press. Keep task starters editable before sending.
+- **Composer** — 12px inset, 14px corners, `--edge-hi` at rest and `--prompt`
+  on focus within. Keep separate in-memory drafts by session until page reload.
+  Revise in composer brings a plan back for editing without sending a turn.
+  Taskbar, rail, composer and review buttons use a 40px minimum height.
+- **Evidence** — show source or pinned/excluded state with the token count
+  in 11px Mono using `--ink2`. Cap the plan at 24vh and scroll it locally
+  so a long plan leaves room to inspect the supporting chunks.
+- **Review** — use a native modal dialog. Keep the title and file totals
+  above the checks, the diff on `--void` and the landing consequence beside
+  the action. Cap the panel at 90dvh and checks at 36dvh. Reveal the diff
+  in 600-line increments. Leave the primary checkout review-only.
+- **Verification** — announce status in a polite live region. Show the commands
+  before execution. Pair each result symbol with its command and duration in a
+  12px Mono summary, with wrapped output inside native details. Distinguish
+  Git-only checks from project tests. Keep failure, changed files and a stale
+  target actionable through refresh and rerun. Enable landing only for a
+  passing result on the current snapshot of a landable session.
+- **Narrow screens** — at 800px and below, reserve 48px for connection status
+  and controls. At 600px and below, use 8px panel padding, 4px gaps and a 22px
+  starter heading. Wrap review actions and long output before hiding text.
+
+Exercise the built workspace with `node scripts/check-studio.cjs` in Chromium.
+Check both desktop and narrow layouts, failed checks, correction, landing
+and draft isolation across sessions.

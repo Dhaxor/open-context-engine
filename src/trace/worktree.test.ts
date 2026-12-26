@@ -269,3 +269,79 @@ describe("WorktreeManager", () => {
     expect(list[1]).toMatchObject({ path: path.resolve("/tmp/wt-detached"), branch: undefined, main: false });
   });
 });
+
+describe("verified worktrees", () => {
+  it("reviews untracked content and committed edits without touching staging, then rejects drift", async () => {
+    if (!gitAvailable) return;
+    const root = await repo();
+    const wt = manager(root);
+    const { worktree } = await wt.create("trace/checked");
+    const cwd = worktree!.path;
+    fs.writeFileSync(path.join(cwd, "a.ts"), "export const a = 3;\n");
+    await run("git", ["commit", "-am", "already committed"], { cwd });
+    fs.writeFileSync(path.join(cwd, "new file.ts"), "export const ready = true;\n");
+    const review = await wt.inspectChanges(cwd, false);
+    expect(review.diff).toContain("+export const ready");
+    expect(review.diff).toContain("+export const a = 3");
+    expect(review.untracked).toEqual(["new file.ts"]);
+    expect((await run("git", ["diff", "--cached"], { cwd })).stdout).toBe("");
+    const input = { worktreePath: cwd, branch: worktree!.branch!, target: "main", message: "test", revision: review.revision };
+    fs.writeFileSync(path.join(cwd, "new file.ts"), "different");
+    expect(await wt.land(input)).toMatchObject({ ok: false });
+    expect(fs.existsSync(path.join(root, "new file.ts"))).toBe(false);
+    const next = await wt.inspectChanges(cwd, false);
+    expect(await wt.land({ ...input, revision: next.revision })).toMatchObject({ ok: true });
+    expect(fs.readFileSync(path.join(root, "new file.ts"), "utf8")).toBe("different");
+  });
+
+  it("gates landing on real exit codes and invalidates verification after an edit", async () => {
+    if (!gitAvailable) return;
+    const { SessionRegistry } = await import("./registry");
+    const root = await repo();
+    const wt = manager(root);
+    const commands = ["node -e \"console.log('exit: 0');process.exit(2)\""];
+    const handle = { session: { isRunning: () => false } as any, close: async () => {} };
+    const registry = new SessionRegistry({ worktrees: wt, verification: { commands }, build: async () => handle });
+    registry.adopt("primary", handle, { workspace: root, title: "main", branch: "main" });
+    const { id, workspace } = await registry.create("feature");
+    fs.writeFileSync(path.join(workspace, "new.txt"), "ok\n");
+    const { revision } = await wt.inspectChanges(workspace, false);
+    expect((await registry.land(id, { revision })).ok).toBe(false);
+    expect(await registry.verify(id, revision)).toMatchObject({ passed: false });
+    expect((await registry.land(id, { revision })).ok).toBe(false);
+    commands[0] = "node --version";
+    expect(await registry.verify(id, revision)).toMatchObject({ passed: true });
+    fs.writeFileSync(path.join(workspace, "new.txt"), "changed\n");
+    expect((await registry.land(id, { revision })).ok).toBe(false);
+    expect(await registry.verify(id, revision)).toHaveProperty("error");
+    expect(await registry.review(id)).toMatchObject({ verification: undefined });
+  });
+
+  it("fails when a check modifies the tree or shell policy forbids it", async () => {
+    if (!gitAvailable) return;
+    const { verifyChanges } = await import("./verification");
+    const root = await repo();
+    const wt = manager(root);
+    const { revision } = await wt.snapshot(root, true);
+    const commands = ["node -e \"require('fs').writeFileSync('generated','x')\""];
+    const blocked = await verifyChanges(wt, root, true, revision, { commands, policy: { agent: { shell: { enabled: false } } } as any });
+    expect(blocked).toMatchObject({ passed: false, stale: false });
+    expect(await verifyChanges(wt, root, true, revision, { commands })).toMatchObject({ passed: false, stale: true });
+  });
+});
+
+it("requires a fresh review when the merge target advances", async () => {
+  if (!gitAvailable) return;
+  const root = await repo();
+  const wt = manager(root);
+  const { worktree } = await wt.create("trace/late-target");
+  const cwd = worktree!.path;
+  fs.writeFileSync(path.join(cwd, "child.ts"), "export const b = 2;\n");
+  const { revision } = await wt.inspectChanges(cwd, false);
+  await run("git", ["commit", "--allow-empty", "-m", "advance main"], { cwd: root });
+  const result = await wt.land({ worktreePath: cwd, branch: worktree!.branch!, target: "main", message: "land", revision });
+  expect(result.ok).toBe(false);
+  expect(await wt.inspectChanges(cwd, false)).toMatchObject({ behind: true, canLand: false });
+  expect(fs.existsSync(path.join(root, "child.ts"))).toBe(false);
+  expect(fs.existsSync(path.join(cwd, "child.ts"))).toBe(true);
+});

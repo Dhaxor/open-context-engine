@@ -83,8 +83,8 @@ function firstLine(err: unknown): string {
  * untouched and use a keyword index next to it. `keep`: do that whenever opening
  * the index would clear it, also when nothing is in it yet.
  */
-export async function openIndex(config: OpenContextConfig, keep = false): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
-    if (!keep || await opensUnchanged(config)) {
+export async function openIndex(config: OpenContextConfig, keep = false, waitingForReplacement = false): Promise<{ ctx: OpenContext; kept?: KeptIndex }> {
+    if (!waitingForReplacement && (!keep || await opensUnchanged(config))) {
         try {
             return { ctx: await OpenContext.create(config) };
         } catch (err) {

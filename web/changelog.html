@@ -81,7 +81,7 @@
 
   <section class="doc">
     <!-- changelog:start -->
-    <h2 id="v0-9-1">0.9.1 <span class="tagline">the first run works</span> <span class="date">2026-12-24</span></h2>
+    <h2 id="v0-9-1">0.9.1 <span class="tagline">the first run works</span> <span class="date">2026-12-25</span></h2>
     <p><strong>Security</strong></p>
     <ul>
       <li><strong>A cloned repository could take your API key.</strong> In 0.9.0 and earlier, a project's <code>.open-context/config.json</code> could name its own server address, and <code>oce</code> sent it the key from your environment, the conversation and your code. An address that is not the provider's own now needs your permission, once: <code>trustedBaseUrls</code> in <code>~/.open-context/config.json</code>, or <code>OCE_TRUSTED_BASE_URLS</code> in CI. If your team commits a proxy address, each person has to allow it. If you ran the agent in a repository you do not trust, replace the key.</li>

@@ -54,7 +54,7 @@ export function SessionSwitcher({ sessions, onSelect, onCreate, onClose }: {
   if (sessions.length <= 1) {
     return (
       <div className="sessions">
-        <button type="button" className="session-add" title="New parallel session" aria-label="New parallel session" onClick={onCreate}>＋</button>
+        <button type="button" className="session-add" title="New parallel session" aria-label="New parallel session" onClick={onCreate}>+</button>
         <span className="sessions-rule" />
       </div>
     );
@@ -78,7 +78,7 @@ export function SessionSwitcher({ sessions, onSelect, onCreate, onClose }: {
           {s.changedFiles > 0 && <span className="session-count">{s.changedFiles}</span>}
         </button>
       ))}
-      <button type="button" className="session-add" title="New parallel session" aria-label="New parallel session" onClick={onCreate}>＋</button>
+      <button type="button" className="session-add" title="New parallel session" aria-label="New parallel session" onClick={onCreate}>+</button>
       <span className="sessions-rule" />
     </div>
   );
@@ -130,7 +130,8 @@ export function Spine({ checkpoints, currentTurn, onRewind, children }: {
 
 // ─── transcript ──────────────────────────────────────────────────────────────
 
-export function Transcript({ state, onCite, onApprove }: {
+export function Transcript({ state, onCite, onApprove, onDraft }: {
+  onDraft: (text: string) => void;
   state: ViewState;
   onCite: (path: string, line: number) => void;
   onApprove: (id: string, decision: "allow" | "always" | "deny") => void;
@@ -158,7 +159,7 @@ export function Transcript({ state, onCite, onApprove }: {
 
   return (
     <div className="transcript" ref={scrollRef}>
-      {state.turns.length === 0 && <EmptyTranscript meta={state.meta} />}
+      {state.turns.length === 0 && <EmptyTranscript meta={state.meta} onDraft={onDraft} />}
       {state.turns.map(turn => (
         <TurnView key={turn.turn} turn={turn} onCite={onCite} />
       ))}
@@ -174,16 +175,24 @@ export function Transcript({ state, onCite, onApprove }: {
   );
 }
 
-function EmptyTranscript({ meta }: { meta: SessionMeta | null }) {
+const STARTERS = [
+  ["Map the architecture", "Trace the entry points and key dependencies in this repository. Cite files and line numbers."],
+  ["Plan a change", "Propose a step-by-step plan with affected files and tests. Wait for my approval before editing. Goal: "],
+  ["Investigate a failure", "Find the root cause of this failure and the smallest test that reproduces it: "],
+];
+
+function EmptyTranscript({ meta, onDraft }: { meta: SessionMeta | null; onDraft: (text: string) => void }) {
   return (
-    <div className="turn">
-      <p className="answer" style={{ color: "var(--ink3)" }}>
-        Ask anything about {meta ? basename(meta.workspace) : "this workspace"}.
-        Every retrieval shows its ranked evidence on the right — you can see what
-        the model saw, and drop what it should not have.
-      </p>
-      <p className="empty">⌘K for commands · @ to reference a file · Enter to send</p>
-    </div>
+    <section className="start">
+      <div className="mono">{meta?.branch ?? "Local workspace"} · {meta?.indexedChunks?.toLocaleString() ?? 0} chunks</div>
+      <h1>Work in {meta ? basename(meta.workspace) : "this workspace"}</h1>
+      <p>{meta?.indexedChunks ? "Start with a question or draft a task below." : "No indexed context yet. Run oce index for code search."}</p>
+      {STARTERS.map(([label, text], i) => (
+        <button type="button" key={label} onClick={() => onDraft(text)}>
+          <span className="mono">0{i + 1}</span>{label}<span aria-hidden="true">↗</span>
+        </button>
+      ))}
+    </section>
   );
 }
 
@@ -408,7 +417,9 @@ export function ApprovalCard({ approval, onApprove }: {
 
 // ─── evidence rail ───────────────────────────────────────────────────────────
 
-export function EvidenceRail({ open, context, entries, plan, onContext, onCite }: {
+export function EvidenceRail({ open, context, entries, plan, onContext, onCite, onEditPlan, onDismiss }: {
+  onEditPlan?: () => void;
+  onDismiss?: () => void;
   /** Narrow viewports collapse the rail; this opens it as an overlay. */
   open?: boolean;
   context: ContextSnapshot | null;
@@ -424,10 +435,13 @@ export function EvidenceRail({ open, context, entries, plan, onContext, onCite }
 
   return (
     <aside className="rail" data-open={open ? "true" : "false"} aria-label="Context">
+      <header className="rail-title">Evidence
+        {onDismiss && <button type="button" className="btn rail-toggle" onClick={onDismiss}>Close</button>}
+      </header>
       <div className="rail-section">
         <div className="label">
           <span>context</span>
-          <span className="num">{percent}% of {tokens(context?.windowTokens ?? 0)}</span>
+          <span className="num">{context ? percent + "% of " + tokens(context.windowTokens) : "Awaiting first turn"}</span>
         </div>
         <div
           className="budget"
@@ -452,7 +466,9 @@ export function EvidenceRail({ open, context, entries, plan, onContext, onCite }
 
       {plan.length > 0 && (
         <div className="rail-section">
-          <div className="label"><span>plan</span></div>
+          <div className="label"><span>Plan · {plan.filter(s => s.status === "completed").length}/{plan.length}</span>
+            {onEditPlan && <button className="btn" type="button" onClick={onEditPlan}>Revise in composer</button>}
+          </div>
           <div className="plan">
             {plan.map((step, i) => (
               <div key={i} className="plan-step" data-status={step.status}>
@@ -473,8 +489,7 @@ export function EvidenceRail({ open, context, entries, plan, onContext, onCite }
         </div>
         {entries.length === 0 && (
           <p className="empty">
-            Retrieved code appears here with its fusion score, ranked. Pin what
-            matters; evict what does not.
+            Search results appear here in ranked order. Pin a source to keep it across turns.
           </p>
         )}
         {entries.map(entry => (
@@ -483,7 +498,7 @@ export function EvidenceRail({ open, context, entries, plan, onContext, onCite }
       </div>
 
       <div className="rail-section" style={{ borderBottom: 0, borderTop: "1px solid var(--edge)" }}>
-        <div className="legend"><span>◆ pinned · ✕ evict · click to open</span></div>
+        <div className="legend"><span>◆ pinned · ✕ evict · select to cite</span></div>
       </div>
     </aside>
   );
@@ -536,6 +551,7 @@ function ChunkRow({ entry, onContext, onCite }: {
           </button>
         </span>
       </div>
+      <div className="provenance mono">{entry.evicted ? "Excluded" : entry.pinned ? "Pinned" : entry.via ?? entry.bucket} · {tokens(entry.tokens)} tokens</div>
       {entry.edges?.length ? (
         <div className="edge-chip" title="Why this chunk was pulled in">
           {edgeLabel(entry.edges[0])}
@@ -547,7 +563,9 @@ function ChunkRow({ entry, onContext, onCite }: {
 
 // ─── composer + status ───────────────────────────────────────────────────────
 
-export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFiles }: {
+export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFiles, value, setValue }: {
+  value: string;
+  setValue: (value: string) => void;
   disabled: boolean;
   running: boolean;
   onSubmit: (text: string) => void;
@@ -555,7 +573,6 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
   /** Ranked indexed paths for the `@` menu. */
   onLookupFiles: (query: string) => Promise<string[]>;
 }) {
-  const [value, setValue] = React.useState("");
   const [caret, setCaret] = React.useState(0);
   const [options, setOptions] = React.useState<{ value: string; hint?: string }[]>([]);
   const [highlight, setHighlight] = React.useState(0);
@@ -718,6 +735,15 @@ export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
 }
 
 export interface SessionReview {
+  revision?: string;
+  commands?: string[];
+  canLand?: boolean;
+  behind?: boolean;
+  verification?: {
+    checks: { name: string; passed: boolean; output: string; duration: number }[];
+    passed: boolean;
+    stale: boolean;
+  };
   files: string[];
   untracked: string[];
   diff: string;
@@ -732,7 +758,11 @@ export interface SessionReview {
  * read-only on purpose — landing is one decision about the whole session, and
  * a per-hunk staging UI here would duplicate what git already does better.
  */
-export function ReviewPanel({ title, review, busy, onLand, onClose }: {
+export function ReviewPanel({ title, review, busy, onLand, onClose, checking, onVerify, onRefresh, error }: {
+  checking: boolean;
+  onVerify: () => void;
+  onRefresh: () => void;
+  error: string;
   title: string;
   review: SessionReview | null;
   busy: boolean;
@@ -740,7 +770,11 @@ export function ReviewPanel({ title, review, busy, onLand, onClose }: {
   onClose: () => void;
 }) {
   const dialogRef = React.useRef<HTMLDialogElement>(null);
-  const lines = React.useMemo(() => (review ? parseDiff(review.diff, 600) : []), [review]);
+  const [limit, setLimit] = React.useState(600);
+  const lines = React.useMemo(() => (review ? parseDiff(review.diff, limit) : []), [review, limit]);
+  const result = review?.verification;
+  const locked = checking || busy;
+  const dismiss = () => { if (!locked) onClose(); };
 
   React.useEffect(() => {
     const dialog = dialogRef.current;
@@ -750,7 +784,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose }: {
   const empty = review && !review.files.length && !review.untracked.length;
 
   return (
-    <dialog ref={dialogRef} className="review-backdrop" onClose={onClose} onClick={e => { if (e.target === dialogRef.current) onClose(); }}>
+    <dialog ref={dialogRef} className="review-backdrop" onCancel={e => { if (locked) e.preventDefault(); }} onClose={onClose} onClick={e => { if (e.target === dialogRef.current) dismiss(); }}>
       <section className="review" onClick={e => e.stopPropagation()} aria-label={`Review ${title}`}>
         <header className="review-head">
           <span className="review-title">{title}</span>
@@ -761,9 +795,25 @@ export function ReviewPanel({ title, review, busy, onLand, onClose }: {
               {" "}<span className="fail">−{review.stat.removed}</span>
             </span>
           )}
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>✕</button>
+          <button type="button" className="icon-btn" aria-label="Close" disabled={locked} onClick={dismiss}>✕</button>
         </header>
 
+        {review?.revision && <section className="checks" aria-label="Verification">
+          <div className="check-head">
+            <strong aria-live="polite">{checking ? "Checking…" : result?.stale ? "Changed during checks" :
+              result ? result.passed ? "Checks passed" : "Checks failed" : "Not checked"}</strong>
+            <button className="btn" disabled={locked} onClick={onRefresh}>Refresh</button>
+            <button className="btn" disabled={locked} onClick={onVerify}>Run checks</button>
+          </div>
+          {!result || checking ? <p className="mono">{["git diff --check", ...review.commands ?? []].join(" · ")}</p> :
+            result.checks.map((check, i) => <details key={i}>
+              <summary data-passed={check.passed}>{check.passed ? "✓" : "×"} {check.name} · {duration(check.duration)}</summary>
+              <pre>{check.output}</pre>
+            </details>)}
+          {!review.commands?.length && <p>Git checks only. Start Trace with --check "npm test" to require tests.</p>}
+          {review.behind && <p>Update this branch with the target branch before landing.</p>}
+          {error && <p role="alert">{error}</p>}
+        </section>}
         <div className="review-body">
           {!review && <p className="empty">Reading the worktree…</p>}
           {empty && <p className="empty">This session has not changed anything yet.</p>}
@@ -773,16 +823,18 @@ export function ReviewPanel({ title, review, busy, onLand, onClose }: {
             </p>
           ) : null}
           {lines.map((line, i) => <div key={i} className={line.kind}>{line.text || " "}</div>)}
+          {review && review.diff.split("\n").length > limit &&
+            <button type="button" className="btn" onClick={() => setLimit(n => n + 600)}>Show more lines</button>}
         </div>
 
         <footer className="review-foot">
           <span className="empty" style={{ padding: 0 }}>
-            Landing commits the work, merges the branch, and closes the session.
+            {review?.canLand === false ? "Review only" : "Landing commits all changes, merges the branch and closes the session."}
           </span>
-          <button type="button" className="btn" onClick={onClose}>Not yet</button>
-          <button type="button" className="btn" data-variant="primary" disabled={busy || !!empty} onClick={onLand}>
-            {busy ? "Landing…" : "Land it"}
-          </button>
+          <button type="button" className="btn" disabled={locked} onClick={dismiss}>Close</button>
+          {review && review.canLand !== false && <button type="button" className="btn" data-variant="primary" disabled={locked || !!empty || !!error || (!!review.revision && !result?.passed)} onClick={onLand}>
+            {busy ? "Landing…" : "Land changes"}
+          </button>}
         </footer>
       </section>
     </dialog>

@@ -453,3 +453,13 @@ describe("oce setup", () => {
     expect(fs.readFileSync(path.join(user, "config.json"), "utf8")).toBe(broken);
   });
 });
+
+it("doctor checks an unindexed workspace offline and leaves it untouched", async () => {
+  await run("doctor", "-w", dir, "--json");
+  expect(JSON.parse(out).checks).toContainEqual(expect.objectContaining({ name: "Index", status: "warning" }));
+  expect(fs.existsSync(path.join(dir, ".open-context"))).toBe(false);
+  await run("index", "-w", dir, "-p", "none");
+  out = "";
+  await run("doctor", "-w", dir, "--json");
+  expect(JSON.parse(out).checks).toContainEqual({ name: "Index", status: "ok", detail: "Keyword search" });
+});

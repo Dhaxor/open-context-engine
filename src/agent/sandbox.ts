@@ -125,7 +125,7 @@ export function wrapCommand(profile: SandboxProfile, workspaceRoot: string, cmd:
 /** Run a command inside the sandbox (or plainly when no sandbox applies).
  *  Same output contract as the shell tool's runShell: resolved string with
  *  exit code, stdout, stderr. */
-export function runSandboxed(profile: SandboxProfile, workspaceRoot: string, cmd: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, onLine: undefined | ((s: string) => void) = undefined): Promise<string> {
+export function runSandboxed(profile: SandboxProfile, workspaceRoot: string, cmd: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, onLine: undefined | ((s: string) => void) = undefined, onExit?: (code: number | null) => void): Promise<string> {
   const wrapped = wrapCommand(profile, workspaceRoot, cmd);
   const file = wrapped ? wrapped.file : cmd;
   const args = wrapped ? wrapped.args : [];
@@ -140,6 +140,7 @@ export function runSandboxed(profile: SandboxProfile, workspaceRoot: string, cmd
     const timer = setTimeout(() => { killed = true; try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);
+      onExit?.(killed ? null : code);
       const head = [
         `$ ${cmd}`,
         `cwd: ${cwd}`,

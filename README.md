@@ -126,6 +126,45 @@ chat loop.
 launch. Useful flags: `--port`, `--no-open`, `--headless` (API only),
 `--no-parallel`.
 
+### Review and verify in Studio
+
+In a Git repository, launch Studio with the checks you require for this project.
+For example, in a Node project with dependencies installed in the checkout:
+
+```bash
+oce trace --check "npm run typecheck" --check "npm test"
+```
+
+- Select a task starter or **Revise in composer** on an existing plan. The
+  composer keeps a separate draft for each session while the page is open.
+- Open **Review** to see the working tree, including new files and commits
+  made on a parallel branch. The primary checkout is review-only.
+- **Run checks** runs Git's whitespace and conflict-marker check plus the
+  commands supplied at launch, in order, in that session's checkout. Without
+  any `--check` flags only Git runs. Commands can execute project code.
+  Use trusted repositories and prepare dependencies in each worktree.
+- Expand each result to see its output. **Land changes** requires a passing
+  result for the exact Git snapshot. If files or the target commit change,
+  refresh and repeat verification. Update a branch that is behind the target
+  before landing. Only Git-visible files are checked for changes.
+
+Developers can exercise the full browser flow after `npm run build` with
+`node scripts/check-studio.cjs` (requires Playwright and Chromium). It uses
+a temporary Git repository and a local streaming model fixture.
+
+### Troubleshoot local setup
+
+Run `oce doctor` or `oce doctor --json` for an offline check of the runtime,
+SQLite, vector support, Git, the index, provider settings and MCP configuration.
+It does not contact a model or start MCP servers. Use `oce status` for
+index coverage and `oce index --incremental` to retry missing files.
+
+When a populated store needs a different model or search mode, the one-shot
+`oce index` command builds a temporary replacement before copying it into
+the live database in a SQLite transaction. Allow disk space for both indexes.
+A failed build leaves the old index available under its previous settings.
+This staging behavior does not apply to long-running watchers or the extension.
+
 ### In the terminal
 
 Bare `oce` opens the same workspace full-screen in your terminal: the same
