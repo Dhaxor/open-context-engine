@@ -1,111 +1,111 @@
 {
   "404.html": {
-    "hash": "a15721efe04bb8ea",
+    "hash": "845a1540438a378d",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
   "agent-memory.html": {
-    "hash": "3b66c858cfaea7e1",
+    "hash": "2e71fba19b9e5ee2",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "agentic-workflow.html": {
-    "hash": "f70c169862f6257f",
+    "hash": "cd72393061b3657e",
     "published": "2026-11-02",
     "modified": "2026-12-26"
   },
   "augment-alternative.html": {
-    "hash": "c31668b1ee6b4f5f",
+    "hash": "1d7c754dfeb3f33b",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
   "benchmarks.html": {
-    "hash": "cc46b3337153dde0",
+    "hash": "45b708005a67f9f1",
     "published": "2026-10-27",
     "modified": "2026-12-26"
   },
   "changelog.html": {
-    "hash": "e377948b4f9c6e6e",
+    "hash": "28ece2bcbe7b7ec5",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "claude-code.html": {
-    "hash": "e61df255263028a2",
+    "hash": "30d3a707259f8167",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "claude-desktop.html": {
-    "hash": "ff0f4de48762ae86",
+    "hash": "5aed42eae220827a",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
   "code-rag.html": {
-    "hash": "18e8f425805bd3ae",
+    "hash": "d259eb975564f41a",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "codex.html": {
-    "hash": "f9b4a8312508d4ed",
+    "hash": "46158a26cd480a52",
     "published": "2026-12-21",
     "modified": "2026-12-26"
   },
   "comparison.html": {
-    "hash": "95ce534b278e9fba",
+    "hash": "50d83269a39649fb",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "context-engineering.html": {
-    "hash": "ff4917f4997da874",
+    "hash": "8791ade081ea4c13",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "cursor.html": {
-    "hash": "6e72d97fcf622054",
+    "hash": "257383dbc62677b4",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
   "docs.html": {
-    "hash": "e83a06ec95adeb0d",
+    "hash": "e27a4c9e8411fd80",
     "published": "2026-10-27",
     "modified": "2026-12-26"
   },
   "guides.html": {
-    "hash": "66a185531eaf193e",
+    "hash": "e008c398ca08df4c",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "index.html": {
-    "hash": "bc05e557b21301f8",
+    "hash": "586a6bdec5607a15",
     "published": "2026-07-19",
     "modified": "2026-12-26"
   },
   "mcp-server.html": {
-    "hash": "95fe1c7344328c12",
+    "hash": "e7174bb968a429d8",
     "published": "2026-11-03",
     "modified": "2026-12-26"
   },
   "pricing.html": {
-    "hash": "e53bb2ccd9ddd56f",
+    "hash": "414a4a1cacdad748",
     "published": "2026-07-19",
     "modified": "2026-12-26"
   },
   "rag-vs-fine-tuning.html": {
-    "hash": "0ccc0a08448153bb",
+    "hash": "d3a745b5feab18de",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "semantic-code-search.html": {
-    "hash": "f9a0e9c8be9d3a43",
+    "hash": "552887a29dab7831",
     "published": "2026-11-08",
     "modified": "2026-12-26"
   },
   "vscode.html": {
-    "hash": "3b66cea39de8310f",
+    "hash": "b2b0316a71f1ee9c",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
   "windsurf.html": {
-    "hash": "3c1a494c4a4c00bd",
+    "hash": "e7a166fdba959cb6",
     "published": "2026-11-16",
     "modified": "2026-12-26"
   },
@@ -124,6 +124,7 @@
     "0.4.3": "2026-10-26",
     "0.4.2": "2026-10-26",
     "0.4.1": "2026-10-25",
+    "0.11.0": "2026-12-26",
     "0.10.0": "2026-12-26"
   }
 }

@@ -11,7 +11,7 @@
 #     review:
 #       runs-on: ubuntu-latest
 #       steps:
-#         - uses: Dhaxor/open-context-engine@v0.10.0
+#         - uses: Dhaxor/open-context-engine@v0.11.0
 #           with:
 #             github-token: ${{ secrets.GITHUB_TOKEN }}
 #             llm-provider: openai
