@@ -116,6 +116,16 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     await close();
   });
 
+  program.command("browser-test").description("Smoke-test a trusted local app in fresh Chromium (optional Playwright)")
+    .argument("<url>").option("--click <button>", "Click a button by accessible name in order", (value:string,prior:string[])=>[...prior,value],[] as string[])
+    .option("--expect <text>", "Wait for visible text").option("--mobile","Use a narrow viewport")
+    .action(async (url,opts)=>{
+      const {inspectApp}=await import("../../trace/browser");
+      const result=await inspectApp(url,!!opts.mobile,opts.expect,opts.click);
+      if(result.problems.length)io.fatal(result.problems.join("\n"));
+      io.diagnosticsFor(opts).progress("Browser passed · "+result.width+"×"+result.height+" · "+result.targets.length+" elements\n");
+    });
+
   withStoreOptions(program.command("trace").description("Open Trace — the agent workspace: watch retrieval, inspect the context window, review and rewind")
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <provider>", "LLM provider: openai | anthropic | google | ollama | custom")
@@ -130,6 +140,16 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--no-open", "Do not open a browser")
     .option("--headless", "Serve the API only; do not serve Studio or open a browser")
     .option("--check <command>", "Required review command (repeatable, runs only on request)", (value: string, previous: string[]) => [...previous, value], [] as string[])
+    .option("--workers <count>", "Concurrent isolated tasks per project (1–4)", "1")
+    .option("--prepare <command>", "Trusted worktree setup command, run before the first task")
+    .option("--agent <id>", "Initial agent (codex, claude, gemini, opencode, acp or trace)")
+    .option("--hub <agents>", "Enable trusted assistants by name, comma-separated, including local ollama")
+    .option("--inspect-app <url>", "Enable element annotation for a trusted loopback app (optional Playwright)")
+    .option("--terminal", "Allow interactive local shell access from authenticated Studio (trusted hosts only)")
+    .option("--github <owner/repo>", "Enable GitHub issues, PRs and checks for a single project via gh")
+    .option("--lsp <path>", "Absolute path to a trusted language server supporting --stdio")
+    .option("--acp <path>", "Trusted ACP executable (absolute path, no arguments)")
+    .option("--rates <values>", "USD per million tokens, e.g. trace=1=3,ollama=0=0")
     .option("--no-parallel", "Single session only; do not offer git-worktree-isolated parallel sessions")
     .option("--auto-edit", "Approval mode: file edits run without asking, shell still asks")
     .option("--full-auto", "Approval mode: nothing asks (containers/CI)")
@@ -153,6 +173,15 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     const { openStudioProject } = await import("../studio-project");
     const projects = [...new Set<string>([opts.workspace, ...opts.project].map(p => realpathSync(p)))];
     if (projects.length > 6 || (projects.length > 1 && opts.storePath)) io.fatal("Use up to six projects with separate default stores.");
+    if(opts.inspectApp) {
+      const {previewAddress}=await import("../../trace/browser");
+      opts.inspectApp=previewAddress(opts.inspectApp).href;
+    }
+    if (opts.github && (projects.length !== 1 || !/^[a-zA-Z0-9][\w.-]*\/[a-zA-Z0-9][\w.-]*$/.test(opts.github)))
+      io.fatal("Use --github owner/repo with one project.");
+    if (opts.lsp && !pathMod.isAbsolute(opts.lsp)) io.fatal("--lsp requires an absolute path.");
+    if (!/^[1-4]$/.test(opts.workers)) io.fatal("Choose --workers 1 to 4.");
+    if (opts.agent && opts.agent !== "trace" && !opts.provider) opts.provider = "ollama";
     const openProject = (workspace: string, first: boolean) => openStudioProject({
       opts: { ...opts, workspace, ...(first ? {} : { resume: undefined, continue: false }) },
       diag, resolveConfig: (o) => resolveConfig(o, io), fatal: io.fatal,
@@ -169,6 +198,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     // handler says so rather than 404ing blankly.
     const staticDir = pathMod.join(__dirname, "..", "..", "trace", "studio");
     const server = await startTraceServer({
+      inspectApp: opts.inspectApp,
       session: opened[0].session, registry: opened[0].registry, projects: opened,
       port: opts.port ? Number(opts.port) : 0,
       host: opts.host,

@@ -7,6 +7,8 @@ import "@fontsource/ibm-plex-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import "./styles.css";
 import "./workbench.css";
+import "@xterm/xterm/css/xterm.css";
+import "./desk.css";
 
 const root = document.getElementById("root");
 if (root) mount(root);

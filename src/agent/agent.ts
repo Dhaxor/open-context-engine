@@ -380,7 +380,9 @@ export class ContextAgent {
     // user message is appended so conversation depth reflects prior turns.
     let caller: LLMCaller;
     let request = this.modelRequest;
-    if (this.router) {
+    if (options.caller) {
+      caller = options.caller;
+    } else if (this.router) {
       const routed = this.router.getCallerForQuery(query, this.messages);
       caller = routed.caller;
       request = routed.tier;
@@ -432,13 +434,23 @@ export class ContextAgent {
           },
         );
       } catch (err) {
+        if (options.caller) throw err;
         throw explainModelError(err, request, this.changeModelHint);
       }
+
       if (resp.usage) {
         stats.usage.inputTokens += resp.usage.inputTokens;
         stats.usage.outputTokens += resp.usage.outputTokens;
         options.onStream?.({ type: "usage", usage: resp.usage });
       }
+      // Keep reported usage and the fallback estimate separate. Neither
+      // the estimate nor a missing usage event can authorize a priced task.
+      options.onModelResponse?.(resp.usage, resp.usage ? 0 : Math.ceil((
+        JSON.stringify(this.messages).length + systemWithGuidelines.length +
+        JSON.stringify([...this.tools.values()]).length + resp.text.length +
+        JSON.stringify(resp.toolCalls).length
+      ) / 4));
+      if (options.signal?.aborted) throw new Error("Aborted");
       stats.steps = step + 1;
       this.messages.push({
         role: "assistant",
@@ -595,7 +607,7 @@ export class ContextAgent {
 
   /** Force a compaction pass right now (the CLI's /compact). Returns what happened. */
   async compact(options: AgentRunOptions = {}): Promise<{ dropped: number; summarized: boolean }> {
-    const caller = this.router ? this.router.getCallerForQuery("summarize the conversation", this.messages).caller : this.caller!;
+    const caller = options.caller ?? (this.router ? this.router.getCallerForQuery("summarize the conversation", this.messages).caller : this.caller!);
     if (this.compaction === "summarize") {
       // Manual compaction targets a much smaller tail than the automatic
       // trigger — the user asked for room NOW, not "when over budget".

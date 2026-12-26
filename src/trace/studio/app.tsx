@@ -16,7 +16,9 @@ import {
   Composer, EvidenceRail, Notices, ReviewPanel, SessionSwitcher, Spine, StatusBar, Transcript,
   type SessionReview, type SessionSummary,
 } from "./components";
-import { AppWindow, PanelLeft, PanelRight, Play, SquareTerminal } from "lucide-react";
+import { ProjectMap, Delivery, Finder, HubDialog, TaskBoard, type HubData } from "./desk";
+import { TerminalDialog } from "./terminal";
+import { Bot, ChevronsUpDown, Layers3, Terminal, AppWindow, PanelLeft, PanelRight, Play, SquareTerminal } from "lucide-react";
 import { Console, EditorDialog, HistoryDialog, Icon, Inspector, Navigator, Preview, TaskDialog, TaskStrip, busy, type Job } from "./workbench";
 import { CommandPalette, type PaletteAction } from "./palette";
 
@@ -36,6 +38,13 @@ function Studio({ options }: { options: StudioOptions }) {
   const [projects, roots] = React.useState<string[]>([]);
   const [project, choose] = React.useState(0);
   const [jobs, tasks] = React.useState<Job[]>([]);
+  const [workers, capacity] = React.useState(1);
+  const [board, dashboard] = React.useState(false);
+  const [appAddress, setAppAddress] = React.useState<string>();
+  const [terminal, enableTerminal] = React.useState(false);
+  const [prepare, setup] = React.useState<string>();
+  const [github, repo] = React.useState<string>();
+  const [hub, roster] = React.useState<HubData>();
   const [commands, checks] = React.useState<string[]>([]);
   const [nav, showNav] = React.useState(() => window.innerWidth > 900);
   React.useEffect(() => {
@@ -91,6 +100,7 @@ function Studio({ options }: { options: StudioOptions }) {
       roots(list.projects ?? []);
       tasks(list.tasks ?? []);
       checks(list.commands ?? []);
+      capacity(list.workers??1); setup(list.prepare); repo(list.github); enableTerminal(!!list.terminal); setAppAddress(list.inspectApp);
       setParallel(list.parallel);
       setSessions(list.sessions);
     } catch { /* offline */ }
@@ -104,6 +114,7 @@ function Studio({ options }: { options: StudioOptions }) {
   }, [refreshSessions, sessions.length, enhanced, jobs.some(busy)]);
 
   const selectSession = React.useCallback((id: string) => {
+    dashboard(false);
     if (window.innerWidth <= 900) showNav(false);
     if (id === viewedId) return;
     setRailOpen(false);
@@ -135,10 +146,20 @@ function Studio({ options }: { options: StudioOptions }) {
   const current = viewedSessions.find(s => s.active);
   const currentId = current?.id ?? viewedId ?? state.meta?.id;
   const draftId = project + ":" + (currentId ?? "initial");
+  React.useEffect(()=>{
+    let alive=true;
+    if (enhanced) client.workspace!("agents").then(v=>{if(alive)roster(v);}).catch(()=>{});
+    return ()=>{alive=false;};
+  },[client,enhanced,draftId,running,modal]);
+  const go=(action:string)=>{
+    if(window.innerWidth<=900)showNav(false);
+    if(action==="board")dashboard(v=>!v);
+    else show(action);
+  };
   const job = jobs.find(t => t.session === currentId);
   const locked = busy(job);
   const switchProject = (n: number) => {
-    choose(n);
+    choose(n);dashboard(false);roster(undefined);
     setViewedId(null);
     setSessions([]);
     tasks([]);
@@ -155,17 +176,17 @@ function Studio({ options }: { options: StudioOptions }) {
     } catch { /* client posts a notice */ }
     await refreshSessions();
   };
-  const startTask = async (goal: string, limit: number, budget: number, after?: string) => {
+  const startTask = async (goal: string, limit: number, budget: number, requires: string[], reviewer?:string, maxUSD?:number) => {
     let id = currentId;
-    if (!id || id === sessions[0]?.id) {
+    if (board || !id || id === sessions[0]?.id) {
       const created = await client.createSession(goal.split("\n")[0].slice(0,64));
       if (created.status !== "ready") throw Error(created.error || "Could not create worktree.");
       id = created.id;
       selectSession(created.id);
     }
     try {
-      await client.task!("start",id!,{ goal, limit, budget, after });
-      edit("");
+      await client.task!("start",id!,{ goal, limit, budget, requires, reviewer, maxUSD, agent:hub?.selected });
+      if(!board)edit("");
     } finally { await refreshSessions(); }
   };
   const draft = drafts[draftId] ?? "";
@@ -260,6 +281,9 @@ function Studio({ options }: { options: StudioOptions }) {
 
   const actions = React.useMemo<PaletteAction[]>(() => [
     ...(enhanced ? [
+      { id: "agents", label: "Agent hub · connect or hand off",run:()=>show("agents") },
+      { id: "board",label:"Task queue · parallel workers",run:()=>dashboard(n=>!n) },
+      { id: "find",label:"Intelligence · search all projects",run:()=>show("find") },
       { id: "history", label: "Search conversation history", run: () => show("history") },
       { id: "console", label: "Toggle command console", run: () => toggleConsole(o => !o) },
       { id: "preview", label: "Preview a local app", run: () => show("preview") },
@@ -381,6 +405,8 @@ function Studio({ options }: { options: StudioOptions }) {
         if (window.innerWidth <= 900) showNav(false);
         return;
       }
+      if (e.key === "Escape" && board) {dashboard(false);return;}
+      if (enhanced && (e.metaKey||e.ctrlKey) && e.shiftKey && e.key.toLowerCase()==="f"){e.preventDefault();show("find");return;}
       if (e.key === "Escape" && running && !paletteOpen) {
         e.preventDefault();
         if (locked && job) void control(job, "pause");
@@ -397,7 +423,7 @@ function Studio({ options }: { options: StudioOptions }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [client, running, nav, railOpen, state.approval, paletteOpen, job, locked]);
+  }, [client, running, nav, railOpen, state.approval, paletteOpen, job, locked, enhanced,board]);
 
   const evidence = <EvidenceRail
         open={railOpen}
@@ -410,10 +436,10 @@ function Studio({ options }: { options: StudioOptions }) {
         onDismiss={() => setRailOpen(false)}
         onContext={(action, id) => void client.context(action, id).catch(() => {})}
         onCite={cite}
-      />;
+      >{enhanced && <ProjectMap key={draftId+":"+revision} client={client} open={cite} draft={insert} search={()=>show("find")}/>}</EvidenceRail>;
   return (
     <div className={enhanced ? "shell workbench" : "shell"} data-nav={nav}>
-      {enhanced ? nav && <Navigator projects={projects} project={project} switchProject={switchProject}
+      {enhanced ? nav && <Navigator go={go} board={board} github={github} projects={projects} project={project} switchProject={switchProject}
         sessions={viewedSessions} jobs={jobs} select={selectSession} create={parallel ? () => void createSession() : undefined}
         close={id => void closeSession(id)} collapse={() => showNav(false)}
         history={() => show("history")} palette={() => setPaletteOpen(true)}
@@ -437,6 +463,7 @@ function Studio({ options }: { options: StudioOptions }) {
           </svg>Trace</strong>}
           <span className="taskname" title={state.meta?.workspace}>{current?.title ?? state.meta?.title ?? "Workspace"}</span>
           {enhanced ? <>
+            {terminal&&<Icon label="Interactive terminal" disabled={running||locked} onClick={()=>show("terminal")}><Terminal/></Icon>}
             <Icon label="Local preview" onClick={() => show("preview")}><AppWindow/></Icon>
             <Icon label="Toggle command console" onClick={() => toggleConsole(n => !n)}><SquareTerminal/></Icon>
             <span className="rail-toggle"><Icon label="Open inspector" onClick={() => { setRailOpen(true); showNav(false); }}><PanelRight/></Icon></span>
@@ -446,6 +473,8 @@ function Studio({ options }: { options: StudioOptions }) {
           </button>}
         </header>
         {!state.connected && <div className="reconnecting">Reconnecting — the session is intact and will resume where it left off.</div>}
+        {board && !state.approval ? <TaskBoard jobs={jobs} workers={workers} inspect={(session,file)=>{selectSession(session);cite(file);}} open={selectSession} newTask={()=>show("task")}
+          control={(t,a)=>void control(t,a)} close={()=>dashboard(false)} /> : <>
         {job && <TaskStrip key={job.id} job={job} control={(action,goal) => void control(job,action,goal)}/>}
         <Transcript
           onDraft={insert}
@@ -455,8 +484,11 @@ function Studio({ options }: { options: StudioOptions }) {
         />
         {enhanced && <>
           <div hidden={!consoleOpen || !!state.approval}><Console key={draftId} client={client} disabled={running || locked} close={() => toggleConsole(false)}/></div>
-          {!job && <div className="wb-run"><button onClick={() => show("task")} disabled={running}><Play/> Run task</button>
-            <small>Isolated worktree · verified before review</small></div>}
+          <div className="wb-run">
+            {hub && <button className="agent-button" aria-label="Select agent" onClick={()=>show("agents")}><Bot/><span>{hub.engines.find(e=>e.id===hub.selected)?.label}</span><ChevronsUpDown/></button>}
+            {!job && <button onClick={() => show("task")} disabled={running}><Play/> Run task</button>}
+            {!!jobs.length && <button aria-label="View task queue" onClick={()=>dashboard(true)}><Layers3/>{jobs.filter(busy).length} live</button>}
+          </div>
         </>}
         <Composer
           key={draftId}
@@ -467,15 +499,27 @@ function Studio({ options }: { options: StudioOptions }) {
           onInterrupt={() => void client.interrupt()}
           onLookupFiles={q => client.files(q)}
         />
+        </>}
       </div>
 
-      {enhanced ? <Inspector key={draftId} client={client} opened={railOpen} close={() => setRailOpen(false)}
+      {enhanced ? <Inspector key={"inspector:"+draftId} client={client} opened={railOpen} close={() => setRailOpen(false)}
         cite={cite} insert={insert} version={[revision,currentTurn,running].join(":")}>{evidence}</Inspector> : evidence}
       {editor && <EditorDialog client={client} {...editor} close={() => openFile(undefined)} saved={() => { refresh(); void refreshSessions(); }}/>}
+      {modal==="terminal" && <TerminalDialog key={"terminal:"+draftId} client={client} close={()=>show("")}/>}
+      {modal==="agents" && hub && <HubDialog client={client} hub={hub} set={roster} close={()=>show("")} disabled={running||locked}/>}
+      {modal==="find" && <Finder client={client} initial="" close={()=>show("")} open={(index,file,line)=>{
+        show(""); if(index>=0&&index!==project)switchProject(index);
+        if(file)openFile({file,line:line??1});else show("history");
+      }}/>}
+      {modal==="github" && github && <Delivery client={client} repo={github} close={()=>show("")} draft={text=>{show("");dashboard(false);insert(text);}}/>}
       {modal === "history" && <HistoryDialog client={client} close={() => show("")}/>}
-      {modal === "preview" && <Preview close={() => show("")}/>}
-      {modal === "task" && <TaskDialog client={client} initial={draft} jobs={jobs} commands={commands} start={startTask} parallel={parallel}
-        isolated={currentId !== sessions[0]?.id} close={() => show("")}/>}
+      {modal === "preview" && <Preview close={() => show("")} address={appAddress}
+        inspect={mobile=>client.workspace!("inspect",{mobile})} annotate={async label=>{
+          const text=await host.ask("Comment on "+label);
+          if(text?.trim()){show("");dashboard(false);insert("Local preview · "+label+"\n"+text.trim());}
+        }}/>}
+      {modal === "task" && <TaskDialog client={client} initial={board?"":draft} hub={hub} prepare={prepare} jobs={jobs} commands={commands} start={startTask} parallel={parallel}
+        isolated={!board && currentId !== sessions[0]?.id} close={() => show("")}/>}
 
       <StatusBar
         state={state}
@@ -485,6 +529,27 @@ function Studio({ options }: { options: StudioOptions }) {
       />
       {reviewing && (
         <ReviewPanel
+          revert={client.revertHunk?async index=>{
+            const hash=reviewing.review?.revision;
+            if(!hash || !await host.confirm("Revert this hunk in the worktree? This discards the selected changes and invalidates checks."))return;
+            setChecking(true);
+            try {await client.revertHunk!(reviewing.id,hash,index);refresh();await openReview(reviewing.id);}
+            catch(e){setReviewError(e instanceof Error?e.message:"Revert failed.");}
+            finally{setChecking(false);}
+          }:undefined}
+          annotate={enhanced?async line=>{
+            const note=await host.ask("Comment on this line for the agent");
+            if(note?.trim()){setReviewing(null);dashboard(false);insert("Review this diff:\n"+line+"\n"+note.trim());}
+          }:undefined}
+          publish={github?async()=>{
+            if(!await host.confirm("Push the verified snapshot to a new branch on "+github+" and open a draft pull request?"))return;
+            setLanding(true);
+            try {
+              const result=await client.workspace!("github",{control:"draft",confirm:github,revision:reviewing.review?.revision});
+              setReviewError("Draft opened · "+result.url);
+            }catch(e){setReviewError(e instanceof Error?e.message:"Publishing failed.");}
+            finally{setLanding(false);}
+          }:undefined}
           title={reviewing.title}
           review={reviewing.review}
           busy={landing}

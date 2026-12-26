@@ -1,0 +1,389 @@
+/* Session controls and the live dependency track. */
+.workbench .wb-nav > button[aria-pressed="true"],
+.workbench .agent-button,
+.desk-engine[data-active="true"],
+.desk-map .map-source {
+  color: var(--prompt);
+  background: var(--prompt-dim);
+}
+.workbench .wb-nav > button {
+  gap: var(--s3);
+}
+.workbench .wb-run {
+  justify-content: flex-start;
+  gap: var(--s1);
+}
+.workbench .agent-button {
+  max-width: 52%;
+  margin-right: auto;
+  padding-inline: var(--s3);
+}
+.agent-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench .wb-run button:hover,
+.desk .wb-path:hover,
+.desk-map .wb-path:hover {
+  color: var(--ink);
+  background: var(--lift);
+}
+.workbench .start svg.lucide {
+  width: 20px;
+  height: 20px;
+}
+.workbench .start > svg {
+  margin-bottom: var(--s3);
+}
+.workbench .start button {
+  padding-inline: var(--s3);
+}
+.workbench .start button:hover {
+  color: var(--prompt);
+}
+.workbench .wb-inspector .rail-scroll {
+  padding: var(--s4);
+}
+.desk-map {
+  color: var(--ink2);
+  font: var(--type-body) / 1.55 var(--type-sans);
+}
+.desk-map p {
+  margin: 0 0 var(--s6);
+}
+.desk-map .label {
+  margin-bottom: var(--s3);
+}
+.desk-map .map-source {
+  padding: var(--s3);
+}
+.map-source span,
+.desk-engine span,
+.desk .wb-path span,
+.desk-map .wb-path span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.map-source small,
+.desk-map .wb-path small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.map-lines {
+  margin: 0 0 var(--s2) var(--s5);
+  padding: var(--s1) 0;
+  border-left: 1px solid var(--edge-hi);
+}
+.map-lines > small {
+  padding-left: var(--s4);
+}
+.map-lines button {
+  position: relative;
+  padding-left: var(--s5);
+}
+.map-lines button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 16px;
+  height: 1px;
+  background: var(--edge-hi);
+}
+.map-lines button::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--prompt);
+}
+.desk :is(h1, h2, p),
+.desk-engine small {
+  margin: 0;
+}
+.desk h1 {
+  font-size: var(--type-h1);
+}
+.desk h2 {
+  font-size: var(--type-h3);
+}
+.desk :is(h1, h2) {
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.desk :is(.btn, summary, .parents button),
+.desk-dependency {
+  min-height: 40px;
+  cursor: pointer;
+}
+.desk :is(.btn, summary):hover,
+.parents button:hover {
+  color: var(--prompt);
+}
+.desk small,
+.board p,
+.wb-map .lens-coverage {
+  display: block;
+  font-size: var(--type-small);
+  color: var(--ink2);
+}
+.desk summary {
+  padding-block: var(--s2);
+  overflow-wrap: anywhere;
+}
+.desk-engine,
+.desk-query,
+.desk-dependency,
+.board header,
+.parents,
+.board .track,
+.track span,
+.board .btn {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.desk-engine {
+  border-bottom: 1px solid var(--edge);
+  padding: var(--s2);
+}
+.desk-capture {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding: var(--s2) var(--s4);
+  overflow-wrap: anywhere;
+}
+.desk-snapshot {
+  overflow: auto;
+  padding: var(--s3);
+  background: var(--void);
+}
+.desk-snapshot > div {
+  position: relative;
+  margin-inline: auto;
+  overflow: hidden;
+}
+.desk-snapshot img {
+  display: block;
+  width: 100%;
+}
+.desk-snapshot button {
+  position: absolute;
+  padding: 0;
+  cursor: crosshair;
+  background: transparent;
+  border: 1px solid var(--prompt);
+}
+.desk-snapshot button:is(:hover, :focus-visible) {
+  background: var(--prompt-dim);
+  outline: 2px solid var(--prompt);
+  outline-offset: -2px;
+}
+.desk-engine[data-active="true"] {
+  border-radius: var(--radius-md);
+}
+.desk-engine .current {
+  margin-inline: var(--s3);
+}
+.desk-engine small {
+  margin-top: var(--s1);
+}
+.desk-engine .mono,
+.board .mono {
+  font-size: var(--type-micro);
+}
+.wb-form fieldset {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.wb-form .desk-dependency {
+  flex-direction: row;
+}
+.wb-form .desk-dependency input {
+  width: 16px;
+  min-height: 16px;
+  margin: 0;
+  accent-color: var(--prompt);
+}
+.wb-form .desk-dependency {
+  overflow-wrap: anywhere;
+}
+.desk-query {
+  background: var(--panel);
+  position: sticky;
+  top: 0;
+}
+.desk .wb-label {
+  overflow-wrap: anywhere;
+}
+.board {
+  padding: var(--s5);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+.board header {
+  flex-wrap: wrap;
+}
+.board > header > div {
+  margin-right: auto;
+}
+.board article {
+  margin-top: var(--s5);
+  border-top: 1px solid var(--edge);
+  padding-block: var(--s3);
+}
+.board article header strong {
+  color: var(--prompt);
+}
+.board article[data-stage="ready"] header strong {
+  color: var(--ok);
+}
+.board article:is([data-stage="blocked"], [data-stage="paused"]) header strong {
+  color: var(--warn);
+}
+.board-empty {
+  margin: var(--s7) auto;
+  max-width: 44ch;
+  display: grid;
+  gap: var(--s3);
+}
+.board .board-empty svg {
+  width: 32px;
+  height: 32px;
+  color: var(--prompt);
+}
+.board code {
+  font: var(--type-small) var(--type-mono);
+  overflow-wrap: anywhere;
+}
+.board .track {
+  gap: 0;
+  margin: var(--s4) 0;
+}
+.track span {
+  color: var(--ink2);
+  font: var(--type-micro) var(--type-mono);
+  gap: var(--s1);
+}
+.track span:not(:last-child) {
+  flex: 1;
+}
+.track span:not(:last-child)::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  margin-inline: var(--s2);
+  background: var(--edge-hi);
+}
+.track span[data-state="done"] {
+  color: var(--ok);
+}
+.track span[data-state="current"] {
+  color: var(--prompt);
+}
+.parents {
+  flex-wrap: wrap;
+  color: var(--ink2);
+}
+.parents button {
+  color: var(--prompt);
+  border: none;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.board-results {
+  display: flex;
+  gap: var(--s4);
+  flex-wrap: wrap;
+}
+.board-results .passed {
+  color: var(--ok);
+}
+.board-sources {
+  display: grid;
+  gap: var(--s3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: start;
+  margin-block: var(--s3);
+}
+.board-sources .map-lines {
+  margin: 0;
+  min-width: 0;
+}
+.board-sources .wb-path {
+  overflow-wrap: anywhere;
+  font-size: var(--type-small);
+}
+.board details {
+  padding-bottom: var(--s2);
+}
+.board p,
+.board details small {
+  margin-block: var(--s2);
+  overflow-wrap: anywhere;
+}
+.board pre,
+.wb-task pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--type-body) / 1.55 var(--type-sans);
+}
+.desk-terminal {
+  flex: 1;
+  min-height: 0;
+  background: var(--void);
+  padding: var(--s3);
+}
+.desk-terminal .xterm {
+  height: 100%;
+}
+.desk-comment {
+  padding: 0;
+  background: transparent;
+  color: var(--ink2);
+  border: none;
+  width: 40px;
+  cursor: pointer;
+}
+.desk-comment:hover {
+  color: var(--prompt);
+  background: var(--lift);
+}
+@media (max-width: 600px) {
+  .board {
+    padding: var(--s3);
+  }
+  .board .track span {
+    flex-direction: column;
+    flex: 1;
+  }
+  .track span:not(:last-child)::after {
+    display: none;
+  }
+  .desk-engine {
+    flex-wrap: wrap;
+  }
+  .workbench .wb-run {
+    gap: 0;
+  }
+  .workbench .agent-button {
+    padding-inline: var(--s2);
+  }
+  .workbench .agent-button:has(~ button[aria-label]) {
+    max-width: 40%;
+  }
+  .workbench .check-head {
+    flex-wrap: wrap;
+  }
+}

@@ -68,6 +68,8 @@ export type Unsubscribe = () => void;
 const DEFAULT_BUFFER = 2000;
 
 export class TraceSession {
+  terminal?: import("./terminal").LocalTerminal;
+  hub?: import("./hub").AgentHub;
   workspaceTools?: import("./intelligence").WorkspaceTools;
   editing = false;
   private saveId?: string;
@@ -181,6 +183,7 @@ export class TraceSession {
   meta(): SessionMeta {
     return {
       ...this.opts.meta,
+      ...(this.hub && this.hub.selected !== "trace" ? {provider:this.hub.current.protocol, model:this.hub.current.label} : {}),
       mode: this.opts.permissions.getMode(),
       turn: this.turn,
       startedAt: this.startedAt,
@@ -319,7 +322,7 @@ export class TraceSession {
    * is machine-written, so its `@` tokens are code (decorators, emails), not
    * file mentions.
    */
-  async prompt(text: string, opts: { label?: string; task?: boolean; onUsage?: (n: number) => void } = {}): Promise<void> {
+  async prompt(text: string, opts: { label?: string; task?: boolean; onPrice?: (usd:number|undefined)=>void; onUsage?: (n: number, estimated?:boolean) => void } = {}): Promise<void> {
     if (this.isRunning()) throw new Error("A turn is already running — interrupt it first.");
     const query = text.trim();
     if (!query) return;
@@ -342,10 +345,21 @@ export class TraceSession {
 
     if (opts.task) this.opts.permissions.setTaskActive(true);
     let exhausted = false;
+    const start = Date.now();
+    let input = 0, output = 0, estimated = 0;
     try {
       await this.opts.agent.run(query, {
+        caller: this.hub?.caller(),
+        onModelResponse: (usage,estimate) => {
+          if (estimate) {
+            estimated += estimate;
+            opts.onUsage?.(estimate,true);
+          }
+          opts.onPrice?.(usage && this.hub?.price(usage.inputTokens,usage.outputTokens));
+        },
         signal: this.running.signal,
         onStream: ev => {
+          if (ev.type === "usage" && ev.usage) { input += ev.usage.inputTokens; output += ev.usage.outputTokens; }
           if (ev.type === "run_end") exhausted = !!ev.stats?.exhaustedBudget;
           this.onAgentEvent(ev);
           if (ev.type === "usage" && ev.usage) opts.onUsage?.(ev.usage.inputTokens + ev.usage.outputTokens);
@@ -363,6 +377,7 @@ export class TraceSession {
       }
       if (opts.task) throw err;
     } finally {
+      if (this.hub?.selected === "trace") this.hub.record("trace",Date.now()-start,input,output,estimated);
       if (opts.task) this.opts.permissions.setTaskActive(false);
       this.running = null;
       this.closeTurn(shown);
@@ -639,13 +654,20 @@ export class TraceSession {
     return true;
   }
 
+  handoff(id: string) {
+    if (!this.hub || this.isRunning()) throw Error("Wait for the current turn.");
+    const result = this.hub.select(id);
+    this.emit({type:"session",meta:this.meta()});
+    return result;
+  }
+
   setMode(mode: ApprovalMode): void {
     this.opts.permissions.setMode(mode);
     this.emit({ type: "mode", mode });
   }
 
   async compact(): Promise<void> {
-    const result = await this.opts.agent.compact();
+    const result = await this.opts.agent.compact({caller:this.hub?.caller()});
     this.emit({ type: "compacted", dropped: result.dropped, summarized: result.summarized });
     this.emitContext();
   }
