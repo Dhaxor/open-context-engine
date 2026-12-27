@@ -8,6 +8,8 @@ export function TerminalDialog({ client, close }: { client: TraceTransport; clos
   const holder = React.useRef<HTMLDivElement>(null);
   const [error, fail] = React.useState("");
   const [generation, ready] = React.useState(0);
+  const [draining, setDraining] = React.useState(false);
+  const detach = React.useRef(close);
   React.useEffect(() => {
     let alive = true,
       timer: number,
@@ -30,14 +32,38 @@ export function TerminalDialog({ client, close }: { client: TraceTransport; clos
     const report = (e: unknown) => {
       if (alive) fail(e instanceof Error ? e.message : "Terminal disconnected.");
     };
+    // Keep ordered writes attached to this dialog's session. A project
+    // switch unmounts it and must never forward a suffix to another shell.
+    let closing = false;
+    let writeFailed = false;
+    detach.current = async () => {
+      if (closing) return;
+      if (!gen || writeFailed) return close();
+      closing = true;
+      term.options.disableStdin = true;
+      setDraining(true);
+      await sequence;
+      if (!alive) return;
+      if (!writeFailed) return close();
+      closing = false;
+      setDraining(false);
+    };
     function send(control: string, input?: string) {
-      if (!gen || !alive) return;
+      if (!gen || !alive || closing || writeFailed) return;
       const fields = { control, generation: gen, cols: term.cols, rows: term.rows, input };
       sequence = sequence
         .then(async () => {
-          if (alive) await client.workspace!("terminal", fields);
+          if (!alive || writeFailed || gen !== fields.generation) return;
+          await client.workspace!("terminal", fields, AbortSignal.timeout(10000));
         })
-        .catch(report);
+        .catch(() => {
+          if (!alive) return;
+          // Sending only the rest of a command after a failed write could
+          // execute unintended text. Don't retry or send the queued Enter.
+          writeFailed = true;
+          term.options.disableStdin = true;
+          fail("Delivery interrupted. Reopen the terminal and check the command before continuing.");
+        });
     }
     async function poll(control = "read") {
       try {
@@ -84,13 +110,18 @@ export function TerminalDialog({ client, close }: { client: TraceTransport; clos
     };
   }, [client]);
   return (
-    <Modal title="Terminal" wide close={close}>
+    <Modal title="Terminal" wide close={() => detach.current()}>
       <div className="desk-terminal" ref={holder} />
       <footer>
-        {error || "Local interactive shell · closing detaches this session"}
+        <span role="status">
+          {error ||
+            (draining
+              ? "Sending terminal input…"
+              : "Local interactive shell · closing detaches this session")}
+        </span>
         <button
           className="btn"
-          disabled={!generation}
+          disabled={!generation || draining}
           onClick={async () => {
             try {
               await client.workspace!("terminal", { control: "stop", generation });

@@ -57,6 +57,10 @@ export class CheckpointStore {
 
   constructor(private opts: CheckpointStoreOptions) {}
 
+  async refreshRestored(paths:string[]) {
+    await this.opts.onRestored?.(paths);
+  }
+
   /** Record an edit against the turn currently in flight. */
   noteEdit(edit: EditProposal): void {
     this.pending.push(edit);
@@ -125,7 +129,7 @@ export class CheckpointStore {
 
     this.checkpoints = this.checkpoints.slice(0, index + 1);
     this.pending = [];
-    if (filesRestored.length) await this.opts.onRestored?.(filesRestored);
+    if (filesRestored.length) await this.refreshRestored(filesRestored);
 
     return {
       toHash: hash,

@@ -126,7 +126,7 @@ chat loop.
 launch. Useful flags: `--port`, `--no-open`, `--headless` (API only),
 `--no-parallel`.
 
-### Studio 4.0
+### Studio workspace
 
 Open related projects in one browser workspace. Repeat `--project` for up to
 five additional trusted directories. Each project has its own sessions, index
@@ -136,11 +136,23 @@ and task queue. The same check commands apply to every project you open.
 oce trace --project ../api --watch --auto-edit --check "npm test"
 ```
 
+- **Inbox** groups approvals, blocked work and reviews across projects. Open
+  the source session to inspect a request. Press Ctrl/⌘ K to find actions,
+  files, tasks, symbols, decisions and conversations.
+- **Workspace layout** saves panel widths, visibility and appearance in
+  your browser or desktop profile. Reuse a stable port for browser storage.
+  The desktop app keeps its layouts when its port changes.
+  You can move the inspector or command console to a second window.
+- With a command or file suggestion open, use the arrow keys to move,
+  Tab to accept, Shift+Tab to focus the list and Escape to dismiss it.
+- **Dictate a message** previews speech in supported browsers. Check the
+  speech processing setting before recording. Review the draft before sending.
 - **History** searches conversation titles in the current checkout. Opening a
   conversation copies its messages into a new conversation. Files stay put
   and the old conversation's checkpoints cannot rewind the new one.
-- **Files** opens indexed UTF-8 files up to 512 KB in a locally bundled Monaco
-  editor. Save checks the original revision and refreshes the index. If a file
+- **Files** opens indexed UTF-8 files up to 1 MiB in a locally bundled Monaco
+  editor. Files over 512 KiB open read-only. Save checks the original revision
+  and refreshes the index. If a file
   changed on disk, copy your edits and reopen it. Use `--watch` for external edits.
 - **Impact** traces incoming references, dependencies, symbols and candidate
   tests. A name match is a suggestion. It cannot establish test coverage.
@@ -151,6 +163,51 @@ oce trace --project ../api --watch --auto-edit --check "npm test"
   commands. Each command starts at the checkout root with the same policy
   and approvals as `!command`. **Local preview** embeds a running loopback
   development server in a sandboxed frame. Some apps block embedding.
+  With Playwright and Chromium installed, set `--inspect-app` to the trusted
+  loopback app URL. Inspect mobile, tablet or desktop, select an element
+  to draft a change, or set a baseline and capture again to compare.
+  For a trusted static site, choose `--inspect-static web/index.html`
+  instead. Studio captures the selected Git checkout without a dev server.
+  Enter a button name under **Click before capture** to repeat an interaction.
+  Compare the same viewport and action across two trees. Annotations carry
+  the full Git tree ID. Static inspection uses a fresh offline browser and
+  supports local scripts, styles, images and fonts below the entry directory.
+  For a trusted app that needs a server, choose `--inspect-server "node app.cjs"`.
+  The command must listen on `HOST` and `PORT` and stay in the foreground.
+  Set `--inspect-build` for setup or compilation and `--inspect-path` for a
+  page such as `/jobs`. In **Local preview**, select a viewport and enter
+  up to five ordered steps. Each step can click a button by its exact
+  accessible name, wait for visible text, or do both. For example, click
+  **Refresh totals**, wait for **Complete**, then click **Show summary**.
+  Leave both fields empty for a plain capture. **Review launch** shows
+  the commands, Git tree and steps before you approve. A failed step
+  stops the sequence. Only matching sequences share a comparison baseline.
+  Trace runs them in a temporary copy as your user, with access to your
+  machine and network. Keep secrets out of commands and source files.
+  Console output and network paths may contain sensitive data. Captures
+  are independent of Git verification.
+
+#### Send reference files
+
+In Studio, use the paperclip, drop files on the composer, paste a screenshot,
+or choose **Attach capture** from Local preview. Review the model, endpoint,
+filenames and prepared images. Select a thumbnail to inspect it at actual size.
+Select **Send** to submit the message and files together. Closing the dialog
+discards the staged files and keeps your message.
+
+- Use a fixed native Trace model on a token-protected loopback server.
+  Choose Trace in Agent hub and omit `--route`. Enter a regular message
+  instead of a shell or slash command. File mentions remain plain text.
+- Attach up to four files totaling 2 MiB, including up to 64 KiB of UTF-8 text.
+  Supported visual formats are PNG, JPEG and WebP. Studio re-encodes images
+  at up to 2,048 pixels per side. Supported models can receive entire PDFs,
+  including metadata. Keep sensitive data out of files and filenames.
+- Studio checks local Ollama capabilities when available. Other models use
+  conservative model-name rules. A deployment can reject a supported format.
+- Only the first model request includes the files. Automatic retries are
+  disabled for that request. Trace stores the prompt
+  and a file count. Replies, tool actions and logs may include quoted material.
+  Normal provider retention practices still apply.
 
 #### Universal Agent Hub
 
@@ -165,20 +222,51 @@ oce trace --agent codex --acp /absolute/path/to/agent --check "npm test"
 
 - Codex and Claude Code run non-interactively. OpenCode, Gemini CLI and
   `--acp` use Agent Client Protocol over stdio. Sign in to each program
-  separately. **Discover** queries Ollama on port 11434. The native Trace
+  separately. **Local models** connects to Ollama at `127.0.0.1:11434`. The native Trace
   provider remains available. With an external `--agent` it defaults to
   Ollama unless you supply `-p`.
 - Handoff sends the new assistant the system prompt and conversation,
   including prior tool output. The connection test also makes a real request.
   Check provider terms, data sharing and cost before opting in.
 - Trace requests tool calls through its own approval loop and denies ACP
-  permission requests. External programs run with your user permissions and
+  permission requests. Trace opts into ACP v1 per-call token reporting.
+  Agents that send complete `token_usage` updates can use a fixed agent
+  rate such as `--rates acp=1=3`. Set your own prices. A context window
+  count or a legacy prompt total alone cannot establish the cost.
+  External programs run with your user permissions and
   environment in a temporary directory. Only enable programs you trust.
 - **Interactive terminal** requires `--terminal` and the optional native PTY
   package. This gives authenticated Studio clients direct shell access outside
   the agent approval flow. Closing the dialog detaches. **End shell** stops it.
 
-#### Trace Intelligence 2.0
+#### Try a local model
+
+Start [Ollama](https://ollama.com/download) on the Studio host. Use one
+of these commands from the repository you want to work on.
+
+```sh
+oce trace -p ollama --hub ollama       # inspect and use installed models
+oce trace -p ollama --manage-models    # also allow reviewed downloads and memory release
+```
+
+1. Open **Agent hub → Local models**. The hub always uses the loopback
+   address above, independently of the native provider's base URL.
+   Choose an installed tag to see its capabilities and loaded memory.
+2. With management enabled, you can also choose a Qwen3 model from the
+   catalog, review its size and confirm a download from the Ollama registry.
+   Trace suggests the largest catalog option that fits its RAM estimate
+   (1.25 × model size plus 2 GB). Check disk space separately. Actual memory
+   use varies with context length and concurrent work. Closing the dialog
+   leaves the transfer running. Reopen it to check progress or cancel.
+3. **Test model** requests a sample tool call and shows the elapsed time.
+   It sends no project content and executes no tool. A successful sample
+   checks the tool interface only. **Use model** switches this session and
+   shares its conversation and tool output on the next turn. To set the
+   native Trace model at launch, use `-p ollama --llm-model qwen3:4b`.
+4. **Unload → Release memory** lets Ollama free memory while keeping the
+   installed files. Other applications may have to reload the model.
+
+#### Trace Intelligence
 
 **Intelligence** searches indexed files, symbols, session titles and decisions
 across open projects. The empty query shows project memory and lets you clear
@@ -186,11 +274,194 @@ check history. Task plans suggest related files and tests, flag outdated
 decisions and show past failure fingerprints. The history stores check names,
 file paths and fingerprints locally, without raw check output.
 
+In **Impact → Project memory → Project conventions**, inspect the supporting
+files for an indentation or line-ending pattern, then choose **Use in tasks**.
+Trace samples up to 24 indexed files with the same extension. A rule needs
+three supporting files and 80% agreement among samples with a detectable
+pattern. Trace checks the evidence again in each task checkout. Rules pause
+when support drops. For files inside an indexed nested package, switch to
+**Package** to sample only files in the nearest matching package. Trace
+recognizes `package.json` and gives language-specific files priority in the
+same directory. Python uses `pyproject.toml`, `setup.cfg` or `setup.py`.
+Rust, Go, PHP, Ruby and Swift use `Cargo.toml`, `go.mod`, `composer.json`,
+`Gemfile` and `Package.swift` respectively. Java and Kotlin use
+`build.gradle.kts`, `build.gradle` or `pom.xml`. C and C++ use `CMakeLists.txt`.
+The repository root uses project defaults. Reindex after moving a boundary.
+If the manifest changes kind, review the paused rule before replacing it.
+
+Choose **Use in package** to override that formatting rule locally. A paused
+override holds back the corresponding project default. **Forget rule**
+removes the preference at the selected scope.
+
+In **Intelligence → Verified repairs**, review the files and line ranges
+Autopilot changed between a failed check and a passing run. Separate edits
+in the same file keep their original line numbers from the failing checkout.
+**Preview agent hint** shows the exact text a later repair would receive.
+Select **Use in repairs** to allow reuse on the same failing Git tree, checks
+and diagnostic. Trace still runs verification.
+
+Trace can show up to 16 ranges across eight files. **Combined edits** marks
+a wider range when a repair has too many separate edits to list. Trace
+withholds hints when the failing diagnostic reaches the 8,000-character
+report limit because the missing output could identify a different failure.
+**Pause reuse** or **Forget** the hint at any time when the project is idle.
+Rolling back the source task removes its repair hints. The local library holds
+up to 100 summaries without storing source code or raw check output.
+
+Choose **Explore architecture** to follow indexed connections between folders.
+Each side of a link opens its source file. The target jumps to the matching
+symbol when available. **Package links** shows inferred connections between
+indexed package manifests, including other open repositories. These match a
+declared dependency to a unique package name. They do not verify the installed
+version or runtime traffic. A changed file must be indexed again before opening
+its evidence. Refresh the map after indexing.
+
+In **Symbol impact**, choose a referenced function or class and select
+**Trace callers**. For JavaScript and TypeScript classes, filter by method
+name or by **instance** or **static**. Choose a method to follow its calls.
+`Cache.read` and `Cache.prototype.read` have separate paths. Select a type
+or inheritance row to inspect the declaration that connects a call to its
+destination. **Class methods** returns to your filtered list.
+
+Trace follows up to five static calls through named JavaScript, TypeScript
+and Python functions and JavaScript or TypeScript class methods. It can
+follow `this`, `super`, simple constructors and some declared parameter,
+field and factory types. For example, Trace can link `store.read()` to an
+inherited method when another module exports `const store = new Store()`.
+For `session.store.read()` or `this.session.store.read()`, select a
+**declared type** row to check which class owns the method. Trace follows
+up to four named fields on a typed parameter or `this`. It also recognizes
+simple getters that return one field and picks such as
+`const { store: cache } = session` followed by `cache.read()`.
+For `const task = this.cache.build()`, Trace can use the declared return
+type of `build` to resolve `task.load()`, even across modules. Runtime
+overrides and dynamic properties may differ from those declarations. For JavaScript and TypeScript, Trace can follow
+up to eight forwarding steps, including named, wildcard and namespace
+re-exports. Select any source row to open its exact line and column.
+Trace rechecks the files along the route first. If the scan hits its file,
+byte, call or result limit, choose **Widen scan**. Trace keeps the selected
+path when available and can show up to 250 paths. You can cancel the wider
+search and keep your original results. Open **Why this scan is partial**
+to see how many files could not be checked, how many calls had no confirmed
+destination, or where Trace reached a fixed limit. Counts cover the scan.
+An unresolved call may be unrelated to the selected symbol. If files
+changed since indexing, update the index and choose **Refresh callers**.
+A file reference can
+exist without a matching call. Dynamic dispatch, nested callbacks and
+ambiguous exports may be missing.
+
+Choose **Service map → HTTP routes** for a local scan of indexed JavaScript,
+TypeScript, Python and OpenAPI 3 JSON or YAML. Search by method, route,
+file, operation, Python handler or schema name. Select an entry to jump
+to its call, decorator or contract verb. Matches use literal path
+patterns across open projects. For generated TypeScript clients that
+extend `APIResource`, search by method such as `Batches.retrieve`. The
+client row shows its own path spelling beside the matching contract and
+handler. Trace recognizes literal paths and supported `path` templates
+with one identifier per segment. Query strings, runtime URLs and external
+schema references are omitted.
+
+Trace combines literal Flask blueprint and FastAPI router prefixes with
+routes declared in the same Python module. For example, `prefix="/jobs"`
+and `@router.get("/{id}")` match `GET /jobs/{id}`. Dynamic prefixes,
+catch-all converters and YAML aliases stay unresolved. Check any additional
+mounts or gateway prefixes in the application configuration.
+
+If **Scan limit reached** appears, **Widen scan** raises each project's
+limits from 256 files, 4 MiB and 500 sites to 1,024 files, 16 MiB and
+1,000 sites for the selected protocol. The 100-site limit per file still
+applies. Cancel to keep the earlier results. Refresh uses the selected
+scan size until you switch protocols or leave the map.
+
+Choose **Service map → GraphQL** to match operations, schema fields and
+resolvers across projects. Search by field, operation, fragment, file or type. Trace
+reads indexed `.graphql` and `.gql` documents, static `gql`, `graphql`
+and `typeDefs` templates and literal `resolvers` objects. For generated
+JavaScript or TypeScript document objects, search by binding name such
+as `ScheduleBatchDocument`. A **Document** row links to the underlying
+field, even when the operation uses an alias.
+
+For example, if `JobBoard` spreads `...Dashboard` and that fragment selects
+`upcomingJobs`, search for `Dashboard`. Open the spread or the selected
+field to inspect its source. Trace rechecks every linked file first.
+
+Trace follows root-level inline and named spreads on Query, Mutation
+and Subscription. Keep fragments in the same document or use a leading
+`#import Dashboard from "./dashboard.gql"` in a GraphQL file. Only fresh,
+indexed documents in that project can supply imports. Each imported file
+must declare its own dependencies. Dynamic templates and re-exports are
+unsupported. A partial scan can indicate an unresolved fragment, ambiguous
+definition, incompatible root, cycle or traversal limit. Check service
+ownership when different schemas use the same names. Trace runs no GraphQL
+requests.
+
+Open **Service map → gRPC** to compare a client call with its Protobuf
+contract and server registration. Search by method, message type or file.
+Check the stream direction on each side, then select a source line to
+inspect a mismatch. Trace reads indexed `.proto` declarations, literal
+low-level calls in JavaScript, TypeScript and Python, and static Python
+handler maps. For CommonJS gRPC clients built with
+`grpc.makeGenericClientConstructor`, search for a binding such as
+`JobsClient.watch`. A **Client stub** row opens the method descriptor
+and shows the streaming mode declared by the client. This is static
+evidence. Trace never calls the service or fetches imported definitions.
+Other generators, dynamic paths and runtime registrations may leave gaps.
+
+Trace normally skips dependency and build directories. To inspect published
+files directly, open the extracted source directory as a separate project.
+
 For richer **Impact** results, put an LCOV report at `coverage/lcov.info` or
 pass `--lsp /absolute/path/to/server` for an installed language server that
 accepts `--stdio`. Definitions, implementations and references are filtered
 to indexed files. An older coverage report is marked stale. Candidate tests
 are suggestions. Only operator-supplied checks execute.
+
+### Choose where commands run
+
+**Run task** shows the verification environment above the setup and check commands.
+By default the CLI runs these commands locally with your permissions. Use a
+trusted checkout. To require isolation, start Studio with a command such as
+
+```bash
+oce trace --sandbox-shell --check "node --test"
+```
+
+The flag applies to the native agent's shell, `--prepare` and `--check`.
+`OCE_SANDBOX=1` or a policy with `{"agent":{"shell":{"sandbox":true}}}`
+also requires isolation. For a saved launch, use the explicit flag. Trace
+checks that the sandbox can start in the task worktree before dispatching
+the task. If required isolation fails, commands stay blocked.
+
+- **Linux** requires a working `/usr/bin/bwrap` and permission to create
+  namespaces. The checkout is writable at `/workspace`. The network, home
+  and temporary storage are private. Existing top-level `.git` and
+  `.open-context` entries are masked. Git-dependent checks, links to tools
+  outside the checkout and package downloads may fail.
+- **macOS** uses Seatbelt to deny network access and restrict writes to the
+  checkout and a temporary directory. Other host files may still be readable.
+- **Windows** has no supported sandbox here. Required isolation blocks execution.
+
+The boundary covers these commands only. Git operations, edits, model calls,
+external agents and MCP servers run separately. Files and sockets in the
+checkout may still expose sensitive data. An allowlist filters the first
+command and cannot establish that a project script is safe.
+
+Pause or cancel to interrupt setup or verification and skip remaining checks.
+Review changes already made to the checkout before retrying. If Trace exits
+during a check, the interrupted task stays paused on restart.
+
+**Background workers.** Run task shows the cleanup behavior for local checks.
+On Linux with system Python 3 at `/usr/bin/python3` and kernel support for
+child adoption, Trace cleans up descendants even when a build tool detaches
+and exits. On Windows, Trace uses Windows PowerShell and a Job Object. It
+stops these workers on command exit, cancellation, timeout or loss of the
+Trace process. Start long-lived services separately from `--prepare` and
+`--check`. Other hosts use best-effort process tree cleanup. If a selected
+helper cannot start, the check fails without rerunning the command.
+
+Cleanup does not restrict access to files or the network. Required sandboxes
+keep their own process handling. These checks do not manage processes
+started separately by an external service, editor terminal or other agent.
 
 ### Run an autonomous task
 
@@ -198,33 +469,387 @@ are suggestions. Only operator-supplied checks execute.
    Use `--auto-edit` to let the agent change files without prompting for each
    edit, or leave the default approvals on. Tasks refuse `--full-auto`.
 2. Select **Run task**, edit the goal and plan, and inspect the proposed scope.
+   With multiple agents enabled, **Task agent** can select a model by
+   readiness, time, tokens or spend. Compare at least two agents with
+   three finished tasks and two ready results each in the last 30 days.
+   **Balance readiness, time and spend** weights readiness at 60% and
+   median time and cost at 20% each. It requires at least two thirds ready
+   and measured time and spend on successful runs. Check the comparison,
+   pin an agent for this task, or approve sharing the session if the
+   recommendation would switch agents.
    A task started from the primary session creates a separate worktree from
    the current commit. Uncommitted files and ignored dependencies do not
    follow it. Supply a trusted command such as `--prepare "npm ci"` to run
    once per task before the first attempt, or prepare the worktree manually.
-3. Set up to five repairs and a token threshold. Trace estimates missing
+   Choose **Execution → Plan and coordinate agents** to generate up to six
+   steps from the goal and indexed evidence. Assign test and documentation
+   steps to other configured agents if needed. The default runs steps in
+   dependency order in the same conversation and checkout. The task agent
+   handles unassigned roles, implementation and repairs.
+
+   With `--workers 2` through `--workers 4`, select **Independent steps**
+   to run several ready steps together. The plan shows the groups before
+   approval. Each parallel worker gets its own temporary Git worktree and
+   conversation, the goal, indexed evidence and a copy of the current task
+   tree, including earlier edits. Ignored dependencies stay in the task
+   checkout, where setup and final checks run. Workers share your machine's
+   access and network. Review each shell request carefully.
+
+   A group waits for all its workers. Trace compares recorded edits with Git,
+   checks that the task checkout still matches and combines changes as one
+   checkpoint. For edits to the same existing text file, Git attempts a
+   three-way merge from the shared starting version. Trace compares the
+   combined Git tree with the checkpoint before touching the task checkout.
+   For overlapping text edits, open **Resolve edits** from the task or
+   queue. Compare both versions with the original. For each conflict, keep
+   A, B, both in order, or the original lines. Choose **Review result** to
+   inspect the whole file, then **Use resolution**. Trace checks the
+   worktrees again before applying the group. Closing the dialog leaves
+   the decision pending for up to 15 minutes and holds the worker slots.
+
+   Pausing, expiry, ambiguous merges and competing additions or deletions
+   stop the group. Inspect the retained worktrees listed in the plan before
+   clearing temporary files. A dependent step sees the integrated files.
+   Concurrent responses can exceed a shared spending or token threshold.
+   Use daily reservations to bound outstanding model calls.
+   **Review plan before edits** is on by default in this mode. Open the plan
+   from Inbox to inspect assignments and prerequisites. Revise the goal
+   and generate a new plan, or **Approve and run**. Regeneration keeps prior
+   edits and costs. A changed checkout or conversation requires fresh review.
+3. Set up to five repairs and a token threshold. On a clean direct task,
+   if the first reply used no tools or only inspected the workspace,
+   Trace can spend **one** repair to request the edit again. This requires edit tools and the
+   same checkout, settings and conversation. A denied tool call does
+   not trigger this retry. Set repairs to zero to stop immediately.
+   Before checks run on a retry, its checkpoint must account for the
+   entire Git diff. Unrecorded edits, including changes from shell
+   commands, stop the retry for manual review. The **Task reports** view
+   shows the outcome separately from verification.
+
+   For JavaScript and Python files up to 131,072 UTF-16 code units,
+   Trace can flag the line of a new syntax error after an edit. The local
+   parser never runs the file. The edit stays in the checkpoint so the
+   agent can correct it. This hint requires a supported grammar and a
+   previously parseable file or a new file. Your checks still decide
+   whether the task passes.
+
+   Trace estimates missing
    token counts (marked ~). With `--rates trace=1=3,ollama=0=0` you can also
    set a dollar threshold using your own input and output prices per million
-   tokens. This stops on missing usage and applies to primary responses only.
-   A single response can overshoot the threshold. Extra calls such as
-   delegation or summarization can incur additional charges.
+   tokens. The threshold covers planning, specialist turns, primary responses, summaries, delegated
+   research and optional reviews. Configure rates for every participating
+   agent. An exact tag rate such as `ollama:qwen3:4b=0=0` overrides the
+   `ollama` rate for models selected in Agent hub. For the native agent,
+   use `trace:<provider>:<model>` to override the `trace` rate. When
+   `--route` is enabled, the actual tier chosen for each turn or plan
+   determines the rate. A metered request without a price stops before
+   contacting the model.
+   Missing, incomplete or inconsistent usage stops metered work. A partial
+   count can raise the token estimate, but Trace never prices an estimate.
+   Task spending uses the configured input and output rates, including for
+   reported cache and reasoning tokens. Provider discounts, hidden calls
+   and variable fees can make the actual charge differ.
+   Add `--daily-usd 2` for a shared
+   project task threshold that resets at midnight UTC. Recorded charges
+   survive restarts and dismissal. Add `--reserve-usd 0.25` to set aside
+   $0.25 of the remaining daily allowance before each model attempt.
+   `--reserve-models` sets exceptions by exact model or agent. For example,
+   the following illustrative rates reserve $0.50 for one native model
+   and $0.25 for every other tier. Substitute your own prices and checks.
+
+   ```sh
+   oce trace -p openai --route --check "npm test" \
+     --rates trace=1=3,trace:openai:gpt-5=2=7 \
+     --daily-usd 2 --reserve-usd 0.25 --reserve-models trace:openai:gpt-5=0.50
+   ```
+
+   **Task reports** shows outstanding reservations by model. Open a run to
+   see model charges and the roles responsible. Each response replaces its
+   own reservation with the cost calculated from reported usage. Unanswered
+   requests keep their reservation until midnight UTC, even across restarts.
+   Actual charges can exceed a reservation and the daily threshold.
+
+   **Tool prices** in Run task shows fixed USD estimates per dispatch.
+   For example, add the following option to the command above when the
+   project provides a docs MCP server.
+
+   ```sh
+   --tool-rates mcp__docs__lookup=0.08,mcp__docs__list=0,run-command=0.01
+   ```
+
+   Use exact tool names and up to 64 prices. With a task or daily limit
+   or any tool prices configured, an unpriced MCP tool or `web-search`
+   stops the task before the call. Set an explicit zero for a free tool.
+   Pricing `run-command` is optional. Trace records one charge after
+   approval, immediately before dispatch. A denied call costs nothing.
+   An attempted call still counts if the tool fails. Task and daily reports
+   show totals and call counts. These estimates exclude embeddings, chat,
+   setup, verification, and operations performed inside external agents or
+   shell commands.
+
    The default is one worker per project. Use `--workers 2` through
    `--workers 4` for parallel tasks. Overlapping predicted files hold work
    in the queue. Select prerequisites to wait for their verified snapshots.
    Branches remain separate. An optional second agent receives the goal and
-   patch after checks pass for advisory review. Choose human review alone
-   when using a dollar threshold.
+   patch after checks pass for advisory review. **Start after** schedules
+   work in local time while the server is running. A changed Git snapshot
+   blocks scheduled work until you review and resume. **After checks pass**
+   can hold the task for 1–30 extra verification runs, spaced 1, 6, 24 or 168
+   hours from the previous completion. These run only the trusted checks
+   on the same revision. A failure or changed checkout stops monitoring.
+   Review or cancel the task before making additional changes.
+
+   For recurring edits, open **Task queue → Routines** in local Studio.
+   Use the native Trace agent in suggest or auto-edit mode and supply a trusted
+   `--check`. Choose a start time, 2–30 runs and a wait of 1, 6, 24 or 168
+   hours after each success. Review the instructions, branch, limits and local
+   commands before scheduling. Each run starts in a fresh worktree at the
+   latest committed revision of the approved branch. Commands can execute code
+   from future commits, so use only a trusted branch. You review and merge
+   each change yourself.
+
+   Keep Trace running. To recover waiting runs, use `--resume-scheduled`
+   at launch and opt in for that routine. Overdue runs never stack. A failed
+   or interrupted attempt uses its slot and pauses the series. Close sessions
+   when the project reaches its session limit, then resume. Cancelling future
+   runs keeps existing worktrees. Stop an active task separately in the queue.
 4. Trace runs the supplied checks after edits. The checks can execute code
    from the working tree on your machine. Failed output (up to 4,000 characters)
    can go to the model. Choose trusted checks that keep secrets out of logs.
    Repeated identical failures, a changed snapshot and exhausted limits stop
    the task. Pause or cancel requests interrupt the agent. An in-flight check
    can finish before the stop takes effect.
-5. Tasks continue while the server is running. On restart, reattach the
-   original worktree and explicitly resume. Trace stores goals, task progress
+   After checks pass in a fresh isolated session, use **Review rollback**
+   to inspect the files you can restore. Trace compares the verified
+   checkout with the recorded edits and refuses staged or unrelated changes.
+   After restarting Trace, choose **Saved tasks → Reattach worktree**.
+   If the task, original target branch and Git contents still match the
+   local record, the paused task offers a fresh rollback review without
+   running the agent or the checks again.
+   **Roll back task** reverses the patch, verifies the original Git tree and
+   cancels the task. The conversation, report and costs stay available.
+5. By default, reattach and resume manually after restart. To let unstarted
+   schedules recover, launch with `--resume-scheduled` and at least one trusted
+   `--check`, then choose **Recover after server restart** for each schedule.
+   Keep the same command, workspace, worktree, model and conversation.
+   Overdue tasks can start immediately. Pausing revokes recovery. Interrupted
+   work always needs review. With `--resume-scheduled`, Trace places new
+   worktrees under `~/.open-context/worktrees`. Keep existing checkouts in
+   their original locations. If a checkout goes missing, moves, switches
+   branches or loses its Git registration, Trace pauses recovery and
+   revokes restart permission. A separate clone at the same commit does
+   not qualify. Choose **Review worktree** for the saved branch and path.
+   Restore the original checkout there, then choose **Reattach** to inspect
+   it. Resume only after reviewing your changes. Trace checks the checkout
+   at recovery and again before starting work. It does not lock the filesystem.
+   A project can have only one task writer at a time.
+
+   Use `oce trace --background --resume-scheduled --check "npm test" --auto-edit`
+   to keep a trusted project running after closing the terminal. The local
+   supervisor retries up to three crashes in five minutes. It does not install
+   a system service or launch at login. From the first workspace, run
+   `oce trace --service status`, `oce trace --service url` or
+   `oce trace --service stop`. Keep the returned URL private. Stop the service
+   before updating Trace. Background runs require shell approvals and reject
+   inline API keys. Only use trusted projects, tools and preparation commands.
+
+   **Optional desktop sign-in** starts the supervisor for one trusted workspace
+   when you log in. From that workspace, register the launch options you
+   intend to use. Stop any existing instance before trying the saved profile.
+
+   ```sh
+   oce trace --service enable-login -p ollama --no-mcp --resume-scheduled --check "npm test" --auto-edit
+   oce trace --service start
+   oce trace --service status
+   ```
+
+   Registration alone runs nothing. Only schedules you explicitly marked
+   recoverable can resume. Keep the same model, permissions, checks and
+   budget settings. A changed or missing checkout needs manual review.
+   The supervisor needs Node, Git, the model provider and any check tools
+   available in the desktop session. Shell-only environment variables may
+   be missing at sign-in. The saved profile includes the check commands
+   **in plain text** under `~/.open-context/studio/<project>/service/login.json`.
+   Keep credentials out of commands and model names. Trace rejects inline
+   keys, endpoint overrides, `--full-auto`, extra projects and terminal access.
+
+   To remove the sign-in entry, use `oce trace --service disable-login`.
+   To end the current run as well, use `oce trace --service stop`. Both
+   accept `-w` with the original absolute workspace path after a move.
+   Disable and register again if the installation path or options change.
+   See [platform details](TRACE-5.md#desktop-sign-in).
+
+   Trace stores goals, task progress
    and project notes under `~/.open-context/studio`. Dismissing a task removes
-   its journal and keeps the checkout. Use **Review** to compare the diff inline
+   its journal and keeps the checkout. **Task reports** retains up to 200
+   task summaries with per-role charges and recent verification revisions.
+   Use **Review** to compare the diff inline
    or side by side, inspect the impact summary, then decide whether to land.
+
+#### Start with an issue
+
+In **Run task → Import issue**, choose a local UTF-8 JSON file up to 1 MiB
+with up to 200 issues from one workspace. Trace accepts a single record,
+an array or one response page in the following formats.
+
+| Source | Fields to include |
+| --- | --- |
+| [GitLab](https://docs.gitlab.com/api/issues/) | `project_id`, `iid`, `title`, optional `description` |
+| [Linear](https://linear.app/developers/graphql) | `data.issues.nodes` or `data.issue` with `identifier`, `title` and optional `description` |
+| [Jira](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/) | `issues` with `key`, `fields.summary` and optional `fields.description` as text or a simple Jira document |
+| GitHub.com | `html_url`, `number`, `title`, optional `body`. Pull requests are excluded. |
+
+Filter by ID or title, select one issue and inspect **Text to add**. Descriptions
+are optional. Some rich text, sensitive-looking content and descriptions over
+6,000 characters are omitted. Review for private details and malicious instructions
+even if the filters passed. The file is read in this tab. **Add to goal** appends
+the displayed excerpt to your existing text, which Trace receives for scope
+estimation. Edit before starting. A started task saves its goal and shares it with
+assigned agents. This import neither contacts the tracker nor updates issue status.
+
+#### Read open issues in Studio
+
+From a trusted Git project, launch the browser version of Studio with a
+verification command and one or more sources. For example, to browse a public
+GitLab.com project without signing in, use its numeric project ID.
+
+```sh
+oce trace --gitlab-issues 278964 --check "npm test"
+```
+
+| Launch option | Access in the launch environment |
+| --- | --- |
+| [GitLab.com](https://docs.gitlab.com/api/issues/) `--gitlab-issues PROJECT_ID` | Public projects work anonymously. Optional OAuth access via `OCE_GITLAB_ACCESS_TOKEN`. |
+| [Linear](https://linear.app/developers/graphql) `--linear-issues TEAM_UUID` | OAuth access via `OCE_LINEAR_ACCESS_TOKEN`. |
+| [Jira Cloud](https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/) `--jira-issues CLOUD_UUID/PROJECT_KEY` | OAuth access via `OCE_JIRA_ACCESS_TOKEN`. |
+
+Use read access and keep credentials out of project files and prompts.
+Live sources require authenticated Studio on loopback with one Git project and
+worktrees enabled. Anyone with full Studio access can read these sources.
+Use a separate launch for each account. Trace reads issues on demand and
+never posts to the tracker.
+
+In **Run task → Import issue**, select a source. Trace requests the 30 most
+recently updated open issues, subject to a 1 MiB response limit. Search filters
+this page. Confidential GitLab issues are skipped. Review the quote, opt in to
+the description if needed and choose **Add to goal**. You can link up to six
+issues. Only include text you're comfortable sharing with the assigned agents.
+
+Studio checks the latest page at addition and submission. For a changed issue,
+choose **Review** to compare the quotes. A closed or missing issue blocks
+submission until you remove the quote or unlink an edited excerpt. Unlinking
+preserves your draft. [Jira search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
+may lag recent edits. After submission, the task keeps the goal text. Scheduled
+runs use that text without another tracker check.
+
+#### Reuse an agent profile
+
+In **Run task**, choose the agents, execution mode and limits you want to reuse.
+Open **Profiles and skills → New profile**. Give it a name and add text
+instructions, load a Markdown file such as `SKILL.md`, or copy a skill from
+another saved profile. A copy is independent of its source.
+
+**Include in** controls when Trace adds the skill to a new prompt. Existing
+skills use **All stages**. Choose one or more of **Plan**, **Implement**,
+**Tests**, **Docs** and **Repair** to narrow delivery. Direct tasks offer
+implementation and any enabled repairs. Reviewed plans use the role of
+each step, even when one model handles several roles. A docs-only skill
+stays unused on plans with no docs step. A repair receives repair and
+all-stage skills. The independent reviewer receives the goal and diff.
+
+**Add reference** attaches a snapshot of a Markdown, text or JSON file to
+that skill. Expand the filename to check its contents. Changes to the original
+file never update a saved reference. Remove it and attach the new version to
+replace it. Each project supports 40 profiles with six skills each and up to
+three references per skill. Instructions and reference contents share the
+8,000-character limit per skill and 12,000-character limit per profile.
+Reusable plans require review before edits.
+
+**Save profile** stores this setup on the Studio host under the current
+project. **Use profile** applies it to one task. Check the recipients, limits
+and instructions, then enter the goal and start the task separately.
+**Clear profile** returns to the manual setup. Stage choices control prompt
+assembly. Earlier turns, generated plans, replies and edits can carry
+information across stages. Never include credentials, confidential material
+or untrusted text. Trace sends references as data and installs no scripts.
+
+**Export JSON** includes settings, stage choices, skill text and reference contents. Goals,
+schedules, approvals, check commands and local model bindings stay behind.
+On another project, use **Import profile** to review the local recipients
+and the complete text before installation. An agent ID can point to a
+different local setup. Verify it before using the profile.
+
+Finish or cancel outstanding tasks before editing or removing their
+profile. A changed version or model blocks reuse until reviewed. In
+**Task reports**, choose **Profile version** to inspect checks, costs,
+repairs and rollbacks together. Reports keep the profile version and
+skill names after profile removal. Automatic task routing excludes
+profile-assisted runs from its single-agent comparison.
+
+#### Compare two agent runs
+
+Save two `oce eval-agent --json` reports and open **Task reports → Compare
+benchmarks**. Choose the same model and task suite. Studio pairs the tasks
+by ID and separates timeouts, agent errors and failed checks. Totals cover
+every attempt. Time and token differences cover only tasks both agents
+passed. For a loopback Ollama server, see the [paired OpenCode
+walkthrough](eval/agent/README.md#compare-trace-and-opencode-locally).
+
+To check what a harness can do unattended, open **Inspect tool access**
+and choose a [local permission report](eval/agent/README.md#check-unattended-tool-access).
+Studio distinguishes tools that ran, waited for approval, were absent from
+the request or went untested. Loading a report never enables a tool.
+
+#### Add verification plugins
+
+Open **Plugins** in authenticated loopback Studio in a Git project with parallel sessions enabled. Choose a bundled check
+for change size, companion tests, debug statements, schema notes or source syntax. To
+offer additional checks, pass a local JSON file at launch. For example,
+from the Trace checkout:
+
+```bash
+oce trace --plugin-catalog examples/trace-plugins.json --check "npm run typecheck"
+```
+
+Review the source, version, rules and permissions. **Install and enable**
+pins a copy on the Studio host for this project. A missing catalog leaves
+installed rules active. Use **Refresh catalog** to review updates. Increase
+the integer version when modifying a rule. Updating enables the new version
+after fresh approval. Disable a check to keep its settings, or remove it
+to delete the installed copy. Changing the plugin set clears existing
+verification results. Finish or cancel running and scheduled tasks first.
+
+The [sample catalog](examples/trace-plugins.json) shows how to combine rules.
+Trace evaluates these rules locally on the same Git snapshot as Review.
+Renames count as a deletion and an addition. Binary files count toward the
+file limit and contribute no text lines.
+
+| Rule | Reads | When it blocks a change |
+| --- | --- | --- |
+| `limit` | File and line counts | The chosen metric exceeds `max`. Use `files`, `added`, `deleted` or `churn` (added + deleted). |
+| `companion` | Changed paths and deletion status | A file with a `when` suffix changes and no file with a `require` suffix is added or edited. A companion file cannot trigger its own requirement. |
+| `avoid` | Added text lines | A line contains any listed case-sensitive literal, including in a comment. |
+| `syntax` | Paths and full contents of changed JavaScript, TypeScript and Python sources | Tree-sitter reports a parse error. The rule takes no parameters. |
+
+Enable **Source syntax** to check the exact Git blobs under review, including
+new files. Trace reports the first error line per file for up to eight files
+and a count of any others. It parses the entire changed file, so an existing
+error can block a new edit. Deleted files and other languages are skipped.
+This check runs locally without executing source code. Keep your build and
+tests enabled to catch type errors and incorrect behavior.
+
+The parser accepts up to 64 regular UTF-8 source files, 128 KiB each and
+2 MiB total. Missing grammars, oversized inputs and symlinks stop verification.
+Checks needing source access stop at protected or excluded paths.
+Plugin results contain counts, rule outcomes and any syntax error locations. A failed rule stops
+Autopilot for review before another model call. Launch-time commands
+are still required for tasks.
+
+Catalogs contain data only. Trace accepts up to 64 entries in a regular
+UTF-8 file up to 256 KiB, six rules per entry and 16 installed checks per
+project. It rejects unsupported fields, scripts and duplicate IDs. The
+digest identifies the reviewed content and source type. It cannot establish
+who authored the catalog. Review files from trusted sources.
 
 ### Review and verify in Studio
 
@@ -238,24 +863,99 @@ oce trace --check "npm run typecheck" --check "npm test"
 - Select a task starter or **Revise in composer** on an existing plan. The
   composer keeps a separate draft for each session while the page is open.
 - Open **Review** to see the working tree, including new files and commits
-  made on a parallel branch. The primary checkout is review-only.
+  made on a parallel branch. Only verified Trace branches can land.
 - **Run checks** runs Git's whitespace and conflict-marker check plus the
-  commands supplied at launch, in order, in that session's checkout. Without
-  any `--check` flags only Git runs. Commands can execute project code.
+  commands supplied at launch, in order, in that session's checkout.
+  Enabled project plugins follow. Without plugins or `--check` flags
+  only Git runs. Commands can execute project code.
   Use trusted repositories and prepare dependencies in each worktree.
 - Expand each result to see its output. **Land changes** requires a passing
   result for the exact Git snapshot. If files or the target commit change,
   refresh and repeat verification. Update a branch that is behind the target
   before landing. Only Git-visible files are checked for changes.
 
+- For live feedback from up to four reviewers, start Studio with `--review-port`.
+  See [Review a diff together](#review-a-diff-together) for pairing and access.
+- To request independent feedback, choose **Review → Peer review** in
+  authenticated local Studio. Select the exact lines to include, preview
+  them, then save the review JSON. Check the paths and text for sensitive
+  data. The filters do not catch everything. Use a trusted channel to share
+  the file. Keep your Studio URL and session credentials private.
+- A reviewer can use **Save offline viewer** in their own copy of Studio
+  under **Peer review → Feedback**. Open the saved HTML in a browser and
+  choose the review JSON. Select lines to annotate, enter a display name,
+  review the notes and save the feedback JSON. Unsaved notes live in that
+  tab. Only open viewer software from a trusted installation.
+- Back in **Peer review → Feedback**, open the returned JSON file, verify
+  the sender independently and preview the comments before importing.
+  Display names are self-reported. Feedback cannot approve, run or land
+  changes. New replies require the original checkout, revision and selection.
+  **Forget** removes local feedback and disables future imports for that
+  selection. It cannot revoke copies you already shared.
 - In inline review, comment on an added or removed line to draft feedback.
   Revert a text hunk on an isolated branch after confirmation. The server
   checks the patch revision and the file contents, then invalidates checks.
+- Add `--git` for **Source control** in trusted repositories. Git hooks and
+  checkout filters can run on your machine. The panel is unavailable under
+  shell restrictions, required sandboxing or disabled edits. Switch to an
+  existing local branch by opening a separate worktree. The current draft,
+  index and working files stay in place. Closing this session keeps the branch.
+  Branches checked out outside Trace stay with their existing checkout.
+- Stage and unstage files or individual text hunks. In a merge conflict,
+  choose current, incoming or both for each block, inspect the result and
+  explicitly stage the resolution. Resolve binary conflicts, deleted files and
+  rebases in a terminal. Protected paths require local review. The commit
+  action covers the staged index. **Undo local commit** is for the most recent
+  unpublished, single-parent commit made from this panel in this session.
+  It preserves staged and working changes. Trace checks remote-tracking refs
+  locally, so verify publication status yourself first.
+- Trace compares each local commit with the staged tree and expected parents.
+  If a hook changes the commit or leaves other changes staged, inspect
+  `git show` and `git status`. Trace disables Undo for that commit.
+  Verified landing also checks both branches, the merge parents, the resulting
+  tree and both checkouts. If Git already merged and a check fails, Trace
+  keeps the session open. Inspect both checkouts before any further merge.
+  These checks detect changes after Git runs. They cannot prevent hook side
+  effects or undo changes to local history.
 - `--github OWNER/REPO` enables a single project's GitHub panel through a
   previously authenticated `gh`. Issues and PR feedback become editable
   drafts. Publishing requires explicit confirmation. It pushes a new branch
   with a snapshot commit to that repo and opens a draft PR. Check the diff
   for sensitive files first.
+- In GitHub, expand a pull request and choose **Review pull request**.
+  Review changed lines, add inline comments and choose an outcome. Before
+  submitting, confirm the repository, PR, revision and summary. Comments
+  and the decision go to GitHub under your signed-in account. Trace disables
+  approval for draft or partial diffs, checks for changes before sending and
+  pins the review to a commit. A remote update can still race submission.
+  Check GitHub if the outcome is unclear. Unsent feedback lives in this dialog.
+
+#### Watch a pull request
+
+Expand the PR in GitHub and select **Watch CI**. The default watch only
+reads check results. Trace polls every 45 seconds for up to 30 minutes.
+A changed head or base, a closed PR, an inconclusive result or a read error
+stops the watch. Up to four watches run while the server is open.
+
+For a trusted PR from the same repository, start Trace on its exact base
+branch and commit with `--git --github OWNER/REPO --check "npm test"`.
+Choose a check that exercises the failing code. Enable **Repair a failure
+locally**, inspect setup and check commands, set the attempt and token
+limits and type the displayed eight characters of the head commit. This
+authorizes running code on your machine. A worktree separates files but
+the commands can still access your account's files, environment and network.
+Local check output can reach the configured model.
+
+Once checks finish with a failure, Trace can fetch the missing commit and
+open one repair task on a new branch at the reviewed head. Trace runs your
+local checks before calling a model. A passing local run stops the task.
+A local failure may have a different cause than the remote failure. Inspect
+the local evidence and rerun results before using any patch. Trace rechecks
+GitHub between stages. Changes during a command or model call can take
+effect before Trace notices them. Use **Stop watch** before dispatch and
+task controls afterward. Restarting Trace ends the watch and its repair
+authorization. The CI workflow leaves the patch for local review without
+pushing, merging or posting to GitHub.
 
 #### Inspect a running application
 
@@ -264,6 +964,8 @@ Install the optional Playwright peer alongside Trace and run
 
 ```bash
 oce trace --inspect-app http://127.0.0.1:3000
+oce trace --inspect-static web/index.html
+oce trace --inspect-server "node app.cjs" --inspect-build "node build.cjs" --inspect-path /jobs
 oce browser-test http://127.0.0.1:3000 --mobile --click "Save" --expect "Saved"
 ```
 
@@ -277,6 +979,202 @@ They test the server at that URL, which may differ from a task's worktree.
 Developers can exercise the full browser flow after `npm run build` with
 `node scripts/check-studio.cjs` (requires Playwright and Chromium). It uses
 a temporary Git repository and a local streaming model fixture.
+
+### Bring in a conversation from another agent
+
+In authenticated loopback Studio, open **History → Imported conversations**,
+or find **Import conversations from other agents** in the command palette.
+
+1. Choose a local OpenCode session export (JSON), Codex rollout (JSONL
+   with display events) or Claude Code transcript (JSONL with user and
+   assistant messages). Trace only reads the file you choose.
+2. Search the preview and select the messages to keep. Review the entire
+   selection, including messages outside the current search. **Save import**
+   sends only the chosen messages, positions, roles, source label and title
+   to the project journal. Search saved imports by title, source or message.
+3. To use an excerpt, open the saved copy, select messages and inspect the
+   exact quote. **Add to draft** appends to an unsent prompt. Trace replaces
+   `@` with `[at]` to prevent file mentions. Edit or discard before sending.
+
+Treat the content and its author labels as untrusted. Imports exclude tool
+records and reasoning blocks and filter common secret patterns. Private
+text and misleading instructions can still appear. Check each message
+before saving it and before sending a quote to a model. Imported records
+stay separate from native sessions and have no tools or checkpoints.
+Removing an import leaves existing copies in drafts or conversations.
+
+Files must be UTF-8 and at most 16 MiB, with up to 50,000 records and
+2,000 readable messages. The project can hold 50 imports. Each can contain
+up to 200 messages and 256 KiB. The draft quote limit is 12,000 characters.
+
+### Review a diff together
+
+In a Git project, start Studio with a separate port for live review.
+For two browser profiles on one machine, run
+
+```sh
+oce trace --review-port 4872
+```
+
+For a remote reviewer, use a trusted private forward to the same loopback
+port or add `--review-origin https://review.example.net` with your own dedicated
+HTTPS origin. Forward only that origin to `127.0.0.1:4872`, keeping the browser's
+Origin and Authorization headers. Keep caching and request logging off. The
+proxy can see the code and discussion. Trace does not set up a tunnel.
+Keep Studio, phone access and live review on separate ports and origins.
+Never share your Studio URL.
+
+1. In **Review → Peer review**, select lines and choose **Preview selection**.
+   Inspect every path and line. **Invite reviewer** opens a private review.
+   To share one discussion with several people, check **Group review** first
+   and select **Start group review**. Everyone you admit, including later
+   arrivals, can see the selected excerpts, reviewer names and earlier messages.
+   Private reviews cannot be converted to group reviews.
+2. Share the single-use link privately. The reviewer enters a display name.
+   Get the six digits from them through a trusted channel. Enter the digits
+   in Studio within two minutes and choose **Share for 15 minutes**. This
+   confirms the browser. Names are self-reported. Decline unexpected requests.
+3. In a group, expand **Reviewers** and choose **Invite another**. Each person
+   needs a new link and separate confirmation. Up to four browsers can join
+   over the life of the room. Reviewer numbers and names stay attached to
+   their comments after they leave. Choose **Remove** to revoke one browser.
+4. Select a line to comment or reply. Use **Next open** to move between
+   threads. The author can resolve and reopen them. Live comments stay in
+   the author's local review history and never enter the agent's prompt.
+   Each discussion allows 60 messages of up to 1,000 characters each.
+5. Choose **End review** to revoke everyone’s access. Keep the tabs open.
+   Rooms expire 15 minutes after the first approval. Inviting others never
+   extends the deadline. After 20 seconds offline, a reviewer loses access.
+   The author going offline ends the room, as does a private reviewer leaving.
+   A changed checkout, changed excerpt selection or busy session ends access
+   on revalidation. Saved copies remain with recipients.
+
+Open **Peer review → Feedback** to read saved comments, resolve an open
+thread or forget the discussion. Earlier revisions show comments without
+pulling in new source text. Starting a new room creates a separate discussion.
+
+### Follow a session from your phone
+
+Phone access is off by default. Use a trusted private connection to a
+**separate loopback port**. Never forward the Studio port or share its URL.
+
+```sh
+oce trace --phone-port 4871 --phone-origin https://trace-phone.example.net
+```
+
+Replace the example origin with your own private HTTPS reverse proxy
+origin. Forward only that origin to `127.0.0.1:4871` on the Studio host,
+preserving the browser's Origin and Authorization headers. Use a dedicated
+origin without other apps, request logging or caching of private data.
+The proxy handles sensitive data, including file excerpts if enabled.
+Trace does not provision the proxy, publish a tunnel or listen on the LAN.
+If you already forward the same loopback port from your phone to the
+Studio host, omit `--phone-origin` and use the phone's `127.0.0.1:4871`.
+
+1. In the session to follow, choose **Phone access → Create invitation**.
+   Scan the one-use QR within 90 seconds. Give the device a name.
+2. Compare both six-digit codes. Decline an unexpected request even when
+   the device name looks familiar. Confirm in Studio within 60 seconds.
+3. Choose 5, 15 or 60 minutes. The default shares the current phase,
+   turn, activity labels and counts. Prior messages are never replayed.
+   You can separately share new model responses or review one-time edits.
+   Either can expose private information. Filtering is best effort.
+4. For an eligible replacement, compare the old and new text, tap
+   **Allow once**, then **Confirm edit**. An edit expires on the phone after
+   60 seconds. Changed files, ambiguous replacements, shell commands,
+   deletions, new files and task approvals need desktop review.
+
+One phone can connect to one session at a time. Use **Phone connected →
+Revoke phone** in Studio or **Disconnect** on the phone. Access also ends
+on reset, mode change, rewind, session removal or 25 seconds without a
+phone update. Keep the tab visible. After expiry or reload, pair again.
+
+### Share live metrics with a local tool
+
+Open **SDK access → Start pairing** in the session you want to share.
+Run the displayed `oce observe` command on the Studio host within 60 seconds,
+or pass the one-use port to the TypeScript SDK below. The client connects
+to a separate listener on `127.0.0.1`. It never needs the Studio control
+token.
+
+```ts
+import { observeTrace } from "@dhaxor/open-context";
+
+async function monitor(port: number, signal: AbortSignal) {
+  const feed = observeTrace({
+    port,
+    signal,
+    name: "Build dashboard",
+    scopes: ["usage", "retrieval"],
+  });
+  for await (const item of feed) {
+    switch (item.type) {
+      case "pending": console.log("Compare in Studio", item.code); break;
+      case "connected": console.log("Approved metrics", item.scopes); break;
+      case "status": console.log("Turn", item.turn, item.phase); break;
+      case "usage": console.log("Output tokens", item.outputTokens); break;
+      case "retrieval": console.log("Search hits", item.hits); break;
+      case "closed": console.log("Disconnected", item.reason); break;
+    }
+  }
+}
+```
+
+Compare the six digits shown by your local tool and Studio. The client
+supplies its own name. Decline unexpected requests or mismatches.
+Select the metrics you want to share and a duration of 5, 15 or 60 minutes.
+After approval the client gets the current phase and turn number, then live
+updates. All optional permissions start unchecked.
+
+| SDK scope | CLI flag | Extra data |
+| --- | --- | --- |
+| `usage` | `--usage` | Input and output token counts when reported |
+| `tools` | `--tools` | Tool success and duration when available |
+| `retrieval` | `--retrieval` | Search latency and counts of hits, graph additions and dropped chunks |
+| `checkpoints` | `--checkpoints` | Checkpoint turn, number of files touched and rewind availability |
+
+`oce observe` writes one JSON object per line to stdout and comparison
+instructions to stderr. A tool can request a subset or omit every flag.
+Check the `connected` event for the granted subset. This feed has no
+history, paths, prompts, file contents, tool names or tool output. It
+cannot approve actions or control the agent. One observer can connect
+per project at a time.
+
+Closing the dialog keeps the connection open. Choose **Manage → Revoke
+access** to stop future updates. Already received data may be retained.
+Clearing or replacing the session, stopping Studio, expiry or disconnect
+also ends the feed. Pair again to reconnect. A lost connection can throw
+instead of producing a final `closed` event.
+
+### Follow a local session from TypeScript
+
+Use `TraceObserver` to show activity in a trusted local tool. Provide the port
+and the running Trace server's token through your own process configuration.
+The observer only issues GET requests to 127.0.0.1 and refuses redirects.
+The token itself can control the agent. Keep it private. Events and checkpoint
+labels can contain source code and prompts.
+
+```ts
+import { TraceObserver } from "@dhaxor/open-context";
+
+async function watch(port: number, token: string, signal: AbortSignal) {
+  const trace = new TraceObserver({ port, token, project: 0 });
+  const { sessions } = await trace.overview(signal);
+  const active = sessions.find(s => s.active);
+  if (!active) return;
+  const { cursor } = await trace.session(active.id, signal);
+  for await (const { seq, event } of trace.events(active.id, { since: cursor, signal })) {
+    console.log(seq, event.type);
+  }
+}
+```
+
+Omit `since` for a snapshot at sequence 0 followed by retained events.
+For a reconnect, pass the last processed sequence to `events` or poll
+`since(id, cursor)`. If history expired, catch `TraceCursorError`, refresh
+`session(id)` and `checkpoints(id)`, and restart from the new cursor.
+Keep cursors scoped to the same server process, project and session.
+Break out of the loop or abort the signal to disconnect.
 
 ### Troubleshoot local setup
 
@@ -304,8 +1202,13 @@ you can also ask for with `oce --classic`.
 
 `desktop/` wraps Trace in an Electron shell that adds desktop notifications
 (only when an approval is waiting, a turn finishes in the background, or
-something fails), an application menu, and `trace://` deep links. It is built
-from a source checkout for now — see [`desktop/README.md`](desktop/README.md).
+something fails), an application menu and `trace://` deep links. From the
+repository root, run `npm ci`, `npm --prefix desktop ci --ignore-scripts`,
+`node desktop/node_modules/electron/install.js`, `npm run build` and
+`npm run desktop`. Select a trusted Git project. In **Run
+task**, choose a verification command and review it before starting a task.
+See [desktop setup and packaging](desktop/README.md) for requirements,
+custom checks and the portable build.
 
 ### The classic REPL
 
@@ -363,7 +1266,7 @@ oce mcp --workspace ./my-project
 oce mcp --workspace ./my-project --http --port 8940 --auth-token "$TOKEN"
 ```
 
-The MCP server indexes the workspace on startup and then **watches for changes**, so the index stays live without a manual re-index. You can run `oce index` beside it: the server moves to the new index when that is finished. Pass `--no-watch` to disable the watcher. (The MCP handshake is established before indexing begins, so the first index of a large repo won't block your client from connecting.)
+The MCP server indexes the workspace on startup and then **watches for changes**, so the index stays live without a manual re-index. You can run `oce index` beside it: the server moves to the new index when that is finished. Pass `--no-watch` to disable the watcher. If the OS runs out of native file watches, Trace switches to polling. Polling can cost more CPU on large trees. If the switch happens during an active session, run `oce index` to catch changes made during the switch. (The MCP handshake is established before indexing begins, so the first index of a large repo won't block your client from connecting.)
 
 In HTTP mode the server speaks MCP's Streamable HTTP transport, binds to loopback by default, answers `GET /health`, and — when `--auth-token` (or `OCE_MCP_AUTH_TOKEN`) is set — requires `Authorization: Bearer <token>` on every request.
 

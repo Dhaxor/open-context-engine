@@ -12,6 +12,12 @@ import type { ContextBucket, ContextSnapshot, GraphEdgeRef, RetrievalStage, Retr
 
 export { scoreColor, SCORE_RAMP, BUCKET_COLORS };
 
+/** A positive metered charge should never look like an explicitly free call. */
+export function modelUSD(usd: number) {
+  if (!Number.isFinite(usd) || usd < 0) return "unknown";
+  return usd > 0 && usd < 0.0001 ? "<$0.0001" : "$" + usd.toFixed(4);
+}
+
 /** Compact token counts. Everything on screen uses one rule, so columns line up. */
 export function tokens(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "0";
@@ -137,7 +143,8 @@ export function riskColor(risk: number): string {
 /** `src/core/retriever.ts` → `retriever.ts` for tight columns, keeping the
  *  full path available as a title. */
 export function basename(path: string): string {
-  return path.split("/").pop() ?? path;
+  if (/^[A-Za-z]:[\\/]+$/.test(path)) return path;
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 /** Plain-text ellipsis. The terminal has its own ANSI-aware version. */

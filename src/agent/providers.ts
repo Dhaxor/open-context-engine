@@ -1,15 +1,16 @@
-import { AgentMessage, StreamEvent, TokenUsage, ToolCall, ToolDefinition } from "./types";
+import {referenceParts,type ReferenceFile} from "./references";
+import { AgentMessage, StreamEvent, ToolCall, ToolDefinition } from "./types";
+import { counts, usageReport, type UsageReport } from "./token-usage";
 
-export interface LLMResponse {
+export interface LLMResponse extends UsageReport {
   text: string;
   toolCalls: ToolCall[];
   stopReason: "stop" | "tool_use" | "length" | "error";
-  /** Provider-reported token usage for this call, when available. */
-  usage?: TokenUsage;
 }
 
 export interface LLMCaller {
-  call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal): Promise<LLMResponse>;
+  referenceEndpoint?():string;
+  call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse>;
 }
 
 function genId(): string {
@@ -17,15 +18,18 @@ function genId(): string {
 }
 
 export class OpenAICaller implements LLMCaller {
-  constructor(private model: string, private apiKey: string, private baseUrl?: string, private maxTokens: number = 4096) {}
+  private readonly inputBase = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+  referenceEndpoint(){return this.baseUrl || this.inputBase;}
+  constructor(private model: string, private apiKey: string, private baseUrl?: string, private maxTokens: number = 4096, private temperature?:number) {}
 
-  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal): Promise<LLMResponse> {
+  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
     const { default: OpenAI } = await import("openai");
-    const client = new OpenAI({ apiKey: this.apiKey, baseURL: this.baseUrl, maxRetries: 2 });
+    // ContextAgent owns retries. Each attempt must go through the task's reservation hook.
+    const client = new OpenAI({ apiKey: this.apiKey, baseURL: references ? this.referenceEndpoint() : this.baseUrl, maxRetries: 0, ...(references || this.baseUrl === "http://127.0.0.1:11434/v1" ?{logLevel:"off" as const,fetchOptions:{redirect:"error" as const}}:{}) });
     const toolDefs = tools.map(t => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters as any } }));
     const oaiMessages: any[] = [{ role: "system", content: system }];
     for (const m of messages) {
-      if (m.role === "user") oaiMessages.push({ role: "user", content: m.content });
+      if (m.role === "user") oaiMessages.push({ role: "user", content: references && m===messages.at(-1)?referenceParts("openai",m.content,references):m.content });
       else if (m.role === "assistant") {
         const msg: any = { role: "assistant", content: m.content || null };
         if (m.toolCalls?.length) msg.tool_calls = m.toolCalls.map(tc => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: JSON.stringify(tc.arguments) } }));
@@ -35,15 +39,21 @@ export class OpenAICaller implements LLMCaller {
       }
     }
     const req: any = { model: this.model, messages: oaiMessages, tools: toolDefs.length ? toolDefs : undefined, stream: true, stream_options: { include_usage: true } };
+    if (this.temperature !== undefined) req.temperature = this.temperature;
     if (usesMaxCompletionTokens(this.model)) req.max_completion_tokens = this.maxTokens;
     else req.max_tokens = this.maxTokens;
     const stream = (await client.chat.completions.create(req, { signal })) as unknown as AsyncIterable<any>;
     let text = "";
     const toolAccum: Record<number, { id: string; name: string; args: string }> = {};
     let stopReason: LLMResponse["stopReason"] = "stop";
-    let usage: TokenUsage | undefined;
+    let report: UsageReport = {};
+    let finished = false;
     for await (const chunk of stream) {
-      if (chunk.usage) usage = { inputTokens: chunk.usage.prompt_tokens ?? 0, outputTokens: chunk.usage.completion_tokens ?? 0 };
+      // OpenAI sends a final usage-only chunk. Some compatible servers attach
+      // the same data to the final choice. Interim counters are not final.
+      if (chunk.choices[0]?.finish_reason) finished = true;
+      if (finished && chunk.usage != null)
+        report = usageReport(chunk.usage.prompt_tokens, chunk.usage.completion_tokens, chunk.usage.total_tokens);
       const delta = chunk.choices[0]?.delta;
       if (delta?.content) { text += delta.content; onStream?.({ type: "text", text: delta.content }); }
       if (delta?.tool_calls) {
@@ -61,17 +71,18 @@ export class OpenAICaller implements LLMCaller {
       else if (finish === "stop") stopReason = "stop";
     }
     const toolCalls: ToolCall[] = Object.values(toolAccum).map(a => ({ id: a.id || genId(), name: a.name, arguments: safeJson(a.args) }));
-    return { text, toolCalls, stopReason, usage };
+    return { text, toolCalls, stopReason, ...report };
   }
 }
 
 export class AnthropicCaller implements LLMCaller {
+  referenceEndpoint(){return this.baseUrl;}
   constructor(private model: string, private apiKey: string, private baseUrl: string = "https://api.anthropic.com", private maxTokens: number = 4096) {}
 
-  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal): Promise<LLMResponse> {
+  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
     const anthropicMessages: any[] = [];
     for (const m of messages) {
-      if (m.role === "user") anthropicMessages.push({ role: "user", content: m.content });
+      if (m.role === "user") anthropicMessages.push({ role: "user", content: references && m===messages.at(-1)?referenceParts("anthropic",m.content,references):m.content });
       else if (m.role === "assistant") {
         const blocks: any[] = [];
         if (m.content) blocks.push({ type: "text", text: m.content });
@@ -93,12 +104,15 @@ export class AnthropicCaller implements LLMCaller {
       stream: true,
     };
     // Proxies give their address with or without /v1, as with Ollama.
-    const base = this.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+    let end = this.baseUrl.length;
+    while (end > 0 && this.baseUrl[end - 1] === "/") end--;
+    const base = this.baseUrl.slice(0, end).replace(/\/v1$/, "");
     const resp = await fetch(`${base}/v1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },
       body: JSON.stringify(body),
       signal,
+      ...(references?{redirect:"error" as const}:{}),
     });
     if (!resp.ok || !resp.body) {
       const text = await resp.text().catch(() => "");
@@ -110,8 +124,10 @@ export class AnthropicCaller implements LLMCaller {
     const toolCalls: ToolCall[] = [];
     const activeTool: Record<number, { id: string; name: string; input: string }> = {};
     let stopReason: LLMResponse["stopReason"] = "stop";
-    let inputTokens = 0;
-    let outputTokens = 0;
+    // Input fields arrive on message_start and may be updated by a
+    // cumulative delta. The initial output counter is not the final answer.
+    let input: unknown, read: unknown = 0, written: unknown = 0, output: unknown;
+    let stopped = false;
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -127,10 +143,14 @@ export class AnthropicCaller implements LLMCaller {
         if (!data || data === "[DONE]") continue;
         let evt: any;
         try { evt = JSON.parse(data); } catch { continue; }
-        if (evt.type === "message_start" && evt.message?.usage) {
-          inputTokens = evt.message.usage.input_tokens ?? 0;
-          outputTokens = evt.message.usage.output_tokens ?? 0;
-        } else if (evt.type === "content_block_start" && evt.content_block?.type === "tool_use") {
+        const usage = evt.type === "message_start" ? evt.message?.usage :
+          evt.type === "message_delta" ? evt.usage : undefined;
+        if (usage && typeof usage === "object") {
+          if ("input_tokens" in usage) input = usage.input_tokens;
+          if ("cache_read_input_tokens" in usage) read = usage.cache_read_input_tokens;
+          if ("cache_creation_input_tokens" in usage) written = usage.cache_creation_input_tokens;
+        }
+        if (evt.type === "content_block_start" && evt.content_block?.type === "tool_use") {
           activeTool[evt.index] = { id: evt.content_block.id, name: evt.content_block.name, input: "" };
         } else if (evt.type === "content_block_delta") {
           if (evt.delta?.type === "text_delta") { text += evt.delta.text; onStream?.({ type: "text", text: evt.delta.text }); }
@@ -146,12 +166,12 @@ export class AnthropicCaller implements LLMCaller {
             const sr = evt.delta.stop_reason;
             stopReason = sr === "tool_use" ? "tool_use" : sr === "max_tokens" ? "length" : "stop";
           }
-          if (evt.usage?.output_tokens != null) outputTokens = evt.usage.output_tokens;
-        }
+          output = evt.usage?.output_tokens;
+        } else if (evt.type === "message_stop") stopped = true;
       }
     }
-    const usage: TokenUsage | undefined = inputTokens || outputTokens ? { inputTokens, outputTokens } : undefined;
-    return { text, toolCalls, stopReason, usage };
+    const report = usageReport(counts(input, read, written), stopped ? output : undefined);
+    return { text, toolCalls, stopReason, ...report };
   }
 }
 
@@ -161,15 +181,16 @@ export class AnthropicCaller implements LLMCaller {
  * function NAME plus the call id (minted here for models that send none).
  */
 export class GoogleCaller implements LLMCaller {
+  referenceEndpoint(){return this.baseUrl;}
   constructor(private model: string, private apiKey: string, private baseUrl: string = "https://generativelanguage.googleapis.com", private maxTokens: number = 4096) {}
 
-  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal): Promise<LLMResponse> {
+  async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
     // Tool results must carry the function NAME (Gemini keys on it, not ids).
     const idToName = new Map<string, string>();
     const contents: any[] = [];
     for (const m of messages) {
       if (m.role === "user") {
-        contents.push({ role: "user", parts: [{ text: m.content }] });
+        contents.push({ role: "user", parts: references && m===messages.at(-1)?referenceParts("google",m.content,references):[{ text: m.content }] });
       } else if (m.role === "assistant") {
         const parts: any[] = [];
         if (m.content) parts.push({ text: m.content });
@@ -205,6 +226,7 @@ export class GoogleCaller implements LLMCaller {
       headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
       body: JSON.stringify(body),
       signal,
+      ...(references?{redirect:"error" as const}:{}),
     });
     if (!resp.ok || !resp.body) {
       const text = await resp.text().catch(() => "");
@@ -215,7 +237,8 @@ export class GoogleCaller implements LLMCaller {
     let text = "";
     const toolCalls: ToolCall[] = [];
     let stopReason: LLMResponse["stopReason"] = "stop";
-    let usage: TokenUsage | undefined;
+    let report: UsageReport = {};
+    let finished = false;
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -245,16 +268,19 @@ export class GoogleCaller implements LLMCaller {
           }
         }
         if (cand?.finishReason === "MAX_TOKENS") stopReason = "length";
-        if (evt.usageMetadata) {
-          usage = {
-            inputTokens: evt.usageMetadata.promptTokenCount ?? 0,
-            outputTokens: evt.usageMetadata.candidatesTokenCount ?? 0,
-          };
+        if (cand?.finishReason) finished = true;
+        if (finished && evt.usageMetadata != null) {
+          const { promptTokenCount, toolUsePromptTokenCount = 0, candidatesTokenCount,
+            thoughtsTokenCount = 0, totalTokenCount } = evt.usageMetadata;
+          // Cached input is already part of the prompt. Tool prompts and
+          // thoughts are separate categories in Gemini's reported total.
+          report = usageReport(counts(promptTokenCount, toolUsePromptTokenCount),
+            counts(candidatesTokenCount, thoughtsTokenCount), totalTokenCount);
         }
       }
     }
     if (toolCalls.length) stopReason = "tool_use";
-    return { text, toolCalls, stopReason, usage };
+    return { text, toolCalls, stopReason, ...report };
   }
 }
 

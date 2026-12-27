@@ -1,22 +1,30 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { parseCi } from "./ci";
+import { randomUUID } from "node:crypto";
+import { reviewLines, validateReview, type PullReview, type ReviewFile } from "./pull-review";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { launch } from "../core/program";
 import { isKeyishPath } from "../core/utils";
 import type { WorktreeManager } from "./worktree";
 
-type Run = (bin: string, args: string[], cwd: string) => Promise<string>;
-const runTool: Run = async (bin, args, cwd) => {
+type Run = (bin: string, args: string[], cwd: string, input?: string, objects?: string) => Promise<string>;
+const runTool: Run = async (bin, args, cwd, input, objects) => {
   const p = launch(bin, args);
   try {
-    const { stdout } = await promisify(execFile)(p.file, p.args, {
+    const execution = promisify(execFile)(p.file, p.args, {
       ...p.options,
       cwd,
       timeout: 45000,
       maxBuffer: 2_000_000,
       windowsHide: true,
-      env: { ...process.env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+      env: { ...process.env, ...(objects ? { GIT_OBJECT_DIRECTORY: objects } : {}), GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
     });
-    return stdout.trim();
+    execution.child.stdin?.on("error", () => {});
+    execution.child.stdin?.end(input);
+    return (await execution).stdout.trim();
   } catch {
     throw Error(bin + " failed. Check authentication, connectivity and branch permissions in a terminal.");
   }
@@ -60,6 +68,30 @@ export class GitHub {
       })),
     };
   }
+  async ci(cwd:string,number:number){
+    if(!Number.isSafeInteger(number)||number<1)throw Error("Invalid pull request.");
+    const data=await this.gh(cwd,"pr","view",String(number),"--json","number,state,headRefOid,baseRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup");
+    try {return parseCi(number,JSON.parse(data));}
+    catch {throw Error("Pull request is closed or its checks are unavailable.");}
+  }
+  async fetchCommit(cwd:string,head:string) {
+    if(!/^[0-9a-f]{40}$/.test(head)) throw Error("Invalid PR commit.");
+    // Older Git always writes FETCH_HEAD. Only share the object store,
+    // keeping all fetch bookkeeping and refs outside the user's checkout.
+    const objects = path.resolve(cwd, await this.run("git", ["rev-parse", "--git-path", "objects"], cwd));
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "trace-fetch-"));
+    try {
+      await this.run("git", ["init", "--bare", "-q", "."], scratch);
+      await this.run("git", [
+        "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+        "-c", "credential.https://github.com.helper=",
+        "-c", "credential.https://github.com.helper=!gh auth git-credential",
+        "fetch", "--no-tags", "--no-recurse-submodules", "https://github.com/" + this.repo + ".git", head,
+      ], scratch, undefined, objects);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
   async feedback(cwd: string, number: number) {
     if (!Number.isSafeInteger(number) || number <= 0) throw Error("Invalid PR number.");
     const data = JSON.parse(
@@ -75,6 +107,146 @@ export class GitHub {
         .slice(-6)
         .map((c) => String(c.body).slice(0, 1200)),
     };
+  }
+  private reviews = new Map<string, { review: PullReview; until: number }>();
+  private async pullInfo(cwd: string, number: number) {
+    if (!Number.isSafeInteger(number) || number < 1) throw Error("Invalid pull request.");
+    const info = JSON.parse(
+      await this.run(
+        "gh",
+        ["api", "--hostname", "github.com", "repos/" + this.repo + "/pulls/" + number],
+        cwd,
+      ),
+    );
+    if (
+      info.number !== number ||
+      info.state !== "open" ||
+      !Number.isSafeInteger(info.changed_files) ||
+      info.changed_files < 1 ||
+      ![info.head?.sha, info.base?.sha].every((s) => typeof s === "string" && /^[a-f0-9]{40,64}$/.test(s))
+    )
+      throw Error("Pull request is closed or unavailable.");
+    return {
+      number,
+      title: String(info.title),
+      head: String(info.head.sha),
+      base: String(info.base.sha),
+      target: String(info.base.ref),
+      branch: String(info.head.ref),
+      draft: !!info.draft,
+      count: Number(info.changed_files),
+    };
+  }
+  async review(cwd: string, number: number): Promise<PullReview> {
+    const info = await this.pullInfo(cwd, number);
+    const files: ReviewFile[] = [];
+    let bytes = 0;
+    const limit = Math.min(300, info.count);
+    for (let page = 1; page <= Math.ceil(limit / 30); page++) {
+      const rows = JSON.parse(
+        await this.run(
+          "gh",
+          [
+            "api",
+            "--hostname",
+            "github.com",
+            "repos/" + this.repo + "/pulls/" + number + "/files?per_page=30&page=" + page,
+          ],
+          cwd,
+        ),
+      );
+      if (!Array.isArray(rows) || rows.length > 30) throw Error("GitHub did not return a file list.");
+      for (const row of rows) {
+        const name = String(row.filename);
+        const hidden =
+          isKeyishPath(name) || (!!row.previous_filename && isKeyishPath(String(row.previous_filename)));
+        const raw = typeof row.patch === "string" ? row.patch : undefined;
+        const size = raw && Buffer.byteLength(raw);
+        const patch =
+          !hidden && size && size <= 256 * 1024 && bytes + size <= 2 * 1024 * 1024 ? raw : undefined;
+        if (patch) bytes += Buffer.byteLength(patch);
+        const lines = reviewLines(patch ?? "");
+        const complete =
+          !!patch &&
+          lines.some((l) => l.kind === "hunk") &&
+          lines.filter((l) => l.kind === "add").length === row.additions &&
+          lines.filter((l) => l.kind === "rem").length === row.deletions;
+        files.push({
+          path: name,
+          previous: row.previous_filename,
+          status: String(row.status),
+          protected: hidden,
+          patch,
+          complete,
+          additions: Number(row.additions),
+          deletions: Number(row.deletions),
+        });
+      }
+      if (rows.length < 30) break;
+    }
+    const current = await this.pullInfo(cwd, number);
+    if (
+      info.head !== current.head ||
+      info.base !== current.base ||
+      info.target !== current.target ||
+      info.count !== current.count
+    )
+      throw Error("The pull request changed while loading. Refresh before reviewing.");
+    const ticket = randomUUID();
+    const review = {
+      ...current,
+      files,
+      complete:
+        files.length === info.count &&
+        new Set(files.map((f) => f.path)).size === info.count &&
+        files.every((f) => f.complete),
+      ticket,
+    };
+    for (const [key, row] of this.reviews) if (row.until < Date.now()) this.reviews.delete(key);
+    while (this.reviews.size >= 10) this.reviews.delete(this.reviews.keys().next().value!);
+    this.reviews.set(ticket, { review, until: Date.now() + 30 * 60 * 1000 });
+    return review;
+  }
+  async sendReview(cwd: string, input: Record<string, unknown>) {
+    const ticket = String(input.ticket),
+      record = this.reviews.get(ticket);
+    if (!record || Date.now() >= record.until)
+      throw Error("Review expired or already sent. Reload the pull request.");
+    const pull = record.review;
+    const body = validateReview(pull, input, this.repo);
+    // Consume before awaiting I/O. A lost response must not trigger a duplicate post.
+    this.reviews.delete(ticket);
+    const current = await this.pullInfo(cwd, pull.number);
+    if (
+      current.head !== pull.head ||
+      current.base !== pull.base ||
+      current.target !== pull.target ||
+      current.draft !== pull.draft
+    )
+      throw Error("The pull request changed. Reopen and review the current diff.");
+    try {
+      const response = JSON.parse(
+        await this.run(
+          "gh",
+          [
+            "api",
+            "--hostname",
+            "github.com",
+            "--method",
+            "POST",
+            "repos/" + this.repo + "/pulls/" + pull.number + "/reviews",
+            "--input",
+            "-",
+          ],
+          cwd,
+          JSON.stringify(body),
+        ),
+      );
+      if (response.commit_id !== pull.head || !Number.isSafeInteger(response.id)) throw Error();
+      return { id: response.id, head: response.commit_id };
+    } catch {
+      throw Error("Could not confirm submission. Check GitHub before starting another review.");
+    }
   }
   async draft(manager: WorktreeManager, cwd: string, revision: string, branch: string, title: string) {
     const diff = await manager.inspectChanges(cwd, false);
@@ -99,9 +271,13 @@ export class GitHub {
     await this.run(
       "git",
       [
-        "-c", "credential.https://github.com.helper=",
-        "-c", "credential.https://github.com.helper=!gh auth git-credential",
-        "push", "https://github.com/" + this.repo + ".git", commit + ":refs/heads/" + head,
+        "-c",
+        "credential.https://github.com.helper=",
+        "-c",
+        "credential.https://github.com.helper=!gh auth git-credential",
+        "push",
+        "https://github.com/" + this.repo + ".git",
+        commit + ":refs/heads/" + head,
       ],
       cwd,
     );

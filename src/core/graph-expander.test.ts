@@ -99,6 +99,31 @@ describe("import edges name real files", () => {
     expect(importersOf("b/index.ts")).toEqual(["a.ts"]);
   });
 
+  it("recovers namespace calls in an existing graph without replacing chunks", async () => {
+    write("lib.ts", "export function render() {}\nexport function other() {}");
+    write("a.ts", 'import { render } from "./lib"; export const ref = render;');
+    write("b.ts", 'import * as api from "./lib"; export function run() { api.other(); }');
+    write("z.ts", 'import * as api from "./lib"; export function draw() { api.render(); }');
+    await ctx.indexWorkspace();
+    const store = ctx.getStore();
+    const db = (store as any).db;
+    db.exec(`
+      UPDATE graph_edges SET target_symbol=NULL, import_symbol=NULL WHERE kind='calls';
+      UPDATE meta SET value='1' WHERE key='graph_version';
+      CREATE TEMP TRIGGER keep_chunks BEFORE DELETE ON chunks BEGIN SELECT RAISE(ABORT, 'deleted chunk'); END;
+      CREATE TEMP TRIGGER keep_ids BEFORE INSERT ON chunks BEGIN SELECT RAISE(ABORT, 'inserted chunk'); END;
+    `);
+    expect(store.getCallerSources("lib.ts", "render")).toEqual(["a.ts", "b.ts", "z.ts"]);
+    const progress: string[] = [];
+    expect((await ctx.incrementalIndex(step => progress.push(step))).newlyIndexed).toEqual([]);
+    expect(progress).toContain("linking");
+    expect(store.getCallerSources("lib.ts", "render")).toEqual(["z.ts", "a.ts", "b.ts"]);
+    expect(store.getCallerSources("lib.ts", "other")[0]).toBe("b.ts");
+    progress.length = 0;
+    await ctx.incrementalIndex(step => progress.push(step));
+    expect(progress).not.toContain("linking");
+  });
+
   describe("an index made by 0.9.0", () => {
     const edges = () => (ctx.getStore() as any).db.prepare("SELECT source_path, source_symbol, target_path, target_symbol, kind FROM graph_edges ORDER BY 1, 2, 3, 4, 5").all();
     // What 0.9.0 leaves: no import columns, no name for a default export or a

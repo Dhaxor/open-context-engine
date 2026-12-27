@@ -1,0 +1,71 @@
+.wb-modal[data-wide=true]:has(.merge-file) {
+  max-width: 940px;
+  height: fit-content;
+  max-height: 88dvh;
+}
+.merge-file, .merge-nav, .merge-choices button span {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.merge-file {
+  flex-wrap: wrap;
+  padding: var(--s3) var(--s4);
+  color: var(--prompt);
+  border-bottom: 1px solid var(--edge);
+}
+.merge-nav strong, .merge-file code { margin-right: auto; }
+.merge-body {
+  overflow: auto;
+  padding: var(--s4);
+  display: grid;
+  gap: var(--s3);
+  grid-template-columns: minmax(0,1fr);
+  color: var(--ink);
+  text-align: left;
+}
+.merge-body pre, .merge-original, .merge-choices button {
+  background: var(--void);
+  border-radius: var(--radius-md);
+  padding: var(--s3);
+  margin: 0;
+}
+.merge-body pre { white-space: pre-wrap; }
+.wb-modal .merge-body code { line-height: 1.6; }
+.merge-original code { border-left: 2px solid var(--edge); padding-left: var(--s2); }
+.merge-original .merge-base { border-color: var(--warn); background: var(--panel); }
+.merge-original .merge-nearby { color: var(--ink2); }
+.merge-body p { margin: 0; color: var(--ink2); }
+.merge-body code { display: block; text-align: left; color: var(--ink); }
+.merge-original > code:first-of-type, .merge-choices code { margin-top: var(--s2); }
+.merge-choices {
+  display: grid;
+  gap: var(--s2);
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.merge-choices button {
+  min-height: 40px;
+  color: var(--ink2);
+  text-align: left;
+  border: 1px solid var(--edge-hi);
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.merge-choices button span { justify-content: space-between; font-weight: 500; }
+.merge-choices button:hover { color: var(--ink); border-color: var(--ink2); }
+.merge-choices button[aria-pressed=true] { color: var(--prompt); border-color: var(--prompt); }
+.merge-choices button:focus-visible { outline: 2px solid var(--prompt); outline-offset: 2px; }
+.merge-choices button:active { transform: scale(.98); }
+.wb-modal:has(.merge-file) footer { border-top: 1px solid var(--edge); flex-wrap: wrap; }
+.wb-modal:has(.merge-file) footer button { min-height: 40px; }
+@media (max-width: 640px) {
+  .merge-choices { grid-template-columns: minmax(0,1fr); }
+  .merge-body, .merge-choices button { padding: var(--s2); }
+  .merge-file small { flex-basis: 100%; }
+  .wb-task:has(> .wb-primary) { flex-wrap: wrap; }
+  .wb-task:has(> .wb-primary) > div { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .merge-choices button:active { transform: none; }
+}

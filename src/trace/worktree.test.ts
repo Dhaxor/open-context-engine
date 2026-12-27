@@ -15,7 +15,7 @@ beforeAll(async () => {
 
 const created: string[] = [];
 afterEach(() => {
-  for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of created.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
 });
 
 /** A real repository with one commit — worktrees need a HEAD to branch from. */
@@ -61,6 +61,38 @@ describe("branchNameFor", () => {
 });
 
 describe("WorktreeManager", () => {
+  it("checks both directions of the Git registration even for relative pointers", async () => {
+    if (!gitAvailable) return;
+    const root = await repo();
+    const wt = manager(root);
+    const first = (await wt.create("trace/first")).worktree!;
+    const second = (await wt.create("trace/second")).worktree!;
+    await wt.assertLinked(first.path, first.branch);
+    await expect(wt.assertLinked(first.path, second.branch)).rejects.toMatchObject({ issue: "branch" });
+    const marker = path.join(first.path, ".git");
+    const admin = path.resolve(first.path, fs.readFileSync(marker, "utf8").trimEnd().slice(8));
+    // Git for Windows hides .git, so CREATE_ALWAYS cannot replace it in place.
+    fs.renameSync(marker, marker + ".original");
+    fs.writeFileSync(marker, "gitdir: " + path.relative(first.path, admin) + "\n");
+    fs.writeFileSync(path.join(admin, "gitdir"), path.relative(admin, marker) + "\n");
+    await wt.assertLinked(first.path, first.branch);
+    fs.copyFileSync(path.join(second.path, ".git"), marker);
+    await expect(wt.assertLinked(first.path, second.branch)).rejects.toMatchObject({ issue: "registration" });
+  });
+
+  it("does not recreate a missing checkout or accept an oversized Git pointer", async () => {
+    if (!gitAvailable) return;
+    const wt = manager(await repo());
+    const work = (await wt.create("trace/check")).worktree!;
+    const marker = path.join(work.path, ".git");
+    fs.renameSync(marker, marker + ".original");
+    fs.writeFileSync(marker, "gitdir: " + "x".repeat(8192));
+    await expect(wt.assertLinked(work.path, work.branch)).rejects.toMatchObject({ issue: "registration" });
+    fs.renameSync(work.path, work.path + "-parked");
+    await expect(wt.assertLinked(work.path, work.branch)).rejects.toMatchObject({ issue: "missing" });
+    expect(fs.existsSync(work.path)).toBe(false);
+  });
+
   it("reports a plain directory as not a repository", async () => {
     if (!gitAvailable) return;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-plain-"));
@@ -294,6 +326,23 @@ describe("verified worktrees", () => {
     expect(fs.readFileSync(path.join(root, "new file.ts"), "utf8")).toBe("different");
   });
 
+  it("never overwrites a separately staged file with the verified working version", async () => {
+    if (!gitAvailable) return;
+    const root=await repo();
+    const wt=manager(root);
+    const {worktree}=await wt.create("trace/staged");
+    const cwd=worktree!.path;
+    fs.writeFileSync(path.join(cwd,"a.ts"),"staged version\n");
+    await run("git",["add","a.ts"],{cwd});
+    fs.writeFileSync(path.join(cwd,"a.ts"),"working version\n");
+    const {revision}=await wt.snapshot(cwd);
+    const result=await wt.land({worktreePath:cwd,branch:"trace/staged",target:"main",revision,message:"test"});
+    expect(result).toMatchObject({ok:false,error:expect.stringMatching(/separate staged/)});
+    expect((await run("git",["show",":a.ts"],{cwd})).stdout).toBe("staged version\n");
+    expect(fs.readFileSync(path.join(cwd,"a.ts"),"utf8")).toBe("working version\n");
+    expect(fs.readFileSync(path.join(root,"a.ts"),"utf8")).toContain("export const");
+  });
+
   it("gates landing on real exit codes and invalidates verification after an edit", async () => {
     if (!gitAvailable) return;
     const { SessionRegistry } = await import("./registry");
@@ -371,6 +420,16 @@ it.each(["clean", "edited ignore", "late file"])("closes an indexed session afte
   if (scenario !== "clean") expect(fs.readFileSync(edit, "utf8")).toBe("keep me");
   else expect((await run("git", ["branch", "--list", "trace/indexed"], { cwd: root })).stdout.trim()).toBe("");
 }, 20000);
+
+it("can snapshot a repository which ignores the entire generated store", async () => {
+  if (!gitAvailable) return;
+  const { ensureStoreDir } = await import("../core/store-dir");
+  const root = await repo();
+  fs.writeFileSync(path.join(root,".gitignore"),".open-context/\n");
+  ensureStoreDir(path.join(root,".open-context"));
+  fs.writeFileSync(path.join(root,"change.ts"),"export const added = 1;\n");
+  expect((await manager(root).inspectChanges(root, true)).files).toEqual([".gitignore","change.ts"]);
+});
 
 it("restores the generated ignore file when Git refuses removal", async () => {
   if (!gitAvailable) return;

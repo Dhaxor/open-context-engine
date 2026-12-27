@@ -13,10 +13,10 @@
 
 import { COLORS, SCORE_RAMP, ansiFg, parseHex } from "../tokens";
 
-export const RESET = "[0m";
-export const BOLD = "[1m";
-export const DIM = "[2m";
-export const REVERSE = "[7m";
+export const RESET = "\x1b[0m";
+export const BOLD = "\x1b[1m";
+export const DIM = "\x1b[2m";
+export const REVERSE = "\x1b[7m";
 
 export interface ThemeOptions {
   /** 24-bit colour. Off falls back to the basic palette. */
@@ -29,11 +29,11 @@ export interface ThemeOptions {
 function basicFor(hex: string): string {
   const { r, g, b } = parseHex(hex);
   const max = Math.max(r, g, b);
-  if (max < 60) return "[30m";
-  if (b > r && b > g) return max > 170 ? "[96m" : "[36m";
-  if (g > r && g > b) return "[32m";
-  if (r > g && r > b) return g > 120 ? "[33m" : "[31m";
-  return max > 190 ? "[97m" : max > 120 ? "[37m" : "[90m";
+  if (max < 60) return "\x1b[30m";
+  if (b > r && b > g) return max > 170 ? "\x1b[96m" : "\x1b[36m";
+  if (g > r && g > b) return "\x1b[32m";
+  if (r > g && r > b) return g > 120 ? "\x1b[33m" : "\x1b[31m";
+  return max > 190 ? "\x1b[97m" : max > 120 ? "\x1b[37m" : "\x1b[90m";
 }
 
 /**
@@ -85,7 +85,7 @@ export function themeFor(stream: { isTTY?: boolean } = {}, env: NodeJS.ProcessEn
 // ─── text measurement ────────────────────────────────────────────────────────
 
 // eslint-disable-next-line no-control-regex
-const ANSI = /\[[0-9;]*m/g;
+const ANSI = /\x1b\[[0-9;]*m/g;
 
 export function stripAnsi(s: string): string {
   return s.replace(ANSI, "");
@@ -106,7 +106,7 @@ export function truncate(s: string, max: number): string {
   let i = 0;
   let styled = false;
   while (i < s.length && visible < max - 1) {
-    const match = /^\[[0-9;]*m/.exec(s.slice(i));
+    const match = /^\x1b\[[0-9;]*m/.exec(s.slice(i));
     if (match) { out += match[0]; i += match[0].length; styled = true; continue; }
     out += s[i];
     visible++;

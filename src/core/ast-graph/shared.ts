@@ -11,6 +11,7 @@ export interface ImportTarget {
   targetPath: string;
   targetSymbol?: string;
   isTypeOnly: boolean;
+  namespace?: boolean;
 }
 
 export interface Ctx {
@@ -60,11 +61,15 @@ export function resolvePythonModule(fromPath: string, module: string): string {
   return module.replace(/\./g, "/");
 }
 
-export function pushImport(ctx: Ctx, targetPath: string, opts: { sourceSymbol?: string; targetSymbol?: string; confidence?: number; isTypeOnly?: boolean } = {}): void {
+export function pushImport(ctx: Ctx, targetPath: string, opts: { sourceSymbol?: string; targetSymbol?: string; confidence?: number; isTypeOnly?: boolean; namespace?: boolean } = {}): void {
   const sourceSymbol = opts.sourceSymbol;
   ctx.edges.push({ sourcePath: ctx.filePath, sourceSymbol, targetPath, targetSymbol: opts.targetSymbol, kind: "imports", confidence: opts.confidence ?? 1.0, ...(ctx.within ? { within: ctx.within } : {}) });
   ctx.anyImports = true;
-  if (sourceSymbol && !opts.isTypeOnly) ctx.importAliases.set(sourceSymbol, { targetPath, targetSymbol: opts.targetSymbol, isTypeOnly: false });
+  if (sourceSymbol && !opts.isTypeOnly) {
+    ctx.importAliases.set(sourceSymbol, {
+      targetPath, targetSymbol: opts.targetSymbol, isTypeOnly: false, namespace: opts.namespace,
+    });
+  }
 }
 
 /** `local` is what the file itself calls it: `export { local as name }`. */

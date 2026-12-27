@@ -387,3 +387,35 @@
     flex-wrap: wrap;
   }
 }
+
+/* Local runtime fit and model routing */
+.desk .local-launch,.model-tools,.model-line,.model-room .btn,.model-memory>small:first-child {
+  display:flex;align-items:center;gap:var(--s2);
+}
+.desk .local-launch {color:var(--prompt);padding-inline:var(--s3);}
+.local-launch svg:last-child {margin-left:auto;}
+.model-line {justify-content:space-between;flex-wrap:wrap;}
+.model-tools small {margin-left:auto;text-align:right;}
+.model-room,.route-compare {font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.model-memory,.model-guidance,.model-progress,.route-compare {display:grid;gap:var(--s3);line-height:1.5;}
+.model-memory {padding:var(--s4);border:1px solid var(--edge);background:var(--void);border-radius:var(--radius-lg);}
+.model-memory h2 {font:600 28px/1.15 var(--type-mono);letter-spacing:-.04em;}
+.model-memory h2 small {display:inline;letter-spacing:0;font-family:var(--type-sans);}
+.model-memory strong,.model-guidance a,.route-compare [data-best=true] strong {color:var(--prompt);}
+.model-bar {position:relative;border-radius:var(--radius-sm);background:var(--edge-hi);height:8px;}
+.model-bar i {display:block;height:100%;border-radius:inherit;background:var(--prompt);}
+.model-bar b {position:absolute;background:var(--ink);height:16px;width:2px;top:-4px;outline:2px solid var(--void);}
+.model-room .wb-primary {min-height:40px;justify-content:center;padding-inline:var(--s4);}
+.model-room progress {width:100%;accent-color:var(--prompt);}
+.model-guidance a {min-height:40px;display:flex;align-items:center;}
+.model-guidance code {color:var(--ink);line-height:1.6;}
+.model-guidance>code {padding:var(--s3);background:var(--void);border-radius:var(--radius-md);}
+.route-compare>div {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:var(--s2);padding-block:var(--s1);border-bottom:1px solid var(--edge);}
+.route-compare .btn {min-height:40px;}
+@media(max-width:520px){
+ .route-compare>div {grid-template-columns:minmax(0,1fr) auto;}
+ .route-compare .btn {grid-column:2;grid-row:1/3;}
+ .model-memory {padding:var(--s3);}
+ .model-tools {gap:var(--s1);}
+ .model-tools button {flex:none;}
+}

@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import {
-  DEFAULT_BOUNDS, MENU_ACTION_IDS, WindowStateStore, attentionFor, isTrustedUrl,
+  DEFAULT_BOUNDS, MENU_ACTION_IDS, WindowStateStore, attentionFor, isTrustedUrl, externalWebLink,
   menuTemplate, parseDeepLink, reconcileBounds, studioUrl, type Display, type MenuItemSpec,
 } from "./shell";
 
@@ -216,4 +216,10 @@ describe("attentionFor", () => {
     });
     expect(attentionFor({ type: "turn_end" }, false)?.body).toBe("0 steps · 0 tools");
   });
+});
+
+it("opens only normal web links outside Studio", () => {
+  for (const link of ["https://example.org/path", "http://localhost:3000"]) expect(externalWebLink(link)).toBe(true);
+  for (const link of ["trace://session/1", "file:///tmp/example","javascript:void(0)","data:,example","https://x@y", "https:example", "invalid"])
+    expect(externalWebLink(link)).toBe(false);
 });

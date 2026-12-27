@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
-import * as os from "os";
+import { temporaryWorkspace } from "../../test/temp-workspace";
 import * as path from "path";
 import * as vscode from "vscode";
 
@@ -32,21 +32,21 @@ beforeEach(async () => { created.length = 0; semanticIndexOnDisk = false; indexI
 
 describe("ContextService", () => {
   it("builds workspace config from VS Code settings and secret storage", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-")); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    const root = temporaryWorkspace("ctx"); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     vscode.workspace._config.set("embedding.provider", "voyage");
     const ec = extCtx(); await ec.secrets.store("openContext.embedding.apiKey", "secret"); ContextService.getInstance().bindExtensionContext(ec);
     const cfg = await ContextService.getInstance().getWorkspaceConfig();
     expect(cfg.workspaceRoot).toBe(root); expect(cfg.embedding.provider).toBe("voyage"); expect(cfg.embedding.apiKey).toBe("secret"); expect(cfg.search.topK).toBe(7);
   });
   it("persists an explicit index workspace root and resets the cached context", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-")); const chosen = fs.mkdtempSync(path.join(os.tmpdir(), "oce-chosen-"));
+    const root = temporaryWorkspace("ctx"); const chosen = temporaryWorkspace("chosen");
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }]; const ec = extCtx(); ContextService.getInstance().bindExtensionContext(ec);
     await ContextService.getInstance().setIndexWorkspaceRoot(chosen);
     expect(ContextService.getInstance().getIndexWorkspaceRoot()).toBe(chosen);
     const ctx = await ContextService.getInstance().getContext(); expect(ctx.getWorkspaceRoot()).toBe(chosen);
   });
   it("passes IDE context into raw searches", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-")); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }]; ContextService.getInstance().bindExtensionContext(extCtx());
+    const root = temporaryWorkspace("ctx"); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }]; ContextService.getInstance().bindExtensionContext(extCtx());
     vscode.window.activeTextEditor = { document: { uri: vscode.Uri.file(path.join(root, "src/a.ts")), getText: () => "selected" }, selection: { isEmpty: false } };
     vscode.window.visibleTextEditors = [vscode.window.activeTextEditor];
     await ContextService.getInstance().searchRaw("q");
@@ -65,7 +65,7 @@ async function semanticIndex(root: string, embeddingModel: string, dimension: nu
 describe("when the embedding provider can't be used", () => {
   const open = (settings: [string, any][], secrets: Record<string, string> = {}) => {
     vscode.workspace._config = new Map(settings);
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-")); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
+    const root = temporaryWorkspace("ctx"); vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     const ec = extCtx(); for (const [k, v] of Object.entries(secrets)) void ec.secrets.store(k, v);
     const svc = ContextService.getInstance(); svc.bindExtensionContext(ec);
     return { svc, root };
@@ -214,7 +214,7 @@ describe("when the embedding provider can't be used", () => {
 
 describe("a window that indexes only when asked", () => {
   it("goes on with the keyword index it finds, until a run is asked for", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     const words = new SqliteStore(path.join(root, ".open-context"), 8, { keywordOnly: "fallback" });
     await words.initialize();
     words.add({ id: "a", path: "a.ts", startLine: 1, endLine: 1, contents: "const a = 1" } as any);
@@ -250,7 +250,7 @@ describe("an index run that the user asks for", () => {
     ["fills an empty one step by step", true, true, true, "incrementalIndex"],
     ["does what a run of the extension's own does not", false, false, true, "incrementalIndex"],
   ] as const)("%s", async (_, asked, empty, old, how) => {
-    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"))) }];
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(temporaryWorkspace("ctx")) }];
     const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx());
     indexIsEmpty = empty; madeByOlderVersion = old;
     await svc.indexWorkspace(undefined, undefined, asked);
@@ -261,7 +261,7 @@ describe("an index run that the user asks for", () => {
 describe("a new embedding key in a window that indexes only when asked", () => {
   it("rebuilds an index that got its files after the only run", async () => {
     vscode.workspace._config = new Map<string, any>([["indexOnStartup", false]]);
-    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"))) }];
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(temporaryWorkspace("ctx")) }];
     const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
     indexIsEmpty = true;
     await svc.getStatus();
@@ -277,7 +277,7 @@ describe("a new embedding key in a window that indexes only when asked", () => {
 
 describe("an index that another process has rebuilt", () => {
   const start = async (settings: [string, any][] = []) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     vscode.workspace._config = new Map<string, any>(settings);
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     vi.stubEnv("VOYAGE_API_KEY", "dummy");
@@ -363,7 +363,7 @@ describe("an index that another process has rebuilt", () => {
 
 describe("other embedding settings", () => {
   it("replace this window's own index, also when the model setting is left over from it", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     vscode.workspace._config = new Map<string, any>([["embedding.provider", "voyage"], ["embedding.model", "voyage-code-3"]]);
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     vi.stubEnv("VOYAGE_API_KEY", "made-up");
@@ -376,7 +376,7 @@ describe("other embedding settings", () => {
   });
 
   it("replace it also when its model was put into the setting while the folder was closed", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     vscode.workspace._config = new Map<string, any>([["embedding.provider", "ollama"]]);
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     vi.stubEnv("VOYAGE_API_KEY", "made-up");
@@ -392,7 +392,7 @@ describe("other embedding settings", () => {
 
 describe("an index that another process is building with other settings", () => {
   it("does not promise semantic search for a key that is saved meanwhile", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     vscode.workspace._config = new Map<string, any>([]);
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
@@ -411,7 +411,7 @@ describe("an index that another process is building with other settings", () => 
   });
 
   it("does not promise it either in a window that has files to index again", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"));
+    const root = temporaryWorkspace("ctx");
     vscode.workspace._config = new Map<string, any>([]);
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
@@ -431,7 +431,7 @@ describe("an index that another process is building with other settings", () => 
 });
 
 it("leaves the index of another folder as it is when it searches there too", async () => {
-  const [mine, other] = ["mine", "other"].map(name => fs.mkdtempSync(path.join(os.tmpdir(), `oce-${name}-`)));
+  const [mine, other] = ["mine", "other"].map(name => temporaryWorkspace(name));
   vscode.workspace._config = new Map<string, any>([["embedding.provider", "ollama"]]);
   vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(mine) }];
   const svc = ContextService.getInstance(); svc.bindExtensionContext(extCtx()); await svc.clearIndexWorkspaceRoot();
@@ -443,7 +443,7 @@ it("leaves the index of another folder as it is when it searches there too", asy
 describe("a key belongs to one provider", () => {
   const start = (settings: [string, any][], secrets: Record<string, string> = {}) => {
     vscode.workspace._config = new Map(settings);
-    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), "oce-ctx-"))) }];
+    vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(temporaryWorkspace("ctx")) }];
     const ec = extCtx(); for (const [k, v] of Object.entries(secrets)) void ec.secrets.store(k, v);
     const svc = ContextService.getInstance(); svc.bindExtensionContext(ec);
     return { svc, ec };

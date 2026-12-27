@@ -1,3 +1,5 @@
+import type { PreviewStep } from "./preview-steps";
+
 /** Explicitly opted-in local browser inspection. No shared cookies or storage. */
 export function previewAddress(input: string) {
   const url = new URL(input);
@@ -13,53 +15,142 @@ export function previewAddress(input: string) {
 export interface Inspection {
   width: number;
   height: number;
+  snapshot?: {
+    tree: string;
+    entry: string;
+    click?: string;
+    expected?: string;
+    steps?: PreviewStep[];
+    elapsedMs?: number;
+  };
   image: string;
+  capturedAt: number;
+  console: { type: string; text: string }[];
+  requests: { method: string; path: string; status: number | "failed"; resource: string }[];
   problems: string[];
-  targets: { description: string; left: number; top: number; width: number; height: number }[];
+  targets: {
+    description: string;
+    selector: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }[];
 }
 
 export async function inspectApp(
   address: string,
-  mobile: boolean,
+  mobile: boolean | "tablet",
   expected?: string,
-  clicks: string[] = [],
+  clicks: string[] | PreviewStep[] = [],
+  source?: ReturnType<typeof import("./static-preview").staticPreview>,
+  signal?: AbortSignal,
 ): Promise<Inspection> {
-  const url = previewAddress(address);
+  const url = source?.url ?? previewAddress(address);
   let chromium;
   try {
     chromium = require("playwright").chromium;
   } catch {
     throw Error("Install Playwright alongside Trace and install its Chromium browser.");
   }
+  signal?.throwIfAborted();
   const browser = await chromium.launch({ timeout: 15000 });
+  const stop = () => {
+    void browser.close().catch(() => {});
+  };
+  signal?.addEventListener("abort", stop, { once: true });
   try {
-    const width = mobile ? 390 : 1280,
-      height = mobile ? 844 : 800;
+    signal?.throwIfAborted();
+    const width = mobile === "tablet" ? 768 : mobile ? 390 : 1280,
+      height = mobile === "tablet" ? 1024 : mobile ? 844 : 800;
     const context = await browser.newContext({
       viewport: { width, height },
       serviceWorkers: "block",
       acceptDownloads: false,
+      offline: !!source,
     });
-    await context.route("**/*", (route: any) => {
+    await context.route("**/*", async (route: any) => {
       const request = route.request();
       if (new URL(request.url()).origin !== url.origin) return route.abort();
+      if (source) {
+        if (request.method() !== "GET") return route.abort();
+        const asset = await source.asset(new URL(request.url())).catch(() => undefined);
+        if (!asset) return route.fulfill({ status: 404, body: "" });
+        return route.fulfill(asset);
+      }
       return route.continue();
     });
     const page = await context.newPage();
     const problems: string[] = [];
+    const logs: Inspection["console"] = [];
+    const requests: Inspection["requests"] = [];
+    // Keep Playwright optional in both the public declarations and the build.
+    type RequestInfo = { url(): string; method(): string; resourceType(): string };
+    page.on("console", (event: { type(): string; text(): string }) => {
+      if (logs.length >= 50 || !["warning", "error"].includes(event.type())) return;
+      logs.push({ type: event.type(), text: event.text().slice(0, 500) });
+    });
+    const record = (request: RequestInfo, status: number | "failed") => {
+      if (requests.length >= 100) return;
+      const dest = new URL(request.url());
+      if (dest.origin !== url.origin) return;
+      requests.push({
+        method: request.method(),
+        path: dest.pathname.slice(0, 220),
+        status,
+        resource: request.resourceType(),
+      });
+    };
+    page.on("response", (res: { request(): RequestInfo; status(): number }) =>
+      record(res.request(), res.status()),
+    );
+    page.on("requestfailed", (req: RequestInfo) => record(req, "failed"));
     page.setDefaultTimeout(8000);
     page.on("pageerror", (e: Error) => {
       if (problems.length < 10) problems.push(e.message.slice(0, 240));
     });
     const response = await page.goto(url.href, { waitUntil: "load" });
+    if (signal && !response?.ok())
+      throw Error("Preview page failed to load. Check the configured path and server response.");
+    if (source && !response?.ok())
+      throw Error("Cannot load this HTML file from the selected Git tree. Check its path and size.");
     if (!response?.ok()) problems.push("Page returned " + (response?.status() ?? "no response"));
-    for (const label of clicks) await page.getByRole("button", { name: label, exact: true }).click();
-    if (expected) await page.getByText(expected, { exact: false }).first().waitFor({ state: "visible" });
+    // The CLI can supply repeated clicks followed by one assertion. Studio
+    // can also wait between clicks, all in this same isolated page.
+    const steps: PreviewStep[] = clicks.map((step) => (typeof step === "string" ? { click: step } : step));
+    if (expected) steps.push({ expected });
+    for (const [index, step] of steps.entries()) {
+      const prefix = typeof clicks[index] === "object" ? "Step " + (index + 1) + " · " : "";
+      signal?.throwIfAborted();
+      if (step.click) {
+        try {
+          await page.getByRole("button", { name: step.click, exact: true }).click();
+        } catch (error) {
+          if (source || signal)
+            throw Error(prefix + "Choose one visible button by its exact accessible name.");
+          throw error;
+        }
+      }
+      if (step.expected) {
+        try {
+          await page
+            .getByText(step.expected, { exact: false })
+            .filter({ visible: true })
+            .first()
+            .waitFor({ state: "visible" });
+        } catch (error) {
+          if (signal) throw Error(prefix + "Expected text was not visible after the interaction.");
+          throw error;
+        }
+      }
+    }
     // A freshly navigated page may have loaded before Chromium has painted
     // its first surface. Let layout and the compositor settle before measuring.
     await page.waitForFunction(() => document.fonts.status === "loaded");
-    await page.evaluate(() => new Promise<void>(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
     const result = await page.evaluate(() => {
       const targets = Array.from(
         document.querySelectorAll(
@@ -84,8 +175,20 @@ export async function inspectApp(
             el.getAttribute("alt") ||
             el.textContent ||
             "";
+          // Locate a target inside the captured document, without input values.
+          const path: string[] = [];
+          for (let node: Element | null = el; node && path.length < 12; node = node.parentElement) {
+            if (node.id) {
+              path.unshift("#" + CSS.escape(node.id));
+              break;
+            }
+            const parent: Element | null = node.parentElement;
+            const index = parent ? Array.prototype.indexOf.call(parent.children, node) + 1 : 1;
+            path.unshift(node.localName + ":nth-child(" + index + ")");
+          }
           return [
             {
+              selector: path.join(" > ").slice(0, 350),
               description: el.tagName.toLowerCase() + " " + label.trim().slice(0, 80),
               left: b.left,
               top: b.top,
@@ -107,8 +210,19 @@ export async function inspectApp(
       await page.waitForTimeout(150);
       image = (await capture()).toString("base64");
     }
-    return { width, height, image, targets: result.targets, problems };
+    return {
+      width,
+      height,
+      image,
+      capturedAt: Date.now(),
+      snapshot: source ? { tree: source.tree, entry: source.entry, click: steps[0]?.click } : undefined,
+      console: logs,
+      requests,
+      targets: result.targets,
+      problems,
+    };
   } finally {
+    signal?.removeEventListener("abort", stop);
     await browser.close();
   }
 }

@@ -37,9 +37,10 @@ the code you actually have, and it shows you which code it used.
 - **Checkpoints.** Rewind the conversation and the files to any earlier turn —
   after a window reload too.
 - **A shell that checks its work.** The agent can run your tests and builds.
-  Commands run under the OS sandbox where there is one (macOS Seatbelt: no
-  network, writes limited to the workspace; Linux bubblewrap: no network), and
-  ask first unless you choose Full auto inside Seatbelt.
+  By default, commands require macOS Seatbelt or Linux Bubblewrap. Commands
+  are blocked on Windows and when the sandbox cannot start. You can opt into
+  local commands in user settings if policy allows. Commands ask first unless
+  you choose Full auto inside Seatbelt.
 
 ## Fix it from where it broke
 

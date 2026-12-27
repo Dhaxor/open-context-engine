@@ -238,3 +238,12 @@ export function attentionFor(
   }
   return null;
 }
+
+/** Never dispatch filesystem links or OS protocol handlers from model output. */
+export function externalWebLink(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return (url.protocol === "https:" || url.protocol === "http:") &&
+      /^https?:\/\//i.test(raw) && !url.username && !url.password;
+  } catch { return false; }
+}

@@ -200,7 +200,7 @@ export class ParserPool {
   // pass to avoid repeated Parser construction.
   private parsers: Map<string, TsParser> = new Map();
 
-  async parseFile(filePath: string, contents: string): Promise<ParsedFile | null> {
+  async parseFile(filePath: string, contents: string, options?: { verbatim: boolean }): Promise<ParsedFile | null> {
     const language = languageForPath(filePath);
     if (!language) return null;
     const lang = await loadLanguage(language);
@@ -214,7 +214,7 @@ export class ParserPool {
     parser.setLanguage(lang);
     let tree: TsTree | null;
     try {
-      tree = parser.parse(contents.replace(IMPORTED_TYPE, found => "x".repeat(found.length)));
+      tree = parser.parse(options?.verbatim ? contents : contents.replace(IMPORTED_TYPE, found => "x".repeat(found.length)));
     } catch (err) {
       astLog.debug(`parse error on ${filePath}`, { error: errText(err) });
       return null;

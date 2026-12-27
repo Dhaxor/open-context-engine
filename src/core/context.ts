@@ -7,7 +7,7 @@ import { CodeChunker } from "./chunker";
 import { AstChunker } from "./ast-chunker";
 import { resolveServerCommand } from "./lsp/servers";
 import { FileFilter } from "./file-filter";
-import { computeBlobName, isBinaryBuffer, isKeyishPath, resolveWorkspacePath } from "./utils";
+import { computeBlobName, isBinaryBuffer, RestrictedFileError, resolveAgentFile } from "./utils";
 import { formatSearchOutput } from "./search";
 import { HybridRetriever, RetrievalDebugReport, RetrieveOptions } from "./retriever";
 import { Reranker, createReranker } from "./reranker";
@@ -694,29 +694,24 @@ export class OpenContext {
     return paths.sort();
   }
 
-  async readFile(filePath: string, startLine?: number, endLine?: number): Promise<string | null> {
+  async readFile(filePath: string, startLine?: number, endLine?: number, strict = false): Promise<string | null> {
+    const blocked = (cause: string) => {
+      const message = `Cannot read '${filePath}': ${cause}.`;
+      if (strict) throw Error(message);
+      return message;
+    };
+    let fullPath: string;
     try {
-      // Containment: agent-reachable — must not read outside the workspace.
-      let fullPath: string;
-      try {
-        fullPath = resolveWorkspacePath(this.workspaceRoot, filePath);
-      } catch {
-        return `Cannot read '${filePath}': path is outside the workspace.`;
-      }
-      if (isKeyishPath(filePath.replace(/\\/g, "/"))) {
-        return `Cannot read '${filePath}': credential-like files are blocked.`;
-      }
-      const buf = await fs.promises.readFile(fullPath);
-      if (isBinaryBuffer(buf)) return `Cannot read '${filePath}': binary file (this model does not support image or binary input).`;
-      const full = buf.toString("utf8");
-      if (startLine != null || endLine != null) {
-        const lines = full.split("\n");
-        const s = (startLine ?? 1) - 1;
-        const e = endLine ?? lines.length;
-        return lines.slice(s, e).join("\n");
-      }
-      return full;
-    } catch { return null; }
+      fullPath = resolveAgentFile(this.workspaceRoot, filePath);
+    } catch (err) {
+      return blocked(err instanceof RestrictedFileError ? "credential-like files are blocked" : "path is outside the workspace");
+    }
+    const buf = await fs.promises.readFile(fullPath).catch(() => null);
+    if (!buf) return null;
+    if (isBinaryBuffer(buf)) return blocked("binary file (this model does not support image or binary input)");
+    const full = buf.toString("utf8");
+    if (startLine == null && endLine == null) return full;
+    return full.split("\n").slice((startLine ?? 1) - 1, endLine).join("\n");
   }
 
   getChunkCount(): number { return this.store.getChunkCount(); }

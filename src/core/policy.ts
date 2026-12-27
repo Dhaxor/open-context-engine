@@ -100,11 +100,12 @@ export function mergePolicies(base: PolicyRules, next: PolicyRules): PolicyRules
   const shellEnabled = mergeBoolRestrictive(base.agent?.shell?.enabled, next.agent?.shell?.enabled);
   const shellAllow = intersect(base.agent?.shell?.allowlist, next.agent?.shell?.allowlist);
   const maxTimeouts = [base.agent?.shell?.maxTimeoutMs, next.agent?.shell?.maxTimeoutMs].filter((n): n is number => typeof n === "number");
-  if (shellEnabled !== undefined || shellAllow !== undefined || maxTimeouts.length) {
+  const sandbox = base.agent?.shell?.sandbox === true || next.agent?.shell?.sandbox === true;
+  if (shellEnabled !== undefined || shellAllow !== undefined || maxTimeouts.length || sandbox) {
     agent.shell = {
       ...(shellEnabled !== undefined ? { enabled: shellEnabled } : {}),
       ...(shellAllow !== undefined ? { allowlist: shellAllow } : {}),
-      ...(base.agent?.shell?.sandbox || next.agent?.shell?.sandbox ? { sandbox: true } : {}),
+      ...(sandbox ? { sandbox: true } : {}),
       ...(maxTimeouts.length ? { maxTimeoutMs: Math.min(...maxTimeouts) } : {}),
     };
   }
@@ -127,6 +128,19 @@ export function mergePolicies(base: PolicyRules, next: PolicyRules): PolicyRules
   const auditRequired = base.audit?.required || next.audit?.required || undefined;
   if (auditRequired !== undefined) out.audit = { required: auditRequired };
   return out;
+}
+
+/** Untracked project policy files may be missing in a Git worktree.
+ * A child can add restrictions, never drop the launching project's rules. */
+export function inheritPolicy(parent: EffectivePolicy | null, child: EffectivePolicy): EffectivePolicy {
+  if (!parent?.sources.length && !parent?.agent && !parent?.embedding && !parent?.audit && !parent?.ignore) return child;
+  return {
+    ...mergePolicies(parent ?? {}, child),
+    sources: [...new Set([...(parent?.sources ?? []), ...child.sources])],
+    warnings: [...new Set([...(parent?.warnings ?? []), ...child.warnings])],
+    locked: !!parent?.locked || child.locked,
+    ...((parent?.lockedBy || child.lockedBy) ? {lockedBy: parent?.lockedBy || child.lockedBy} : {}),
+  };
 }
 
 function parsePolicyFile(file: string, warnings: string[]): PolicyRules | null {
@@ -287,6 +301,7 @@ export function describePolicy(p: EffectivePolicy): string {
   if (p.agent?.edits?.enabled === false) parts.push("edits: blocked");
   if (p.agent?.shell?.enabled === false) parts.push("shell: blocked");
   else if (p.agent?.shell?.allowlist) parts.push(`shell allowlist: [${p.agent.shell.allowlist.join(", ")}]`);
+  if (p.agent?.shell?.sandbox) parts.push("shell sandbox required");
   if (p.agent?.webSearch?.enabled === false) parts.push("web-search: blocked");
   if (p.embedding?.localOnly) parts.push("embeddings: local-only");
   else if (p.embedding?.allowedProviders) parts.push(`embedding providers: [${p.embedding.allowedProviders.join(", ")}]`);

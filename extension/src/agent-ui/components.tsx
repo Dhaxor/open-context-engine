@@ -476,7 +476,7 @@ function capitalize(s: string): string { return s ? s[0].toUpperCase() + s.slice
 
 const SANDBOX_LABEL: Record<string, { label: string; title: string }> = {
   seatbelt: { label: "sandboxed", title: "macOS Seatbelt: no network; writes limited to the workspace and temp dirs" },
-  bwrap: { label: "no network", title: "bubblewrap: network isolated; the filesystem stays writable" },
+  bwrap: { label: "no network", title: "Bubblewrap gives this command a private network and write access to the checkout and temporary storage." },
   none: { label: "not sandboxed", title: "Runs with your user's full access (scrubbed environment, allowlist if set)" },
 };
 

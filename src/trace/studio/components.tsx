@@ -9,13 +9,14 @@
  */
 
 import * as React from "react";
-import { Bug, ListChecks, Waypoints } from "lucide-react";
+import { Bug, Paperclip, ListChecks, Waypoints } from "lucide-react";
 import type {
   Checkpoint, ContextEntry, ContextSnapshot, EditProposal, PendingApproval,
   PlanStep, RetrievalTrace, SessionMeta,
 } from "../protocol";
 import type { Block, Notice, ViewState, Turn } from "../view-model";
 import { phaseLabel } from "../view-model";
+import { contextQuality } from "../context-quality";
 import { parseMarkdown, type MdBlock, type MdNode } from "../markdown";
 import { activeToken, applyCompletion, matchCommands } from "../composer";
 import {
@@ -26,6 +27,7 @@ import {
 // ─── sessions ────────────────────────────────────────────────────────────────
 
 export interface SessionSummary {
+  existingBranch?: boolean;
   id: string;
   title: string;
   status: "starting" | "ready" | "failed" | "closed";
@@ -425,7 +427,8 @@ export function ApprovalCard({ approval, onApprove }: {
 
 // ─── evidence rail ───────────────────────────────────────────────────────────
 
-export function EvidenceRail({ open, context, beforeTurn, entries, plan, onContext, onCite, onEditPlan, onDismiss, children }: {
+export function EvidenceRail({ open, context, beforeTurn, entries, plan, onContext, onCite, onEditPlan, onDismiss, children, prompt }: {
+  prompt?: string;
   children?: React.ReactNode;
   beforeTurn?: ContextSnapshot | null;
   onEditPlan?: () => void;
@@ -439,6 +442,7 @@ export function EvidenceRail({ open, context, beforeTurn, entries, plan, onConte
   onCite: (path: string, line: number) => void;
 }) {
   const segments = budgetSegments(context);
+  const quality = React.useMemo(()=>contextQuality(entries,prompt??""),[entries,prompt]);
   const percent = context && context.windowTokens
     ? Math.min(100, Math.round((context.usedTokens / context.windowTokens) * 100))
     : 0;
@@ -474,6 +478,14 @@ export function EvidenceRail({ open, context, beforeTurn, entries, plan, onConte
         </div>
       </div>
 
+      {!!(quality.files || quality.requested) && <details className="rail-quality">
+        <summary>Context quality <span>{quality.missing.length?quality.missing.length+" missing":quality.uniqueness!==null?quality.uniqueness+"% unique lines":quality.files+" sources"}</span></summary>
+        {!!quality.requested&&<p>{quality.matched}/{quality.requested} mentioned files in the active ledger</p>}
+        {quality.missing.map(file=><p key={file}>Missing · {file}</p>)}
+        {quality.meanRelevance!==null&&<p>Mean retrieval score · {score(quality.meanRelevance)}</p>}
+        {!!quality.total&&<p>{quality.repeated} of {quality.total} retrieved lines repeat a file and line number. Contents can change across turns.</p>}
+        {quality.overlaps.map(file=><button type="button" className="wb-path" key={file} onClick={()=>onCite(file,1)}>{file}</button>)}
+      </details>}
       {context && beforeTurn && <ContextChanges current={context} before={beforeTurn}/>}
       {plan.length > 0 && (
         <div className="rail-section">
@@ -574,16 +586,19 @@ function ChunkRow({ entry, onContext, onCite }: {
 
 // ─── composer + status ───────────────────────────────────────────────────────
 
-export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFiles, value, setValue }: {
+export function Composer({ attach, disabled, onSubmit, onInterrupt, running, onLookupFiles, value, setValue }: {
   value: string;
   setValue: (value: string) => void;
   disabled: boolean;
   running: boolean;
+  attach?: (files:File[])=>void;
   onSubmit: (text: string) => void;
   onInterrupt: () => void;
   /** Ranked indexed paths for the `@` menu. */
   onLookupFiles: (query: string) => Promise<string[]>;
 }) {
+  const listId = React.useId();
+  const [focused, setFocused] = React.useState(false);
   const [caret, setCaret] = React.useState(0);
   const [options, setOptions] = React.useState<{ value: string; hint?: string }[]>([]);
   const [highlight, setHighlight] = React.useState(0);
@@ -603,17 +618,18 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
   // flashing the wrong list.
   React.useEffect(() => {
     let live = true;
-    if (!token) { setOptions([]); return; }
+    if (!token || !focused) { setOptions([]); return; }
     setHighlight(0);
     if (token.trigger === "/") {
       setOptions(matchCommands(token.query).map(c => ({ value: c.name, hint: c.summary })));
       return;
     }
+    setOptions([]);
     void onLookupFiles(token.query).then(files => {
-      if (live) setOptions(files.map(f => ({ value: f })));
+      if (live) setOptions(files.slice(0, 8).map(f => ({ value: f })));
     }).catch(() => { if (live) setOptions([]); });
     return () => { live = false; };
-  }, [token, onLookupFiles]);
+  }, [token, onLookupFiles, focused]);
 
   const sync = (el: HTMLTextAreaElement) => {
     setValue(el.value);
@@ -640,19 +656,58 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
     onSubmit(text);
   };
 
-  const open = options.length > 0 && !!token;
+  const open = focused && options.length > 0 && !!token;
+  const activeId = open ? listId + "-" + highlight : undefined;
+  React.useLayoutEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
+
+  const leave = (next: EventTarget | null) => {
+    if (next && (next === ref.current || next === document.getElementById(listId))) return;
+    setFocused(false);
+    setOptions([]);
+  };
+  const navigate = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const count = options.length;
+      setHighlight(h => (h + count + (e.key === "ArrowDown" ? 1 : -1)) % count);
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      ref.current?.focus();
+      setOptions([]);
+      return true;
+    }
+    return false;
+  };
 
   return (
     <div className="composer-wrap">
       {open && (
-        <ul className="completions" role="listbox" aria-label={token!.trigger === "@" ? "Files" : "Commands"}>
-          {options.slice(0, 8).map((option, i) => (
+        <ul id={listId} className="completions" role="listbox" tabIndex={0}
+          aria-label={token!.trigger === "@" ? "Files" : "Commands"}
+          aria-activedescendant={activeId}
+          onBlur={e => leave(e.relatedTarget)}
+          onKeyDown={e => {
+            if (navigate(e)) return;
+            if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); ref.current?.focus(); return; }
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              accept(options[highlight].value);
+            }
+          }}>
+          {options.map((option, i) => (
             <li
               key={option.value}
+              id={listId + "-" + i}
               role="option"
               aria-selected={i === highlight}
               data-selected={i === highlight}
-              onMouseDown={e => { e.preventDefault(); accept(option.value); }}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => accept(option.value)}
               onMouseEnter={() => setHighlight(i)}
             >
               <span className="completion-value">{token!.trigger}{option.value}</span>
@@ -661,26 +716,37 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
           ))}
         </ul>
       )}
-      <div className="composer">
-        <span className="caret" aria-hidden="true">›</span>
+      <div className="composer"
+        onDragOver={e=>{if(attach && e.dataTransfer.types.includes("Files"))e.preventDefault();}}
+        onDrop={e=>{if(attach && e.dataTransfer.files.length){e.preventDefault();if(!disabled)attach(Array.from(e.dataTransfer.files));}}}
+        onPaste={e=>{if(attach && e.clipboardData.files.length){e.preventDefault();if(!disabled)attach(Array.from(e.clipboardData.files));}}}>
+        {attach?<button className="wb-icon ref-clip" type="button" aria-label="Attach reference files" title="Attach reference files" disabled={disabled} onClick={()=>attach([])}><Paperclip/></button>:<span className="caret" aria-hidden="true">›</span>}
         <textarea
           ref={ref}
           rows={1}
           value={value}
           placeholder={running ? "Running — Esc interrupts" : "Ask, or @file, !shell, /command"}
           aria-label="Message"
-          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={activeId}
+          onFocus={() => setFocused(true)}
           onChange={e => sync(e.currentTarget)}
           onKeyUp={e => setCaret(e.currentTarget.selectionStart ?? 0)}
           onClick={e => setCaret(e.currentTarget.selectionStart ?? 0)}
-          onBlur={() => setOptions([])}
+          onBlur={e => leave(e.relatedTarget)}
           onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
             if (open) {
               // While the menu is up it owns the arrows, Tab, and Enter —
               // otherwise Enter would send a half-typed mention.
-              if (e.key === "ArrowDown") { e.preventDefault(); setHighlight(h => (h + 1) % Math.min(options.length, 8)); return; }
-              if (e.key === "ArrowUp") { e.preventDefault(); setHighlight(h => (h - 1 + Math.min(options.length, 8)) % Math.min(options.length, 8)); return; }
-              if (e.key === "Tab") { e.preventDefault(); accept(options[highlight].value); return; }
+              if (navigate(e)) return;
+              if (e.key === "Tab") {
+                e.preventDefault();
+                if (e.shiftKey) document.getElementById(listId)?.focus();
+                else accept(options[highlight].value);
+                return;
+              }
               // Enter still submits when the highlighted entry is already what
               // was typed — otherwise every complete command needs two presses.
               if (e.key === "Enter" && options[highlight].value !== token!.query) {
@@ -688,7 +754,6 @@ export function Composer({ disabled, onSubmit, onInterrupt, running, onLookupFil
                 accept(options[highlight].value);
                 return;
               }
-              if (e.key === "Escape") { e.preventDefault(); setOptions([]); return; }
             }
             // Enter sends; Shift+Enter is a newline. Reversing these is a
             // reliable way to make a chat feel wrong.
@@ -770,7 +835,9 @@ export interface SessionReview {
  * read-only on purpose — landing is one decision about the whole session, and
  * a per-hunk staging UI here would duplicate what git already does better.
  */
-export function ReviewPanel({ title, review, busy, onLand, onClose, checking, onVerify, onRefresh, error, publish, annotate, revert }: {
+export function ReviewPanel({ title, review, busy, onLand, onClose, checking, onVerify, onRefresh, error, publish, annotate, revert, peer, needsRefresh }: {
+  needsRefresh?: boolean;
+  peer?:()=>void;
   revert?:(index:number)=>void;
   publish?:()=>void; annotate?:(line:string)=>void;
   checking: boolean;
@@ -814,14 +881,16 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
           <button type="button" className="icon-btn" aria-label="Close" disabled={locked} onClick={dismiss}>✕</button>
         </header>
 
-        {review?.revision && <section className="checks" aria-label="Verification">
+        {(review?.revision || needsRefresh) && review && <section className="checks" aria-label="Verification">
           <div className="check-head">
-            <strong aria-live="polite">{checking ? "Checking…" : result?.stale ? "Changed during checks" :
+            <strong aria-live="polite">{needsRefresh ? "Review out of date" : checking ? "Checking…" : result?.stale ? "Changed during checks" :
               result ? result.passed ? "Checks passed" : "Checks failed" : "Not checked"}</strong>
+            {peer&&<button className="btn" disabled={locked} onClick={peer}>Peer review</button>}
             {publish&&review.canLand&&result?.passed&&<button className="btn" disabled={locked} onClick={publish}>Open draft PR</button>}
             <button className="btn" disabled={locked} onClick={onRefresh}>Refresh</button>
-            <button className="btn" disabled={locked} onClick={onVerify}>Run checks</button>
+            {!needsRefresh && <button className="btn" disabled={locked} onClick={onVerify}>Run checks</button>}
           </div>
+          {needsRefresh ? <p role="alert" className="landing-warning">{error}</p> : <>
           {review.impact && review.files.length > 0 && <details className="review-impact">
             <summary>Impact · {review.impact.callers.length} referencing {review.impact.callers.length === 1 ? "file" : "files"} · {review.impact.tests.length} candidate {review.impact.tests.length === 1 ? "test" : "tests"}</summary>
             <p>Analyzed {review.impact.analyzed} of {review.files.length} changed files using the index. Matches do not prove coverage.</p>
@@ -830,13 +899,15 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
             {!!review.impact.dependencies.length && <p>Depends on {review.impact.dependencies.join(", ")}</p>}
           </details>}
           {!result || checking ? <p className="mono">{["git diff --check", ...review.commands ?? []].join(" · ")}</p> :
-            result.checks.map((check, i) => <details key={i}>
+            [...result.checks].sort((a, b) => Number(a.passed) - Number(b.passed)).map((check, i) => (
+            <details key={check.name + ":" + i} open={!check.passed && i === 0}>
               <summary data-passed={check.passed}>{check.passed ? "✓" : "×"} {check.name} · {duration(check.duration)}</summary>
               <pre>{check.output}</pre>
-            </details>)}
+            </details>))}
           {!review.commands?.length && <p>Git checks only. Start Trace with --check "npm test" to require tests.</p>}
           {review.behind && <p>Update this branch with the target branch before landing.</p>}
           {error && <p role="alert">{error}</p>}
+          </>}
         </section>}
         <div className="review-body">
           {!review && <p className="empty">Reading the worktree…</p>}
@@ -853,7 +924,7 @@ export function ReviewPanel({ title, review, busy, onLand, onClose, checking, on
 
         <footer className="review-foot">
           <span className="empty" style={{ padding: 0 }}>
-            {review?.canLand === false ? "Review only" : "Landing commits all changes, merges the branch and closes the session."}
+            {needsRefresh ? "Refresh to see the current diff." : review?.canLand === false ? "Review only" : "Landing commits all changes, merges the branch and closes the session."}
           </span>
           <button type="button" className="btn" disabled={locked} onClick={dismiss}>Close</button>
           {review && review.canLand !== false && <button type="button" className="btn" data-variant="primary" disabled={locked || !!empty || !!error || (!!review.revision && !result?.passed)} onClick={onLand}>

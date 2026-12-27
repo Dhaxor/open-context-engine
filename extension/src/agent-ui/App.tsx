@@ -259,6 +259,10 @@ export function App({ transport, bindHandlers }: {
           dispatch({ type: "local-error", message: "Shell commands are off. Turn on openContext.agent.shell.enabled to run them (they still ask first)." });
           return;
         }
+        if (host.shellSandbox === "unavailable") {
+          dispatch({ type: "local-error", message: "Shell commands require a sandbox. Use a Linux host with Bubblewrap or a Mac with Seatbelt." });
+          return;
+        }
         void transport.shell(intent.command).catch(() => {});
         return;
       case "prompt":

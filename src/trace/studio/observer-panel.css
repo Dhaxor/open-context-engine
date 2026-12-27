@@ -1,0 +1,164 @@
+.wb-modal:has(.observer-panel) {
+  width: min(92vw, 548px);
+}
+.observer-panel {
+  padding: var(--s4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  overflow-y: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.observer-panel p,
+.observer-panel h2 {
+  margin: 0;
+  text-wrap: pretty;
+}
+.observer-panel p {
+  color: var(--ink2);
+}
+.observer-panel h2 {
+  font-size: var(--type-h2);
+  letter-spacing: -0.016em;
+}
+.observer-panel svg,
+.observer-indicator svg {
+  flex: none;
+}
+.observer-buttons,
+.observer-heading,
+.observer-heading span,
+.observer-panel label,
+.observer-command,
+.observer-list > div,
+.observer-note,
+.observer-indicator {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.observer-panel .btn,
+.observer-panel .wb-primary,
+.observer-panel label,
+.observer-list > div {
+  min-height: 40px;
+}
+.observer-buttons,
+.observer-heading,
+.observer-duration,
+.observer-command {
+  justify-content: space-between;
+}
+.observer-buttons,
+.observer-heading {
+  flex-wrap: wrap;
+}
+.observer-buttons {
+  border-top: 1px solid var(--edge);
+  padding-top: var(--s3);
+}
+.observer-heading span,
+.observer-list svg,
+.observer-note svg {
+  color: var(--prompt);
+}
+.observer-heading code {
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.observer-note,
+.observer-command,
+.observer-code {
+  border-radius: var(--radius-md);
+  padding: var(--s3);
+  background: var(--void);
+}
+.observer-command code {
+  user-select: all;
+}
+.observer-code {
+  text-align: center;
+  color: var(--ink2);
+}
+.phone-qr { display:block; width:min(220px,100%); height:auto; margin:0 auto var(--s2); image-rendering:pixelated; }
+.observer-code b {
+  color: var(--ink);
+}
+.observer-code output {
+  display: block;
+  margin-top: var(--s1);
+  font: 500 28px var(--type-mono);
+  letter-spacing: 0.08em;
+  color: var(--prompt);
+  font-variant-numeric: tabular-nums;
+}
+.observer-list {
+  border-block: 1px solid var(--edge);
+  padding-block: var(--s1);
+}
+.observer-list small {
+  margin-left: auto;
+}
+.observer-panel label {
+  cursor: pointer;
+}
+.observer-panel label:hover {
+  color: var(--prompt);
+}
+.observer-panel input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--prompt);
+  margin: 0;
+}
+.observer-panel select {
+  min-height: 40px;
+  background: var(--void);
+  color: var(--ink);
+  border: 1px solid var(--edge-hi);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--s2);
+  font: inherit;
+}
+.observer-panel button.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-inline: var(--s3);
+}
+.observer-indicator {
+  width: 100%;
+  min-height: 40px;
+  flex: none;
+  padding: var(--s2) var(--s4);
+  border: 0;
+  background: var(--prompt-dim);
+  color: var(--prompt);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.observer-indicator:hover {
+  color: var(--ink);
+}
+.observer-indicator span {
+  margin-left: auto;
+}
+@media (max-width: 580px) {
+  .observer-panel {
+    gap: var(--s2);
+    padding: var(--s3);
+  }
+  .observer-buttons {
+    padding-top: var(--s2);
+  }
+  .observer-buttons small {
+    flex-basis: 100%;
+  }
+  .observer-buttons button:only-of-type {
+    width: 100%;
+    justify-content: center;
+  }
+}

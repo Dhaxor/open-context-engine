@@ -35,35 +35,95 @@ export class FileWatcher {
     this.filter = new FileFilter(config.maxFileSize);
   }
 
+  private controller?: AbortController;
+  private polling = false;
+  get isPolling() { return this.polling; }
+
   async start(events: FileWatcherEvents = {}): Promise<void> {
+    if (this.controller) throw Error("Watcher already started.");
+    const controller = this.controller = new AbortController();
     const root = path.resolve(this.config.workspaceRoot);
-    await this.filter.loadIgnorePatterns(root);
-    this.watcher = chokidar.watch(root, {
-      persistent: true,
-      ignoreInitial: true,
-      followSymlinks: false,
-      ignored: (p, stats) => this.shouldIgnore(root, p, stats),
-      awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 50 },
-    });
-    const onChange = (p: string) => this.queueChange(root, p);
-    const onUnlink = (p: string) => this.queueUnlink(root, p);
-    this.watcher.on("add", onChange);
-    this.watcher.on("change", onChange);
-    this.watcher.on("unlink", onUnlink);
-    this.watcher.on("error", (err: unknown) => events.onError?.(err instanceof Error ? err : new Error(String(err))));
     this.events = events;
-    // Resolve only once chokidar has finished its initial scan, so edits made
-    // immediately after start() aren't raced/dropped during the scan.
-    const watcher = this.watcher;
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => { if (!settled) { settled = true; resolve(); } };
-      watcher.once("ready", done);
-      setTimeout(done, 10_000);
+    try {
+      await this.filter.loadIgnorePatterns(root);
+      await this.observe(root, false, controller.signal);
+    } catch (error) {
+      if (this.controller === controller) await this.stop();
+      throw error;
+    }
+  }
+
+  private async observe(root: string, polling: boolean, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    const limited = (err: unknown) =>
+      ["EMFILE", "ENFILE", "ENOSPC"].includes(String((err as NodeJS.ErrnoException)?.code));
+    let watcher: FSWatcher;
+    try {
+      watcher = chokidar.watch(root, {
+        persistent: true,
+        ignoreInitial: true,
+        followSymlinks: false,
+        ...(polling ? { backend: "polling" as const, pollingInterval: 500, pollingBinaryInterval: 1000 } : {}),
+        ignored: (p, stats) => this.shouldIgnore(root, p, stats),
+        awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 50 },
+      });
+    } catch (err) {
+      if (!polling && limited(err)) return this.observe(root, true, signal);
+      throw err;
+    }
+    this.watcher = watcher;
+    this.polling = polling || watcher.options?.backend === "polling";
+    const onChange = (p: string) => { if (watcher === this.watcher) this.queueChange(root, p); };
+    watcher.on("add", onChange);
+    watcher.on("change", onChange);
+    watcher.on("unlink", p => { if (watcher === this.watcher) this.queueUnlink(root, p); });
+
+    // Linux can exhaust the per-user inotify instance budget even with
+    // descriptors to spare. Chokidar still emits ready after a failed watch.
+    // Wait for the replacement's initial scan before starting the index.
+    const failed = await new Promise<Error | undefined>((resolve) => {
+      let pending = true;
+      const done = (error?: Error) => {
+        if (!pending) return;
+        pending = false;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", ready);
+        resolve(error);
+      };
+      const ready = () => done();
+      const timer = setTimeout(ready, 10000);
+      signal.addEventListener("abort", ready, { once: true });
+      watcher.once("ready", ready);
+      watcher.on("error", (err: unknown) => {
+        if (watcher !== this.watcher || signal.aborted) return;
+        const error = err instanceof Error ? err : Error(String(err));
+        if (!limited(err)) return this.events.onError?.(error);
+        this.watcher = null;
+        if (pending) return done(error);
+        void watcher.close().then(async () => {
+          if (signal.aborted) return;
+          if (polling) throw error;
+          await this.observe(root, true, signal);
+          if (!signal.aborted) this.events.onError?.(Error("Watch limit reached. Switched to polling. Reindex to catch changes during the switch."));
+        }).catch(e => { if (!signal.aborted) this.events.onError?.(e); });
+      });
     });
+    if (failed) {
+      await watcher.close();
+      if (polling) throw failed;
+      await this.observe(root, true, signal);
+    } else if (this.polling && !signal.aborted) {
+      // On Linux a newly created directory and the first file in it can
+      // have the same timestamp tick. Polling compares size/inode/mtime,
+      // which can all match. Cross that tick before callers start writing.
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
   }
 
   async stop(): Promise<void> {
+    this.controller?.abort();
+    this.controller = undefined;
+    this.polling = false;
     if (this.debounceTimer) { clearTimeout(this.debounceTimer); this.debounceTimer = null; }
     const watcher = this.watcher;
     this.watcher = null; // so that a flush going on now plans no other

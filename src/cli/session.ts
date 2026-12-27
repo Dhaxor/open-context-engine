@@ -146,7 +146,7 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
       onError: (e) => diag.error(`[watch error] ${e.message}`),
     });
     watcher = w;
-    diag.progress(`\rIndexed ${ctx.getChunkCount()} chunks (+${result.newlyIndexed.length} new)${watcher ? "; watching for changes" : ""}.\n`);
+    diag.progress(`\rIndexed ${ctx.getChunkCount()} chunks (+${result.newlyIndexed.length} new)${watcher?.isPolling ? "; polling for changes" : watcher ? "; watching for changes" : ""}.\n`);
     if (result.failed?.length) {
       diag.progress(`⚠ ${result.failed.length} file(s) failed to embed — answers may miss context until the next index retries them. ${result.failedReason ?? ""}\n`);
     }

@@ -21,7 +21,16 @@
  */
 
 import * as crypto from "crypto";
+import {listenPhone,phoneConfig,type PhoneConfig} from "./phone";
+import {companionConfig} from "./companion";
+import {listenReview} from "./live-review";
+import { ObserverAccess } from "./observer-access";
+import {ReferenceGate} from "./reference-gate";
+import { localSnapshot, ModelTransfer, modelInfo, unloadLocal } from "./local-models";
+import { architecture } from "./architecture";
+import {PreviewGate, previewCopy, previewInput, runPreview, type ServerPreview} from "./server-preview";
 import * as fs from "fs";
+import { inboxItems, orderInbox } from "./inbox";
 import * as http from "http";
 import * as path from "path";
 import { ApprovalDecision, ApprovalMode } from "../agent/permissions";
@@ -42,7 +51,13 @@ export interface TraceServerOptions {
   token?: string;
   /** Directory of built Studio assets. Absent = API only. */
   staticDir?: string;
+  phone?:PhoneConfig;
+  liveReview?:PhoneConfig;
+  issueFeeds?: import("./issue-feeds").IssueFeeds;
+  manageModels?: boolean;
   inspectApp?: string;
+  inspectStatic?: string;
+  inspectServer?: ServerPreview;
   onLog?: (message: string) => void;
 }
 
@@ -69,6 +84,9 @@ const HEARTBEAT_MS = 15_000;
 
 export async function startTraceServer(opts: TraceServerOptions): Promise<TraceServer> {
   let inspecting=false;
+  const references=new ReferenceGate();
+  const previews=opts.inspectServer ? new PreviewGate(opts.inspectServer) : undefined;
+  let launch: {controller:AbortController;done:Promise<unknown>}|undefined;
   const projects = opts.projects ?? [opts];
   const project = (url: URL) => {
     const id = url.searchParams.get("project") ?? "0";
@@ -86,14 +104,38 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     const { registry, session } = project(url);
     const id = url.searchParams.get("session");
     if (!id) return { session: registry?.active() ?? session };
+    if (!registry && session.meta().id === id) return { session };
     const found = registry?.get(id);
     return found ? { session: found } : { error: `No session ${id}` };
   };
   const host = opts.host ?? "127.0.0.1";
   const log = opts.onLog ?? (() => {});
   const openStreams = new Set<http.ServerResponse>();
+  // Browser preconnects can sit before a request, and a partial upload can
+  // hold the parser open. Drain accepted operations, never wait for a client
+  // to start or finish sending a request after shutdown.
+  const sockets = new Set<import("node:net").Socket>();
+  const active = new Map<http.ServerResponse, http.IncomingMessage>();
+  const transfers = new ModelTransfer();
+  const localControl = !!token && ["127.0.0.1","localhost","::1"].includes(host);
+  if(opts.issueFeeds && (!localControl || !opts.staticDir || projects.length!==1 || !projects[0].registry))
+    throw Error("Issue feeds require authenticated loopback Studio and one Git project.");
+  if(opts.phone&&(!localControl||!opts.staticDir))throw Error("Phone pairing requires loopback Studio.");
+  if (opts.liveReview && (!localControl || !opts.staticDir || !projects.some(p=>p.registry))) throw Error("Live reviews require authenticated loopback Studio with a Git project.");
+  if (opts.liveReview && opts.phone && (opts.liveReview.origin===opts.phone.origin || opts.liveReview.port===opts.phone.port)) throw Error("Use different origins and ports for review and phone access.");
+  let reviewer:Awaited<ReturnType<typeof listenReview>>|undefined;
+  let companion:Awaited<ReturnType<typeof listenPhone>>|undefined;
+  const observers = new Map(projects.map(p => [p,new ObserverAccess()] as const));
+  let closing = false;
 
   const server = http.createServer((req, res) => {
+    if (closing) { res.writeHead(503, { Connection: "close" }); res.end(); return; }
+    active.set(res, req);
+    const finished = () => {
+      if (active.delete(res) && closing) server.closeIdleConnections();
+    };
+    res.once("finish", finished);
+    res.once("close", finished);
     void handle(req, res).catch(err => {
       const message = failureMessage(err);
       log(`trace server error: ${message}`);
@@ -154,8 +196,9 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       unsubscribe();
       openStreams.delete(res);
     };
-    req.on("close", cleanup);
-    res.on("close", cleanup);
+    // IncomingMessage.close can mean the request body finished. The
+    // response owns an SSE subscription until its connection actually ends.
+    res.once("close", cleanup);
   }
 
   async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, route: string): Promise<void> {
@@ -164,8 +207,19 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       // The session list is about the registry, not about any one session.
       if (route === "/api/sessions") {
         const extra = session.workspaceTools ? {
+          inbox: orderInbox(projects.flatMap((p,i) => inboxItems(i,
+            p.registry?.list() ?? [soloSummary(p.session)], p.registry?.taskInfo().tasks ?? []))),
+          canManagePlugins: localControl && !!registry,
+          canImportHistory: localControl && !!registry?.canImportHistory && !!opts.staticDir && req.headers.authorization==="Bearer "+token,
+          liveReview: !!reviewer && !!registry && localControl && req.headers.authorization==="Bearer "+token,
+          peerReview: localControl && !!registry && !!opts.staticDir && req.headers.authorization==="Bearer "+token,
+          canManageRoutines: localControl && !!registry && !!token && req.headers.authorization==="Bearer "+token,
+          phoneState:localControl && req.headers.authorization==="Bearer "+token ? companion?.phone.state():undefined,
+          observerStates: localControl ? projects.map(p=>observers.get(p)!.view().state) : undefined,
           terminal: !!session.terminal,
           inspectApp:opts.inspectApp,
+          inspectStatic:opts.inspectStatic,
+          inspectServer:opts.inspectServer?.route,
           projects: projects.map(p => p.session.meta().workspace),
           ...registry?.taskInfo(),
         } : {};
@@ -209,22 +263,129 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       return sendJson(res, 400, { error: "Malformed JSON body" });
     }
 
+    if (route === "/api/sessions" && body?.profile !== undefined && !localControl)
+      return sendJson(res,403,{error:"Profiles require authenticated loopback Studio."});
     if (route === "/api/sessions") return handleRegistry(res, body, registry);
 
     const target = resolveSession(url);
     if (!target.session) return sendJson(res, 404, { error: target.error });
     const s = target.session;
+    if(route==="/api/workspace"&&body?.action==="phone"){
+      if(!localControl||!companion||!token||req.headers.authorization!=="Bearer "+token)return sendJson(res,403,{error:"Phone pairing requires --phone-port and authenticated Studio."});
+      const id=url.searchParams.get("session")||registry?.activeId_()||s.meta().id;
+      try{
+        return sendJson(res,200,companion.phone.manage({project:projects.indexOf(project(url)),session:id,trace:s,registry},body.change));
+      }catch(err){return sendJson(res,409,{error:failureMessage(err)})}
+    }
+    if (route === "/api/workspace" && body?.action==="observer") {
+      if (!localControl || !token || req.headers.authorization !== "Bearer " + token)
+        return sendJson(res,403,{error:"Observer access requires authenticated loopback Studio."});
+      try {
+        const access = observers.get(project(url))!;
+        return sendJson(res,200,await access.manage(s,registry,body.change));
+      } catch(err) {
+        return sendJson(res,409,{error:failureMessage(err)});
+      }
+    }
     if (route === "/api/workspace" && s.workspaceTools) {
       const tools = s.workspaceTools;
       const file = String(body?.file ?? "");
       try {
         switch (body?.action) {
+          case "issue-feeds": {
+            if (!opts.issueFeeds && body.op==="sources") return sendJson(res,200,[]);
+            if (!opts.issueFeeds || !localControl || !opts.staticDir || !registry || !token || req.headers.authorization!=="Bearer "+token)
+              return sendJson(res,403,{error:"Issue feeds require authenticated loopback Studio."});
+            if(body.op==="sources") return sendJson(res,200,opts.issueFeeds.sources);
+            const controller=new AbortController();
+            const cancel=()=>controller.abort();
+            res.once("close",cancel);
+            try {
+              if (body.op==="list") return sendJson(res,200,await opts.issueFeeds.read(body.source,controller.signal));
+              if (body.op==="verify") return sendJson(res,200,await opts.issueFeeds.verify(body.receipts,controller.signal));
+              return sendJson(res,400,{error:"Unknown issue action."});
+            } finally {res.removeListener("close",cancel);}
+          }
+          case "imported-history":
+            if (!localControl || !opts.staticDir || !registry || !token || req.headers.authorization !== "Bearer "+token)
+              throw Error("Imports require authenticated loopback Studio.");
+            return sendJson(res,200,registry.importedHistory(body.change));
+          case "live-review":
+            if (!reviewer||!localControl||!registry||!token||req.headers.authorization!=="Bearer "+token)
+              throw Error("Live review requires --review-port and authenticated Studio.");
+            return sendJson(res,200,await reviewer.reviews.manage({registry,id:String(body.id),revision:String(body.revision)},body.change));
+          case "peer-review":
+            if(!localControl || !registry || !token || req.headers.authorization!=="Bearer "+token)
+              throw Error("Peer review requires authenticated loopback Studio.");
+            return sendJson(res,200,await registry.peerReview(String(body.id),String(body.revision),body.change));
+          case "routines":
+            if (!localControl || !registry || !token || req.headers.authorization!=="Bearer "+token)
+              throw Error("Routines require authenticated loopback Studio.");
+            return sendJson(res,200,registry.routines(body.change));
+          case "plugins":
+            if (!localControl || !registry) throw Error("Plugins require authenticated loopback Studio.");
+            return sendJson(res,200,registry.plugins(body.change));
+          case "profiles":
+            if (!localControl || !registry) throw Error("Profiles require authenticated loopback Studio.");
+            return sendJson(res,200,registry.profiles(s,body.change) ?? null);
+          case "worker-conflict":
+            if (!registry) throw Error("Project unavailable.");
+            return sendJson(res,200,registry.tasks.conflicts.inspect(String(body.id),body.conflictTicket));
+          case "reports":
+            return sendJson(res,200, registry?.reports(s) ?? { reports: [] });
+          case "reference-target":
+          case "send-references": {
+            if(!token || !["127.0.0.1","localhost","::1"].includes(host))
+              throw Error("Start a token-protected loopback Studio to attach files.");
+            if(registry?.busy(s)||s.isRunning())throw Error("Wait for the current task to finish.");
+            if(body.action==="reference-target"){
+              const seq=s.cursor();
+              await s.inspectReferenceTarget();
+              if(s.cursor()!==seq||s.isRunning()||registry?.busy(s))throw Error("The session changed. Check the destination again.");
+              return sendJson(res,200,references.review(s));
+            }
+            const request=references.consume(s,body);
+            void s.prompt(request.text,{references:request.files}).catch(()=>log("Reference turn failed."));
+            return sendJson(res,202,{accepted:true});
+          }
+          case "preview-review":
+          case "preview-start": {
+            if (!previews || !opts.inspectServer || !registry || projects.length!==1 || !token ||
+              !["127.0.0.1","localhost","::1"].includes(host) || !tools.gitAllowed())
+              throw Error("Server preview unavailable under current settings.");
+            if (inspecting) throw Error("Another preview is running.");
+            inspecting=true;
+            const controller=new AbortController();
+            const cancel=()=>controller.abort(Error("Preview stopped."));
+            res.once("close",cancel);
+            try {
+              const input=previewInput(body);
+              const {cwd,tree,revision,branch}=await registry.previewTree(s,true);
+              const copy=await previewCopy(cwd,tree,file=>tools.gitPathAllowed(file));
+              if(closing || res.destroyed || !tools.gitAllowed())throw Error("Preview no longer available.");
+              if(body.action==="preview-review")return sendJson(res,200,previews.review(s,revision,copy,input,branch));
+              previews.consume(s,revision,copy,input,body.ticket,branch);
+              const done=runPreview(copy,opts.inspectServer,input,controller.signal);
+              launch={controller,done};
+              return sendJson(res,200,await done);
+            } finally {res.off("close",cancel);inspecting=false;launch=undefined;}
+          }
           case "inspect": {
-            if (!opts.inspectApp || inspecting) throw Error("Browser inspection is disabled or already running.");
+            if ((!opts.inspectApp && !opts.inspectStatic) || inspecting) throw Error("Browser inspection is disabled or already running.");
             inspecting=true;
             try {
               const {inspectApp}=await import("./browser");
-              return sendJson(res,200,await inspectApp(opts.inspectApp,body.mobile===true));
+              const size=body.viewport==="tablet"?"tablet":body.mobile===true;
+              if(opts.inspectStatic){
+                if(!registry)throw Error("Git project required.");
+                const click=body.click??"";
+                if(typeof click!=="string" || click.length>100 || /[\x00-\x1f]/.test(click))throw Error("Invalid preview action.");
+                const {staticPreview}=await import("./static-preview");
+                const {cwd,tree}=await registry.previewTree(s);
+                const source=staticPreview(cwd,tree,opts.inspectStatic);
+                return sendJson(res,200,await inspectApp("",size,undefined,click?[click]:[],source));
+              }
+              return sendJson(res,200,await inspectApp(opts.inspectApp!,size));
             } finally {inspecting=false;}
           }
           case "github": {
@@ -237,12 +398,80 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
               throw Error("Wait for the current operation before using the terminal.");
             return sendJson(res,200,s.terminal.handle(String(body.control),body));
           }
+          case "localModels": {
+            if (!localControl || !s.hub) throw Error("Local models require authenticated loopback Studio.");
+            const enabled = s.hub.localEnabled();
+            const snapshot = await localSnapshot(enabled, enabled && opts.manageModels === true);
+            const hub = snapshot.online ? s.hub.syncLocal(snapshot.models) : s.hub.list();
+            return sendJson(res,200,{...snapshot,hub,transfer:transfers.status()});
+          }
+          case "modelInfo": {
+            const name = String(body.name ?? "");
+            if (!localControl || !s.hub?.list().engines.some(e=>e.id==="ollama:"+name && e.available))
+              throw Error("Refresh the list of installed models.");
+            return sendJson(res,200,await modelInfo(name));
+          }
+          case "modelTransfer": {
+            if (!localControl || !s.hub?.localEnabled() || !opts.manageModels)
+              throw Error("Enable downloads with --manage-models on loopback Studio.");
+            if (body.control === "start" && body.approved === true)
+              return sendJson(res,200,transfers.start(String(body.name ?? "")));
+            if (body.control === "cancel") transfers.cancel(String(body.id ?? ""));
+            else if (body.control !== "status") throw Error("Review and confirm the download.");
+            return sendJson(res,200,transfers.status());
+          }
           case "agents": return sendJson(res, 200, s.hub?.list() ?? null);
           case "discover": return sendJson(res, 200, await s.hub?.discover());
           case "paths": return sendJson(res, 200, tools.paths());
           case "document": return sendJson(res, 200, tools.document(file));
           case "scope": {
             return sendJson(res, 200, tools.forecast(String(body.goal ?? "")));
+          }
+          case "git": {
+            if(!registry)throw Error("Source control unavailable.");
+            return sendJson(res,200,await registry.sourceControl(s,String(body.control),body));
+          }
+          case "callPaths":
+          case "callLocation": {
+            const target = projects.find((_,index) => body.index === index);
+            const owner = target === project(url) ? tools : target?.session.workspaceTools;
+            if (!owner) throw Error("Project unavailable.");
+            const {callerPaths, callLocation} = await import("./call-paths");
+            const controller = new AbortController();
+            const cancel = () => controller.abort();
+            res.once("close",cancel);
+            try {
+              const report = await callerPaths(owner,file,String(body.symbol ?? ""),controller.signal,body.wide === true);
+              return sendJson(res,200,body.action === "callLocation"
+                ? callLocation(report,body.revision,body.chain,body.hop,body.forward) : report);
+            } finally { res.off("close",cancel); }
+          }
+          case "services": {
+            const {serviceMap}=await import("./service-map");
+            const current=project(url);
+            const sources=projects.flatMap((p,index)=>{
+              const tools=(p===current?s:p.session).workspaceTools;
+              return tools?[{tools,index}]:[];
+            });
+            const controller=new AbortController();
+            const cancel=()=>controller.abort();
+            res.once("close",cancel);
+            try {return sendJson(res,200,await serviceMap(sources,controller.signal,body.protocol === "graphql" || body.protocol === "grpc" ? body.protocol : "http",body.wide === true));}
+            finally {res.off("close",cancel);}
+          }
+          case "architecture": {
+            const current = project(url);
+            const graphs = projects.flatMap((p,index) => {
+              const session = p === current ? s : p.session;
+              return session.workspaceTools?.projectGraph(index,session.meta().workspace) ?? [];
+            });
+            return sendJson(res,200,architecture(graphs));
+          }
+          case "architectureLocation": {
+            const target = projects.find((_,index) => body.index === index);
+            const owner = target === project(url) ? tools : target?.session.workspaceTools;
+            if (!owner) throw Error("Project unavailable.");
+            return sendJson(res,200,body.revision!==undefined?owner.serviceLocation(file,body.line,body.revision):owner.architectureLocation(file,String(body.symbol ?? "")));
           }
           case "lookup": {
             const query = String(body.query ?? "");
@@ -253,6 +482,16 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
                 notes:tool?.memory().filter(n=>n.text.toLowerCase().includes(query.toLowerCase())).slice(0,8) ?? [] };
             }));
           }
+          case "repairs": {
+            try { return sendJson(res,200,registry?.repairMemory() ?? []); }
+            catch { throw Error("Could not read this project's repair memory."); }
+          }
+          case "decideRepair": {
+            if(!registry || s.isRunning() || registry.busy(s))throw Error("Choose an idle project.");
+            if(typeof body.id!=="string" || typeof body.version!=="string" || !["approve","pause","forget"].includes(body.decision))
+              throw Error("Choose a saved repair and a decision.");
+            return sendJson(res,200,registry.repairMemory({id:body.id,version:body.version,action:body.decision}));
+          }
           case "outcomes": return sendJson(res,200,tools.outcomes());
           case "clearOutcomes": tools.forgetOutcomes(); return sendJson(res,200,[]);
           case "memory": return sendJson(res,200,tools.memory());
@@ -260,9 +499,41 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
           case "impact": return sendJson(res, 200, {...tools.impact(file),coverage:tools.coverage([file])[0], language:!!tools.languageServer});
           case "history": return sendJson(res, 200, tools.sessions());
           case "notes": return sendJson(res, 200, tools.notes());
-          case "note": return sendJson(res, 200, tools.changeNote(file, body.text, body.remove));
+          case "decisions": return sendJson(res, 200, tools.decisions(file));
+          case "conventions": return sendJson(res,200,tools.rulesFor(file,undefined,body.local===true));
+          case "setConvention": {
+            if (s.isRunning() || registry?.busy(s)) throw Error("Wait for the current task.");
+            return sendJson(res,200,tools.rulesFor(file,{version:body.version,key:body.key,accept:body.accept},body.local===true));
+          }
+          case "note": {
+            const rows = tools.changeNote(file, body.text, body.remove, body.replace, body.version);
+            return sendJson(res, 200, body.version ? tools.decisions(file) : rows);
+          }
         }
         if (s.isRunning() || registry?.busy(s)) throw Error("Wait for the current task.");
+        if ((body?.action === "modelProbe" || body?.action === "modelUnload") && s.hub) {
+          if (!localControl || !s.hub.localEnabled()) throw Error("Enable --hub ollama on loopback Studio.");
+          const name=String(body.name ?? "");
+          const model=s.hub.list().engines.find(e=>e.id==="ollama:"+name && e.available);
+          if(!model || model.digest!==body.digest) throw Error("Model changed. Refresh Local models.");
+          if(body.action==="modelUnload"){
+            if(!opts.manageModels||body.approved!==true||!model.digest)throw Error("Review memory release first.");
+            if(projects.some(p=>p.session.isRunning() || p.registry?.list().some(entry=>entry.running)))
+              throw Error("Wait for active agents to finish.");
+            s.editing=true;
+            try { await unloadLocal(name,model.digest);return sendJson(res,200,{ok:true}); }
+            finally{s.editing=false;}
+          }
+          const controller=new AbortController();
+          const cancel=()=>controller.abort();
+          res.once("close",cancel);
+          s.editing=true;
+          try {
+            const probe=await s.hub.probeLocal(name,AbortSignal.any([controller.signal,AbortSignal.timeout(120000)]));
+            const snapshot=await localSnapshot(true, !!opts.manageModels);
+            return sendJson(res,200,{...snapshot,probe,hub:s.hub.list(),transfer:transfers.status()});
+          }finally{s.editing=false;res.off("close",cancel);}
+        }
         if (body?.action === "handoff") return sendJson(res,200,s.handoff(String(body.agent)));
         if (body?.action === "probe" && s.hub) {
           s.editing = true;
@@ -328,6 +599,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         const hash = String(body?.hash ?? "");
         try {
           await s.rewind(hash);
+          registry?.invalidate(s);
           return sendJson(res, 200, { rewound: true });
         } catch (err) {
           return sendJson(res, 409, { error: failureMessage(err) });
@@ -406,6 +678,7 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
         return "error" in result ? sendJson(res, 404, result) : sendJson(res, 200, result);
       }
       case "verify": {
+        if (closing) return sendJson(res,503,{error:"Studio is closing."});
         const result = await registry.verify(String(body?.id ?? ""), String(body?.revision ?? ""));
         return sendJson(res, "error" in result ? 409 : 200, result);
       }
@@ -430,11 +703,35 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     }
   }
 
+  server.on("connection", socket => {
+    if (closing) { socket.destroy(); return; }
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 0, host, () => resolve());
   });
 
+  if(opts.phone || opts.liveReview){
+    try{
+      if (opts.phone) {
+        const {port,origin}=opts.phone;
+        const config=phoneConfig(port,origin==="http://127.0.0.1:"+port?undefined:origin);
+        companion=await listenPhone(config,opts.staticDir!);
+      }
+      if (opts.liveReview) {
+        const {port,origin}=opts.liveReview;
+        const config=companionConfig("review",port,origin==="http://127.0.0.1:"+port?undefined:origin);
+        reviewer=await listenReview(config,opts.staticDir!);
+      }
+    }catch(error){
+      await companion?.close();
+      closing=true;
+      server.close();server.closeAllConnections();
+      throw error;
+    }
+  }
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (opts.port ?? 0);
   const url = `http://${host}:${port}${token ? `/#token=${token}` : "/"}`;
@@ -446,6 +743,16 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
     token,
     server,
     close: async () => {
+      closing = true;
+      await reviewer?.close();
+      // Review requests hold an HTTP response open during shell checks.
+      // Cancel them before waiting for HTTP to drain.
+      await Promise.all(projects.map(({registry}) => registry?.stopManualChecks?.()));
+      if(companion)await companion.close();
+      for (const access of observers.values()) access.close();
+      transfers.close();
+      launch?.controller.abort(Error("Studio is closing."));
+      await launch?.done.catch(()=>{});
       // A captured command may still be waiting for a browser approval.
       for (const {session,registry} of projects) {
         session.terminal?.close();
@@ -458,7 +765,11 @@ export async function startTraceServer(opts: TraceServerOptions): Promise<TraceS
       // Open SSE responses keep the server alive forever otherwise.
       for (const res of openStreams) { try { res.end(); } catch {} }
       openStreams.clear();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>(resolve => {
+        server.close(() => resolve());
+        const draining = new Set([...active.values()].filter(req => req.complete).map(req => req.socket));
+        for (const socket of sockets) if (!draining.has(socket)) socket.destroy();
+      });
     },
   };
 }
@@ -491,6 +802,7 @@ function soloSummary(session: TraceSession) {
     createdAt: meta.startedAt,
     changedFiles: 0,
     running: session.isRunning(),
+    ...(session.getPhase() === "awaiting-approval" ? { needsApproval: true } : {}),
     turn: meta.turn,
     active: true,
   };

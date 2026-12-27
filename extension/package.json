@@ -561,7 +561,7 @@
         "openContext.agent.shell.sandbox": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run agent shell commands under the OS sandbox: **macOS** Seatbelt denies network and limits writes to the workspace and temp dirs; **Linux** bubblewrap (when `bwrap` is installed) isolates the network but leaves the filesystem writable; **Windows** has no OS sandbox. A folder's settings cannot turn it off, and a workspace policy can require it."
+          "markdownDescription": "Require an OS sandbox for agent shell commands. **macOS** Seatbelt denies network access and limits writes to the workspace and temporary storage. **Linux** Bubblewrap isolates the network and mounts the checkout at `/workspace`. Commands are blocked on **Windows** or when the required sandbox cannot start. A folder cannot turn this setting off. Policy can require it."
         },
         "openContext.agent.shell.allowlist": {
           "type": "array",

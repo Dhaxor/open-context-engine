@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import * as http from "http";
 import type { AddressInfo } from "net";
-import * as os from "os";
+import { temporaryWorkspace } from "../test/temp-workspace";
 import * as path from "path";
 import * as vscode from "vscode";
 
@@ -34,7 +34,7 @@ beforeEach(async () => {
     vscode.workspace._configListeners.length = 0;
     vscode.languages.registerCodeActionsProvider = nothing;
     vscode.commands.registerCommand = (name: string, fn: any) => { vscode.commands._handlers.set(name, fn); return nothing(); };
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-activate-"));
+    const root = temporaryWorkspace("activate");
     fs.writeFileSync(path.join(root, "a.ts"), "export function alpha() { return 1; }\n");
     vscode.workspace.workspaceFolders = [{ uri: vscode.Uri.file(root) }];
     vscode.workspace._config = new Map<string, any>([["indexOnStartup", false], ["autoIndex", false], ["embedding.provider", "voyage"]]);
@@ -47,6 +47,13 @@ beforeEach(async () => {
         secrets: { get: async (k: string) => secrets.get(k), store: async (k: string, v: string) => { secrets.set(k, v); }, delete: async (k: string) => { secrets.delete(k); } },
     };
     await activate(context);
+});
+
+// Also dispose the activations outside the re-indexing suite. In particular,
+// ContextService.dispose() returns a promise that closes the SQLite handles.
+afterEach(async () => {
+    for (const part of context.subscriptions.splice(0)) await part.dispose();
+    vi.unstubAllEnvs();
 });
 
 it("says why search uses keywords after the first search had to build the index", async () => {
@@ -132,7 +139,7 @@ describe("an index that another process rebuilds while it is open here", { timeo
             await indexElsewhere({ keywordOnly: "fallback" });
             return;
         }
-        const temp = fs.mkdtempSync(path.join(os.tmpdir(), "oce-replacement-"));
+        const temp = temporaryWorkspace("replacement");
         const replacement = await OpenContext.create({ workspaceRoot: root(), storePath: temp, embedding: ollama, keywordOnly: "fallback" });
         try {
             await replacement.incrementalIndex();
@@ -184,9 +191,7 @@ describe("an index that another process rebuilds while it is open here", { timeo
         // A run that this has stopped plans another one, which would start in the next test.
         await Promise.allSettled(runs.mock.results.map(r => r.value));
         runs.mockClear();
-        for (const part of context.subscriptions) part.dispose();
         await new Promise(r => { server.close(r); server.closeAllConnections(); });
-        vi.unstubAllEnvs();
     });
 
     it("searches the new one when it was made for the same settings", async () => {

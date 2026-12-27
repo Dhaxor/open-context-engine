@@ -19,6 +19,27 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTests } from "@vscode/test-electron";
+import { spawn } from "node:child_process";
+
+// An installed build can run offline. Pass each path as one argument even
+// when the Windows profile or checkout includes spaces.
+async function runEditor(options) {
+  const exe = process.env.OCE_TEST_VSCODE;
+  if (!exe) return runTests(options);
+  if (!path.isAbsolute(exe)) throw Error("OCE_TEST_VSCODE must be an absolute path.");
+  const env = { ...process.env, ...options.extensionTestsEnv };
+  delete env.ELECTRON_RUN_AS_NODE;
+  await new Promise((resolve, reject) => {
+    const child = spawn(exe, [
+      ...options.launchArgs, "--disable-telemetry", "--disable-updates",
+      "--extensions-dir=" + path.join(userData, "extensions"),
+      "--extensionDevelopmentPath=" + options.extensionDevelopmentPath,
+      "--extensionTestsPath=" + options.extensionTestsPath,
+    ], { env, windowsHide: true, stdio: "inherit" });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => code === 0 ? resolve() : reject(Error("VS Code exited with " + (signal || code))));
+  });
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(here, "..", "..");
@@ -49,6 +70,9 @@ function reply(messages, tools = []) {
   }
   if (/^Fix this error at `broken\.ts/.test(userText)) {
     return { text: "Fixed: `broken.ts:1` assigned a string to a number." };
+  }
+  if (!toolAnswered && /E2E-LINES/.test(userText)) {
+    return { tool: { id: "call_lines", name: "create-file", args: { path: "lines.txt", contents: "one\ntwo\n" } } };
   }
   if (!toolAnswered && /E2E-CREATE/.test(userText)) {
     return { tool: { id: "call_create", name: "create-file", args: { path: "hello.txt", contents: "hello from the agent\n" } } };
@@ -102,19 +126,25 @@ fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringif
   "openContext.agent.webSearch.enabled": false,
 }, null, 2));
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-user-"));
-// A folder cannot choose where the key and code go, so this one is the user's.
+// Configure the loopback model and the approved echo command in this temporary
+// user profile. The last test tightens shell policy from the workspace.
 fs.mkdirSync(path.join(userData, "User"));
-fs.writeFileSync(path.join(userData, "User", "settings.json"), JSON.stringify({ "openContext.llm.baseUrl": `http://127.0.0.1:${port}/v1` }));
+fs.writeFileSync(path.join(userData, "User", "settings.json"), JSON.stringify({
+  "openContext.llm.baseUrl": `http://127.0.0.1:${port}/v1`,
+  "openContext.agent.shell.sandbox": false,
+  "openContext.agent.shell.allowlist": ["echo"],
+}));
 
 let failed = false;
 try {
-  await runTests({
+  await runEditor({
     version: process.env.VSCODE_VERSION || "stable",
     extensionDevelopmentPath: extensionRoot,
     extensionTestsPath: path.join(here, "suite.cjs"),
     launchArgs: [workspace, "--disable-extensions", "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", `--user-data-dir=${userData}`],
     extensionTestsEnv: {
       OCE_E2E: "1",
+      OCE_SANDBOX: "",
       OCE_E2E_WORKSPACE: workspace,
       // The suite turns on a user-level MCP server mid-run: the SDK fixture,
       // run by this Node (the extension host's own binary is Electron).

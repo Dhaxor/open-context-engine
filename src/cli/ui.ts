@@ -22,7 +22,7 @@ export interface Colors {
 }
 
 function wrap(open: number, close: number, enabled: boolean): (s: string) => string {
-  return enabled ? (s: string) => `[${open}m${s}[${close}m` : (s: string) => s;
+  return enabled ? (s: string) => `\x1b[${open}m${s}\x1b[${close}m` : (s: string) => s;
 }
 
 export function makeColors(enabled: boolean): Colors {
@@ -50,7 +50,7 @@ export function supportsColor(stream: NodeJS.WriteStream = process.stdout): bool
 
 export function stripAnsi(s: string): string {
   // eslint-disable-next-line no-control-regex
-  return s.replace(/\[[0-9;]*m/g, "");
+  return s.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
 export function truncateMiddle(s: string, max: number): string {
@@ -238,13 +238,13 @@ export class Spinner {
   /** Stop and replace the spinner line with `line` (or clear it). */
   stopWith(line?: string): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
-    if (this.animated) this.stream.write("\r[2K");
+    if (this.animated) this.stream.write("\r\x1b[2K");
     if (line) this.stream.write(line + "\n");
   }
 
   private draw(): void {
     const f = this.c.cyan(FRAMES[this.frame = (this.frame + 1) % FRAMES.length]);
-    this.stream.write(`\r[2K${f} ${this.text}`);
+    this.stream.write(`\r\x1b[2K${f} ${this.text}`);
   }
 }
 

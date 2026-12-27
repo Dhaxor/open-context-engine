@@ -23,6 +23,15 @@ describe("AST graph: Python", () => {
     expect(imports.some(e => e.sourceSymbol === "json")).toBe(true);
   });
 
+  it("keeps the module name out of the imported bindings", async () => {
+    const { edges } = await extract({
+      path: "client.py",
+      contents: "from render import draw as paint\ndef screen():\n    render()\n    paint()",
+    });
+    expect(edgesOfKind(edges, "imports").map(e => e.sourceSymbol)).toEqual(["paint"]);
+    expect(edgesOfKind(edges, "calls").map(e => e.targetSymbol)).toEqual(["draw"]);
+  });
+
   it("class bases produce extends edges; metaclass=… is silently dropped", async () => {
     const file: File = {
       path: "pkg/c.py",

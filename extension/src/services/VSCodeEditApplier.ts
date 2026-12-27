@@ -1,14 +1,14 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { EditApplier } from "../../../src/agent/edit-tools";
-import { resolveWorkspacePath } from "../../../src/core/utils";
+import { resolveAgentFile } from "../../../src/core/utils";
 
 export class VSCodeEditApplier implements EditApplier {
     constructor(private workspaceRoot: string) {}
 
     private uri(rel: string): vscode.Uri {
         // Containment: model-supplied paths must stay inside the workspace.
-        return vscode.Uri.file(resolveWorkspacePath(this.workspaceRoot, rel));
+        return vscode.Uri.file(resolveAgentFile(this.workspaceRoot, rel));
     }
 
     async readFile(rel: string): Promise<string | null> {
@@ -23,7 +23,7 @@ export class VSCodeEditApplier implements EditApplier {
         }
     }
 
-    async writeFile(rel: string, contents: string): Promise<void> {
+    async writeFile(rel: string, contents: string, applied?: (text: string) => void): Promise<void> {
         const uri = this.uri(rel);
         const dir = path.dirname(uri.fsPath);
         try { await vscode.workspace.fs.createDirectory(vscode.Uri.file(dir)); } catch {}
@@ -56,11 +56,11 @@ export class VSCodeEditApplier implements EditApplier {
         // commands read the disk, not the buffer. The one exception is a buffer
         // the user was already editing — saving would commit their unsaved
         // work for them, so the agent's change stays in it, unsaved, beside it.
-        if (userHadUnsavedChanges) return;
         const doc = existingDoc ?? await vscode.workspace.openTextDocument(uri);
-        if (doc.isDirty && !(await doc.save())) {
+        if (!userHadUnsavedChanges && doc.isDirty && !(await doc.save())) {
             throw new Error(`Edited ${rel} but could not save it to disk`);
         }
+        applied?.(doc.getText());
     }
 
     async removeFile(rel: string): Promise<boolean> {

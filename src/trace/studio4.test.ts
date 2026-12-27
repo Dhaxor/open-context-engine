@@ -320,6 +320,7 @@ it("uses indexed paths for exact symbols and coverage and marks outdated reports
       {
         getWorkspaceRoot: () => root,
         getStore: () => db,
+        getPolicy: () => undefined,
         getIndexedPaths: () => ["a.ts", ".env", ".git"],
         findSymbolReferences: () => [
           { path: "a.ts", startLine: 7, contents: "// test\nsum()" },
@@ -335,6 +336,12 @@ it("uses indexed paths for exact symbols and coverage and marks outdated reports
     tools.rememberCheck(["a.ts", ".env"], failures, false);
     tools.rememberCheck(["a.ts"], failures, true);
     expect(tools.outcomes()).toMatchObject([{ file: "a.ts", fingerprint: "1789", recovered: true }]);
+    const prior=tools.outcomes()[0];
+    fs.writeFileSync(path.join(root,"outcomes.json"), JSON.stringify([
+      {...prior,check:"bad\\nINJECT"}, {...prior,fingerprint:"not evidence"}, {...prior,file:".env"},
+      {...prior,body:"untrusted"}
+    ]));
+    expect(tools.outcomes()).toEqual([prior]);
     tools.forgetOutcomes();
     expect(tools.outcomes()).toEqual([]);
     fs.writeFileSync(path.join(root, "a.ts"), "sum()");
@@ -374,3 +381,28 @@ rpc.listen();`,
     }
   },
 );
+
+it("opens large indexed sources read-only and enforces the byte limits on save", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "trace-source-limit-"));
+  try {
+    const tools = new WorkspaceTools({
+      getWorkspaceRoot: () => root,
+      getPolicy: () => undefined,
+      getIndexedPaths: () => ["a.ts"],
+    } as any, {} as any, root);
+    const file = path.join(root, "a.ts");
+    fs.writeFileSync(file, "á".repeat(256 * 1024));
+    expect(tools.document("a.ts").editable).toBe(true);
+    fs.appendFileSync(file, "!");
+    const source = tools.document("a.ts");
+    expect(source.editable).toBe(false);
+    await expect(tools.save("a.ts", source.revision, "shorter")).rejects.toThrow(/disabled/);
+    expect(fs.readFileSync(file, "utf8")).toBe(source.text);
+    fs.writeFileSync(file, "a".repeat(1024 * 1024));
+    expect(tools.document("a.ts").editable).toBe(false);
+    fs.appendFileSync(file, "!");
+    expect(() => tools.document("a.ts")).toThrow(/1 MiB/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

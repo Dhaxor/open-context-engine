@@ -53,7 +53,7 @@ export interface HostState {
   shellEnabled: boolean;
   /** What agent shell commands run under: an OS sandbox kind, "none", or
    *  "off" when the shell tool is disabled. */
-  shellSandbox: "seatbelt" | "bwrap" | "none" | "off";
+  shellSandbox: "seatbelt" | "bwrap" | "none" | "off" | "unavailable";
   /** The user's MCP servers and whether their tools reached the agent. */
   mcp?: McpStatusRow[];
 }

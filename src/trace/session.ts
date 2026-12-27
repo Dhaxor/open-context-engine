@@ -18,6 +18,9 @@
  * drive a stub agent with no API key.
  */
 
+import { estimateTokens } from "../agent/token-usage";
+import { plannerSystem } from "./task-plan";
+import { fingerprint, type RecoveryContext } from "./scheduler";
 import { ContextAgent } from "../agent/agent";
 import { AgentPlan } from "../agent/plan";
 import { ApprovalDecision, ApprovalMode, ApprovalRequest, PermissionManager } from "../agent/permissions";
@@ -75,7 +78,8 @@ export class TraceSession {
   private saveId?: string;
 
   resumeHistory(id: string) {
-    if (this.isRunning() || !this.workspaceTools?.sessions().some(s => s.id === id)) throw Error("Conversation unavailable.");
+    if (this.isRunning() || !this.workspaceTools?.sessions().some((s) => s.id === id))
+      throw Error("Conversation unavailable.");
     const saved = this.opts.sessionStore?.load(id);
     if (!saved) throw Error("Conversation not found.");
     // Fork the messages. A checkpoint from a different branch must never
@@ -114,13 +118,13 @@ export class TraceSession {
   private turnOffset = 0;
 
   constructor(private opts: TraceSessionOptions) {
-    this.opts.permissions.setAsk(req => this.requestApproval(req));
-    this.opts.plan.onUpdate(steps => this.emit({ type: "plan", steps }));
+    this.opts.permissions.setAsk((req) => this.requestApproval(req));
+    this.opts.plan.onUpdate((steps) => this.emit({ type: "plan", steps }));
     // A resumed conversation is retold into the buffer before anyone
     // subscribes, so the first client sees the history the agent already has.
     if (opts.resumed) {
       const { messages, trace } = opts.resumed;
-      const userTurns = messages.filter(m => m.role === "user").length;
+      const userTurns = messages.filter((m) => m.role === "user").length;
       this.turnOffset = Math.max(0, (opts.resumed.turns ?? userTurns) - userTurns);
       const checkpoints = trace?.checkpoints ?? [];
       const { events, turns } = transcriptEvents(messages, { turnOffset: this.turnOffset, checkpoints });
@@ -137,11 +141,16 @@ export class TraceSession {
   /** The timeline to carry into a rebuilt session (a settings change), so its
    *  checkpoints and their edits survive the swap. */
   exportTrace(): SavedTrace {
-    return { checkpoints: this.opts.checkpoints.export(), ...(this.localPrev ? { chainPrev: this.localPrev } : {}) };
+    return {
+      checkpoints: this.opts.checkpoints.export(),
+      ...(this.localPrev ? { chainPrev: this.localPrev } : {}),
+    };
   }
 
   /** Turns so far — what a saved session's `turns` must carry. */
-  turnCount(): number { return this.turn; }
+  turnCount(): number {
+    return this.turn;
+  }
 
   // ─── subscription ──────────────────────────────────────────────────────────
 
@@ -159,13 +168,22 @@ export class TraceSession {
   subscribe(fn: (e: TraceEnvelope) => void, since?: number): Unsubscribe {
     // Guarded exactly like emit(): a client that throws on its first render is
     // a broken UI, and it must not take the session down on attach.
-    const deliver = (env: TraceEnvelope) => { try { fn(env); } catch {} };
+    const deliver = (env: TraceEnvelope) => {
+      try {
+        fn(env);
+      } catch {}
+    };
     if (since !== undefined) {
       for (const env of this.buffer) if (env.seq > since) deliver(env);
     } else {
       // The synthetic snapshot is numbered 0 so it never advances the client's
       // cursor past buffered events it has not been given yet.
-      deliver({ seq: 0, ts: new Date().toISOString(), sessionId: this.opts.id, event: { type: "session", meta: this.meta() } });
+      deliver({
+        seq: 0,
+        ts: new Date().toISOString(),
+        sessionId: this.opts.id,
+        event: { type: "session", meta: this.meta() },
+      });
       for (const env of this.buffer) deliver(env);
     }
     this.subscribers.add(fn);
@@ -173,26 +191,46 @@ export class TraceSession {
   }
 
   /** Newest sequence number emitted so far. */
-  cursor(): number { return this.seq; }
+  cursor(): number {
+    return this.seq;
+  }
 
   /** Everything after a cursor, for clients that poll instead of streaming. */
   since(seq: number): TraceEnvelope[] {
-    return this.buffer.filter(e => e.seq > seq);
+    return this.buffer.filter((e) => e.seq > seq);
   }
 
   meta(): SessionMeta {
     return {
       ...this.opts.meta,
-      ...(this.hub && this.hub.selected !== "trace" ? {provider:this.hub.current.protocol, model:this.hub.current.label} : {}),
+      ...(this.hub && this.hub.selected !== "trace"
+        ? { provider: this.hub.current.protocol, model: this.hub.current.label }
+        : {}),
       mode: this.opts.permissions.getMode(),
       turn: this.turn,
       startedAt: this.startedAt,
     };
   }
 
-  getPhase(): RunPhase { return this.phase; }
-  isRunning(): boolean { return this.running !== null || this.editing; }
-  checkpoints(): Checkpoint[] { return this.opts.checkpoints.list(); }
+  recoveryContext(settings: string): RecoveryContext {
+    const messages = this.opts.agent.getMessages();
+    return {
+      conversation: messages.length ? (this.saveId ?? this.opts.id) : undefined,
+      transcript: fingerprint(messages),
+      mode: this.opts.permissions.getMode(),
+      settings,
+    };
+  }
+
+  getPhase(): RunPhase {
+    return this.phase;
+  }
+  isRunning(): boolean {
+    return this.running !== null || this.editing;
+  }
+  checkpoints(): Checkpoint[] {
+    return this.opts.checkpoints.list();
+  }
 
   private emit(event: TraceEvent, agentId?: string): TraceEnvelope {
     const env = this.envelope(event, agentId);
@@ -200,7 +238,11 @@ export class TraceSession {
     const max = this.opts.bufferSize ?? DEFAULT_BUFFER;
     if (this.buffer.length > max) this.buffer.splice(0, this.buffer.length - max);
     // A throwing subscriber is a broken UI, not a broken run.
-    for (const fn of this.subscribers) { try { fn(env); } catch {} }
+    for (const fn of this.subscribers) {
+      try {
+        fn(env);
+      } catch {}
+    }
     return env;
   }
 
@@ -284,6 +326,7 @@ export class TraceSession {
    * ledger or the checkpoint store: it is not in the main thread's window, and
    * claiming otherwise would make the context meter lie.
    */
+  delegateMeter?: Pick<import("../agent/types").AgentRunOptions, "beforeToolDispatch" | "beforeModelCall" | "onModelResponse">;
   readonly delegateObserver = {
     start: (id: string, task: string): void => {
       this.emit({ type: "subagent_start", id, task });
@@ -299,7 +342,10 @@ export class TraceSession {
           break;
         case "tool_result": {
           const r = ev.toolResult!;
-          this.emit({ type: "tool_result", id: r.id, name: r.name, ok: !r.error, chars: r.result.length }, id);
+          this.emit(
+            { type: "tool_result", id: r.id, name: r.name, ok: !r.error, chars: r.result.length },
+            id,
+          );
           break;
         }
         case "run_end":
@@ -322,11 +368,85 @@ export class TraceSession {
    * is machine-written, so its `@` tokens are code (decorators, emails), not
    * file mentions.
    */
-  async prompt(text: string, opts: { label?: string; task?: boolean; onPrice?: (usd:number|undefined)=>void; onUsage?: (n: number, estimated?:boolean) => void } = {}): Promise<void> {
+  async planTask(prompt: string, signal: AbortSignal, meter: import("./hub").ReviewMeter) {
+    if (this.isRunning()) throw Error("A turn is already running.");
+    const start = Date.now();
+    const agent = this.hub?.selected ?? "trace";
+    let key = agent;
+    const result = await this.opts.agent.requestPlan(
+      prompt,
+      plannerSystem,
+      signal,
+      this.hub?.caller(agent),
+      (attempt) => {
+        key = this.hub?.billingKey(agent, attempt) ?? agent;
+        meter.before(key);
+      },
+    );
+    const usage = result.usage;
+    const estimate = estimateTokens(result, prompt.length + plannerSystem.length + result.text.length);
+    const usd = usage && this.hub?.price(usage.inputTokens, usage.outputTokens, key);
+    if (agent === "trace")
+      this.hub?.record(
+        agent,
+        Date.now() - start,
+        usage?.inputTokens ?? 0,
+        usage?.outputTokens ?? 0,
+        estimate,
+        { usd },
+      );
+    meter.record(usage ? usage.inputTokens + usage.outputTokens : estimate, !usage, usd);
+    if (result.stopReason !== "stop" || result.toolCalls.length)
+      throw Error("The planner did not return a complete plan.");
+    return result.text;
+  }
+
+  externalTaskTools() {
+    return (this.opts.agent.getToolNames?.() ?? []).filter(name =>
+      name === "web-search" || /^mcp__[A-Za-z0-9_-]{1,59}$/.test(name)
+    );
+  }
+
+  async inspectReferenceTarget() {
+    this.referenceTarget();
+    await this.opts.agent.inspectReferenceTarget();
+  }
+  referenceTarget() {
+    if (this.hub && this.hub.selected !== "trace")
+      throw Error("Select the native Trace model before adding reference files.");
+    return this.opts.agent.referenceTarget();
+  }
+
+  async prompt(
+    text: string,
+    opts: {
+      references?: import("../agent/references").ReferenceFile[];
+      label?: string;
+      task?: boolean;
+      taskAgent?: string;
+      /** Observe just this completed turn. Never infer tool use from answer text. */
+      onTaskTools?: (calls: number, editable: boolean, inspectionOnly?: boolean) => void;
+      beforeToolDispatch?: (name: string) => void;
+      beforeModelCall?: (key?: string, attempt?: object) => void;
+      onPrice?: (
+        usd: number | undefined,
+        role?: "primary" | "delegate" | "summary",
+        attempt?: object,
+      ) => void;
+      onUsage?: (n: number, estimated?: boolean) => void;
+    } = {},
+  ): Promise<void> {
     if (this.isRunning()) throw new Error("A turn is already running — interrupt it first.");
     const query = text.trim();
     if (!query) return;
-    const shown = opts.label?.trim() || query;
+    const shown = opts.references
+      ? query +
+        "\n\n" +
+        opts.references.length +
+        " reference file" +
+        (opts.references.length === 1 ? "" : "s") +
+        " · first request only"
+      : opts.label?.trim() || query;
 
     this.turn++;
     if (!this.title) this.title = shown;
@@ -336,37 +456,104 @@ export class TraceSession {
     // in the window the model is about to be given rather than arriving a turn
     // late. The `@path` text stays in the prompt: the model needs to know which
     // file the sentence is about, not just that one was attached.
-    const mentions = opts.label ? [] : extractMentions(query);
+    const mentions = opts.label || opts.references ? [] : extractMentions(query);
     this.running = new AbortController();
-    try { if (mentions.length) await this.mention(mentions); }
-    catch (error) { this.running = null; throw error; }
+    try {
+      if (mentions.length) await this.mention(mentions);
+    } catch (error) {
+      this.running = null;
+      throw error;
+    }
     this.emit({ type: "turn_start", turn: this.turn, prompt: shown });
     this.setPhase("thinking");
 
     if (opts.task) this.opts.permissions.setTaskActive(true);
     let exhausted = false;
+    let completedTools: number | undefined;
+    let inspectionOnly = false;
     const start = Date.now();
-    let input = 0, output = 0, estimated = 0;
+    let input = 0,
+      output = 0,
+      estimated = 0;
+    const agent = opts.taskAgent ?? this.hub?.selected ?? "trace";
+    const key = (delegate: boolean, attempt?: import("../agent/types").ModelAttempt) =>
+      this.hub?.billingKey(delegate ? "trace" : agent, attempt) ?? (delegate ? "trace" : agent);
+    let turnUSD: number | undefined = 0;
+    let childFailure: Error | undefined;
+    const account = (
+      usage: import("../agent/types").TokenUsage | undefined,
+      estimate: number,
+      role: "primary" | "delegate" | "summary",
+      attempt?: import("../agent/types").ModelAttempt,
+    ) => {
+      if (estimate) estimated += estimate;
+      if (usage && role !== "primary") {
+        input += usage.inputTokens;
+        output += usage.outputTokens;
+      }
+      opts.onUsage?.(usage ? usage.inputTokens + usage.outputTokens : estimate, !usage);
+      const usd =
+        usage && this.hub?.price(usage.inputTokens, usage.outputTokens, key(role === "delegate", attempt));
+      turnUSD = turnUSD === undefined || usd === undefined ? undefined : turnUSD + usd;
+      opts.onPrice?.(usd, role, attempt);
+    };
+    // An ordinary tool error is recoverable, but a rejected charge must
+    // also stop the parent before another handler or model can be invoked.
+    const beforeToolDispatch = (name: string) => {
+      try {
+        opts.beforeToolDispatch?.(name);
+      } catch (err) {
+        childFailure ??= err instanceof Error ? err : Error("Tool accounting failed.");
+        this.running?.abort();
+        throw childFailure;
+      }
+    };
+    if (opts.task)
+      this.delegateMeter = {
+        beforeToolDispatch,
+        beforeModelCall: (attempt) => opts.beforeModelCall?.(key(true, attempt), attempt),
+        onModelResponse: (usage, estimate, _source, attempt) => {
+          try {
+            account(usage, estimate, "delegate", attempt);
+          } catch (err) {
+            // Tool exceptions become ordinary tool results. Cancel the parent
+            // explicitly so it cannot retry after a child exhausts a threshold.
+            childFailure = err instanceof Error ? err : Error("Delegate accounting failed.");
+            this.running?.abort();
+            throw childFailure;
+          }
+        },
+      };
     try {
       await this.opts.agent.run(query, {
-        caller: this.hub?.caller(),
-        onModelResponse: (usage,estimate) => {
-          if (estimate) {
-            estimated += estimate;
-            opts.onUsage?.(estimate,true);
-          }
-          opts.onPrice?.(usage && this.hub?.price(usage.inputTokens,usage.outputTokens));
-        },
+        caller: this.hub?.caller(opts.taskAgent),
+        implementation: !!opts.onTaskTools && (agent === "trace" || agent.startsWith("ollama:")),
+        references: opts.references,
+        beforeToolDispatch,
+        beforeModelCall: (attempt) => opts.beforeModelCall?.(key(false, attempt), attempt),
+        onModelResponse: (usage, estimate, source, attempt) =>
+          account(usage, estimate, source ?? "primary", attempt),
         signal: this.running.signal,
-        onStream: ev => {
-          if (ev.type === "usage" && ev.usage) { input += ev.usage.inputTokens; output += ev.usage.outputTokens; }
-          if (ev.type === "run_end") exhausted = !!ev.stats?.exhaustedBudget;
+        onStream: (ev) => {
+          if (ev.type === "usage" && ev.usage) {
+            input += ev.usage.inputTokens;
+            output += ev.usage.outputTokens;
+          }
+          if (ev.type === "run_end") {
+            exhausted = !!ev.stats?.exhaustedBudget;
+            completedTools = ev.stats?.toolCalls;
+            inspectionOnly = ev.stats?.inspectionOnly === true;
+          }
           this.onAgentEvent(ev);
-          if (ev.type === "usage" && ev.usage) opts.onUsage?.(ev.usage.inputTokens + ev.usage.outputTokens);
         },
       });
+      if (childFailure) throw childFailure;
       if (opts.task && exhausted) throw Error("Agent reached its step limit. Review before resuming.");
       if (opts.task && this.running.signal.aborted) throw Error("Aborted");
+      if (opts.task && opts.onTaskTools && completedTools !== undefined) {
+        const names = this.opts.agent.getToolNames?.() ?? [];
+        opts.onTaskTools(completedTools, names.some((n) => ["str-replace", "create-file", "remove-file"].includes(n)), inspectionOnly);
+      }
     } catch (err: any) {
       const message = String(err?.message ?? err);
       if (/abort/i.test(message)) {
@@ -375,14 +562,76 @@ export class TraceSession {
       } else {
         this.emit({ type: "notice", level: "error", message });
       }
-      if (opts.task) throw err;
+      if (opts.task) throw childFailure ?? err;
     } finally {
-      if (this.hub?.selected === "trace") this.hub.record("trace",Date.now()-start,input,output,estimated);
+      if (agent === "trace")
+        this.hub?.record("trace", Date.now() - start, input, output, estimated, {
+          usd: input + output ? turnUSD : undefined,
+        });
+      this.delegateMeter = undefined;
       if (opts.task) this.opts.permissions.setTaskActive(false);
       this.running = null;
       this.closeTurn(shown);
       this.setPhase("idle");
     }
+  }
+
+  /** Forward one-shot decisions through this conversation, one at a time.
+   * Isolated agents retain their own permissions and working directories. */
+  async coordinateWorkers<T>(
+    run: (signal: AbortSignal, bind: (child: TraceSession, label: string) => void) => Promise<T>,
+  ) {
+    if (this.isRunning()) throw Error("Wait for the current turn.");
+    const active = (this.running = new AbortController());
+    const children = new Set<TraceSession>();
+    let tail = Promise.resolve();
+    active.signal.addEventListener(
+      "abort",
+      () => {
+        for (const child of children) child.interrupt();
+      },
+      { once: true },
+    );
+    this.opts.permissions.setTaskActive(true);
+    this.setPhase("thinking", "Running parallel steps");
+    try {
+      return await run(active.signal, (child, label) => {
+        if (active.signal.aborted) throw Error("Parallel work stopped.");
+        children.add(child);
+        child.setMode(this.opts.permissions.getMode());
+        child.opts.permissions.setAsk((req) => {
+          const response = tail.then(() =>
+            this.requestApproval({ ...req, title: label + " · " + req.title }),
+          );
+          tail = response.then(
+            () => {},
+            () => {},
+          );
+          return response;
+        });
+      });
+    } finally {
+      this.opts.permissions.setTaskActive(false);
+      this.running = null;
+      this.setPhase("idle");
+    }
+  }
+
+  /** Only verified, integrated file edits belong in the task's undo history. */
+  async recordBatch(label: string, edits: EditProposal[], summary: string) {
+    this.turn++;
+    if (!this.title) this.title = label;
+    this.opts.ledger.setTurn(this.turn);
+    this.opts.agent.loadMessages([
+      ...this.opts.agent.getMessages(),
+      { role: "user", content: label },
+      { role: "assistant", content: summary },
+    ]);
+    this.emit({ type: "turn_start", turn: this.turn, prompt: label });
+    for (const edit of edits) this.observeEdit(edit);
+    this.emit({ type: "text", text: summary });
+    this.closeTurn(label);
+    await this.opts.checkpoints.refreshRestored([...new Set(edits.map((edit) => edit.path))]);
   }
 
   private onAgentEvent(ev: StreamEvent): void {
@@ -479,7 +728,10 @@ export class TraceSession {
    * the timeline works either way — and `meta.auditing` tells the UI which it
    * is rather than implying a guarantee that is not there.
    */
-  private appendToChain(type: string, data: Record<string, unknown>): { seq: number; hash: string; prev: string; ts: string } {
+  private appendToChain(
+    type: string,
+    data: Record<string, unknown>,
+  ): { seq: number; hash: string; prev: string; ts: string } {
     if (this.opts.audit) {
       const event = this.opts.audit.log(type, data);
       if (event) return { seq: event.seq, hash: event.hash, prev: event.prev, ts: event.ts };
@@ -493,7 +745,14 @@ export class TraceSession {
   private persist(): void {
     if (!this.opts.sessionStore) return;
     try {
-      this.opts.sessionStore.save(this.saveId ?? this.opts.id, this.title || "untitled", this.opts.agent.exportSession(), this.turn, undefined, this.exportTrace());
+      this.opts.sessionStore.save(
+        this.saveId ?? this.opts.id,
+        this.title || "untitled",
+        this.opts.agent.exportSession(),
+        this.turn,
+        undefined,
+        this.exportTrace(),
+      );
     } catch {}
   }
 
@@ -517,10 +776,15 @@ export class TraceSession {
     const missing: string[] = [];
     for (const path of paths) {
       const contents = this.opts.readFile ? await this.opts.readFile(path) : null;
-      if (contents === null) { missing.push(path); continue; }
+      if (contents === null) {
+        missing.push(path);
+        continue;
+      }
       const id = `mention:${path}`;
       this.opts.ledger.noteFileRead(id, path, contents);
-      const entry = this.opts.ledger.snapshot(this.opts.agent.getMessages()).entries.find(e => e.label === path);
+      const entry = this.opts.ledger
+        .snapshot(this.opts.agent.getMessages())
+        .entries.find((e) => e.label === path);
       if (entry) this.opts.ledger.pin(entry.id);
       pinned.push(path);
     }
@@ -547,8 +811,12 @@ export class TraceSession {
   async runShell(command: string): Promise<string> {
     if (this.isRunning()) throw Error("Wait for the current operation.");
     this.running = new AbortController();
-    try { return await this.executeShell(command, this.running.signal); }
-    finally { this.running = null; this.setPhase("idle"); }
+    try {
+      return await this.executeShell(command, this.running.signal);
+    } finally {
+      this.running = null;
+      this.setPhase("idle");
+    }
   }
 
   private async executeShell(command: string, signal: AbortSignal): Promise<string> {
@@ -571,16 +839,24 @@ export class TraceSession {
       const result = await run(command, signal);
       this.emit({
         type: "tool_result",
-        id: call.id, name: call.name, ok: true,
-        ms: Date.now() - started, chars: result.length, result,
+        id: call.id,
+        name: call.name,
+        ok: true,
+        ms: Date.now() - started,
+        chars: result.length,
+        result,
       });
       return result;
     } catch (err: any) {
       const message = String(err?.message ?? err);
       this.emit({
         type: "tool_result",
-        id: call.id, name: call.name, ok: false,
-        ms: Date.now() - started, chars: message.length, result: message,
+        id: call.id,
+        name: call.name,
+        ok: false,
+        ms: Date.now() - started,
+        chars: message.length,
+        result: message,
       });
       return message;
     } finally {
@@ -615,8 +891,8 @@ export class TraceSession {
     };
     this.setPhase("awaiting-approval", req.title);
     this.emit({ type: "approval_request", request });
-    return new Promise<ApprovalDecision>(resolve => {
-      this.pendingApprovals.set(id, decision => {
+    return new Promise<ApprovalDecision>((resolve) => {
+      this.pendingApprovals.set(id, (decision) => {
         this.emit({ type: "approval_resolved", id, decision });
         this.setPhase("thinking");
         resolve(decision);
@@ -633,12 +909,22 @@ export class TraceSession {
     return true;
   }
 
-  pendingApproval(): string[] { return [...this.pendingApprovals.keys()]; }
+  pendingApproval(): string[] {
+    return [...this.pendingApprovals.keys()];
+  }
 
-  pin(entryId: string): boolean { return this.applyLedger(() => this.opts.ledger.pin(entryId)); }
-  unpin(entryId: string): boolean { return this.applyLedger(() => this.opts.ledger.unpin(entryId)); }
-  evict(entryId: string): boolean { return this.applyLedger(() => this.opts.ledger.evict(entryId)); }
-  restore(entryId: string): boolean { return this.applyLedger(() => this.opts.ledger.restore(entryId)); }
+  pin(entryId: string): boolean {
+    return this.applyLedger(() => this.opts.ledger.pin(entryId));
+  }
+  unpin(entryId: string): boolean {
+    return this.applyLedger(() => this.opts.ledger.unpin(entryId));
+  }
+  evict(entryId: string): boolean {
+    return this.applyLedger(() => this.opts.ledger.evict(entryId));
+  }
+  restore(entryId: string): boolean {
+    return this.applyLedger(() => this.opts.ledger.restore(entryId));
+  }
 
   /**
    * Ledger edits rewrite the agent's history, so the next request genuinely
@@ -657,7 +943,7 @@ export class TraceSession {
   handoff(id: string) {
     if (!this.hub || this.isRunning()) throw Error("Wait for the current turn.");
     const result = this.hub.select(id);
-    this.emit({type:"session",meta:this.meta()});
+    this.emit({ type: "session", meta: this.meta() });
     return result;
   }
 
@@ -666,8 +952,20 @@ export class TraceSession {
     this.emit({ type: "mode", mode });
   }
 
+  async taskRestored(paths: string[]) {
+    this.emit({
+      type: "notice",
+      level: "info",
+      message:
+        "Rolled back " +
+        paths.length +
+        " file(s). Original Git tree verified. Earlier messages describe the prior state.",
+    });
+    await this.opts.checkpoints.refreshRestored(paths);
+  }
+
   async compact(): Promise<void> {
-    const result = await this.opts.agent.compact({caller:this.hub?.caller()});
+    const result = await this.opts.agent.compact({ caller: this.hub?.caller() });
     this.emit({ type: "compacted", dropped: result.dropped, summarized: result.summarized });
     this.emitContext();
   }
@@ -697,7 +995,9 @@ export class TraceSession {
     if (this.running) throw new Error("Interrupt the running turn before rewinding.");
     const result = await this.opts.checkpoints.rewindTo(hash);
 
-    this.opts.agent.loadMessages(truncateToTurn(this.opts.agent.getMessages(), result.turn - this.turnOffset));
+    this.opts.agent.loadMessages(
+      truncateToTurn(this.opts.agent.getMessages(), result.turn - this.turnOffset),
+    );
     this.turn = result.turn;
     this.opts.ledger.setTurn(result.turn);
 

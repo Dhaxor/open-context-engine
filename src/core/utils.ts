@@ -1,3 +1,5 @@
+import {isKeyishPath} from "./keyish";
+export {isKeyishPath};
 import { createHash } from "crypto";
 import * as fs from "fs";
 import * as nodePath from "path";
@@ -33,22 +35,6 @@ export function isBinaryContent(contents: string | Buffer): boolean {
   return isBinaryBuffer(typeof contents === "string" ? Buffer.from(contents, "utf8") : contents);
 }
 
-const KEYISH = [
-  /\.pem$/i, /\.key$/i, /\.pfx$/i, /\.p12$/i, /\.jks$/i, /\.keystore$/i, /\.pkcs12$/i, /\.crt$/i, /\.cer$/i,
-  /^id_rsa$/, /^id_ed25519$/, /^id_ecdsa$/, /^id_dsa$/,
-  // Credential dotfiles and secret stores — never index these.
-  /^\.env(\..+)?$/i, /^\.npmrc$/, /^\.netrc$/i, /^\.pgpass$/, /^\.htpasswd$/, /^\.git-credentials$/,
-  /^credentials$/i, /\.tfstate(\.backup)?$/, /^secrets?\.(json|ya?ml|toml|properties)$/i,
-];
-/** Directories whose entire contents are credential material. */
-const KEYISH_DIRS = new Set([".aws", ".ssh", ".gnupg", ".kube", ".docker"]);
-export function isKeyishPath(p: string): boolean {
-  const segments = p.split("/");
-  const b = segments.pop() || "";
-  if (segments.some(s => KEYISH_DIRS.has(s.toLowerCase()))) return true;
-  return KEYISH.some(r => r.test(b));
-}
-
 export class PathOutsideWorkspaceError extends Error {
   constructor(inputPath: string) {
     super(`Path outside workspace: ${inputPath}`);
@@ -64,20 +50,30 @@ function isInsidePath(root: string, candidate: string): boolean {
 function deepestExistingPath(abs: string): string | null {
   let cur = abs;
   while (true) {
-    if (fs.existsSync(cur)) return cur;
+    // A dangling link is still a path component. Never treat it as a new file.
+    if (fs.lstatSync(cur, { throwIfNoEntry: false })) return cur;
     const parent = nodePath.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
   }
 }
 
-/**
- * Resolve a model/user supplied workspace-relative path and require that both
- * its normalized lexical path and its real path (for existing files or existing
- * parent directories) remain inside the workspace. Absolute paths and `..`
- * traversal are rejected even when they would resolve back into the workspace.
- */
+/** Model-facing file reads and edits share the same exclusions. */
+export class RestrictedFileError extends Error {
+  constructor() { super("Credential-like files are blocked."); }
+}
+
+export function resolveAgentFile(workspaceRoot: string, relPath: string): string {
+  return resolveContainedPath(workspaceRoot, relPath, true);
+}
+
 export function resolveWorkspacePath(workspaceRoot: string, relPath: string): string {
+  return resolveContainedPath(workspaceRoot, relPath, false);
+}
+
+/** Require both lexical and real paths (including existing parents of new
+ * files) to stay inside the workspace. Reject absolute paths and traversal. */
+function resolveContainedPath(workspaceRoot: string, relPath: string, agentFile: boolean): string {
   if (nodePath.isAbsolute(relPath)) throw new PathOutsideWorkspaceError(relPath);
   if (relPath.split(/[\\/]+/).includes("..")) throw new PathOutsideWorkspaceError(relPath);
 
@@ -86,11 +82,22 @@ export function resolveWorkspacePath(workspaceRoot: string, relPath: string): st
   const abs = nodePath.resolve(absRoot, normalized);
   if (!isInsidePath(absRoot, abs)) throw new PathOutsideWorkspaceError(relPath);
 
+  const restricted = (p: string) => isKeyishPath(p.replace(/\\/g, "/").toLowerCase());
+  if (agentFile && restricted(normalized)) throw new RestrictedFileError();
   const existing = deepestExistingPath(abs);
   if (existing) {
     const realRoot = fs.realpathSync.native(absRoot);
-    const realExisting = fs.realpathSync.native(existing);
+    let realExisting: string;
+    try {
+      realExisting = fs.realpathSync.native(existing);
+    } catch {
+      throw new PathOutsideWorkspaceError(relPath);
+    }
     if (!isInsidePath(realRoot, realExisting)) throw new PathOutsideWorkspaceError(relPath);
+    if (agentFile) {
+      const realFile = nodePath.resolve(realExisting, nodePath.relative(existing, abs));
+      if (restricted(nodePath.relative(realRoot, realFile))) throw new RestrictedFileError();
+    }
   }
   return abs;
 }

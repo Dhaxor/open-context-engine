@@ -1,0 +1,239 @@
+.wb-modal:has(.live-panel) {
+  width: min(94vw, 1104px);
+}
+.live-panel,
+.live-reader {
+  font-variant-numeric: tabular-nums;
+}
+.live-reader {
+  line-height: 1.55;
+}
+.live-panel .live-grid,
+.live-reader .live-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 36%);
+  gap: var(--s4);
+  align-items: start;
+}
+.live-panel small,
+.live-reader small,
+.live-message time {
+  color: var(--ink2);
+  font-size: var(--type-small);
+}
+.live-notes,
+.live-saved {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
+  padding: var(--s3);
+}
+.live-notes .peer-quote {
+  background: var(--void);
+}
+.live-feed,
+.live-excerpts {
+  max-height: 26dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.live-excerpts {
+  max-height: 60dvh;
+}
+.live-message {
+  gap: var(--s1);
+}
+.live-message time {
+  margin-inline-start: auto;
+}
+.live-message > bdi {
+  white-space: pre-wrap;
+}
+.live-content .btn,
+.live-end .btn,
+.live-link .btn,
+.live-verify .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: 40px;
+}
+.live-content .live-badge,
+.live-reader .live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--prompt);
+  font-weight: 600;
+}
+.live-code {
+  font-size: var(--type-h2);
+  letter-spacing: 0.12em;
+  color: var(--prompt);
+}
+.live-panel :is(input, textarea),
+.live-reader :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: var(--s2);
+  border: 1px solid var(--edge-hi);
+  background: var(--void);
+  border-radius: var(--radius-sm);
+  display: block;
+  resize: vertical;
+}
+.live-content label textarea,
+.live-reader label input,
+.live-verify input {
+  margin-top: var(--s1);
+}
+.live-link input {
+  flex: 1 1 240px;
+  font-size: var(--type-small);
+}
+.live-verify {
+  align-items: flex-end;
+}
+.live-verify input {
+  max-width: 160px;
+  letter-spacing: 0.12em;
+}
+.live-end {
+  gap: var(--s2);
+}
+.live-reader .live-end {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--edge);
+}
+.live-reader .live-notes svg {
+  color: inherit;
+}
+@media (max-width: 800px) {
+  .live-panel .live-grid,
+  .live-reader .live-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
+  }
+  .live-excerpts {
+    max-height: 31dvh;
+  }
+  .live-link .btn,
+  .live-verify > * {
+    flex: 1 1 auto;
+  }
+  .live-verify input {
+    max-width: none;
+  }
+}
+
+.live-opt,
+.live-roster details,
+.live-roster .live-invite {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  padding: var(--s3);
+}
+.live-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  cursor: pointer;
+  font-weight: 500;
+}
+.live-opt small {
+  display: block;
+  margin-top: var(--s1);
+  font-size: var(--type-small);
+  font-weight: 400;
+  color: var(--ink2);
+}
+.live-opt:has(input:checked) {
+  border-color: var(--prompt);
+}
+.live-opt input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--prompt);
+  flex: none;
+}
+.live-roster details {
+  padding-block: 0;
+}
+.live-roster summary {
+  cursor: pointer;
+  font-weight: 500;
+  min-height: 40px;
+  line-height: 40px;
+  color: var(--ink);
+}
+.live-opt:hover,
+.live-roster summary:hover {
+  color: var(--prompt);
+}
+.live-roster summary span {
+  color: var(--ink2);
+  font-size: var(--type-small);
+  margin-inline-start: var(--s2);
+  font-weight: 400;
+}
+.live-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+  gap: var(--s2);
+  padding-top: var(--s2);
+}
+.live-roster ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr));
+  gap: var(--s2) var(--s4);
+  flex: 1 1 248px;
+  padding: 0;
+  margin: 0;
+}
+.live-roster li {
+  min-height: 40px;
+}
+.live-panel .live-roster li small {
+  display: inline;
+}
+.live-roster details[open] {
+  padding-bottom: var(--s2);
+}
+.live-roster .live-people > .btn {
+  color: var(--prompt);
+}
+.live-number {
+  font-size: var(--type-small);
+  color: var(--ink2);
+}
+.live-roster li bdi,
+.live-message strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-roster li bdi {
+  flex: 1 1 64px;
+}
+.live-status[data-online="true"] {
+  color: var(--prompt);
+}
+.live-roster li .btn:hover {
+  color: var(--del);
+}
+.live-roster li .btn {
+  min-height: 40px;
+}
+.live-panel + footer .live-end {
+  width: 100%;
+}
+@media (max-width: 560px) {
+  .live-roster summary span {
+    display: none;
+  }
+}

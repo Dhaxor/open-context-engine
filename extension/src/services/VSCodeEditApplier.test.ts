@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import * as fs from "fs";
-import * as os from "os";
+import { temporaryWorkspace } from "../../test/temp-workspace";
 import * as path from "path";
 import * as vscode from "vscode";
 import { VSCodeEditApplier } from "./VSCodeEditApplier";
 
 // the applier canonicalizes the root with realpath, so it must exist on every OS
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-applier-"));
+const root = temporaryWorkspace("applier", "suite");
 beforeEach(() => { vscode.workspace._files = new Map(); vscode.workspace._stats = new Set(); vscode.workspace.textDocuments = []; vscode.workspace._applyEditResult = true; vscode.workspace._dirty = new Set(); vscode.workspace._saves = []; vscode.workspace._saveResult = true; });
 
 describe("VSCodeEditApplier", () => {

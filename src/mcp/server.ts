@@ -573,7 +573,7 @@ export async function runMCPServer(config: OpenContextConfig, opts: RunMCPServer
       });
       if (mine !== ctx) { await w?.stop(); return; }
       const mode = mine.getStatus().searchMode === "hybrid" ? "hybrid search" : "keyword search";
-      diagnostics.info(`index ready: ${mine.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w ? "; watching for changes" : ""}`);
+      diagnostics.info(`index ready: ${mine.getChunkCount()} chunks across ${result.newlyIndexed.length + result.alreadyIndexed.length} files, ${mode}${w?.isPolling ? "; polling for changes" : w ? "; watching for changes" : ""}`);
       if (result.failed?.length) diagnostics.warn(`WARNING: ${result.failed.length} file(s) failed to embed — they will be retried on the next index. ${result.failedReason ?? ""}`);
     } catch (e) {
       // Closing an index stops the run on it, which is no failure to report.

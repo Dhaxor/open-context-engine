@@ -13,6 +13,9 @@
 
 import * as React from "react";
 import { Command } from "cmdk";
+import type { FindResult } from "./desk";
+import type { TraceTransport } from "./transport";
+import { basename } from "../format";
 
 export interface PaletteAction {
   id: string;
@@ -22,7 +25,15 @@ export interface PaletteAction {
   run: () => void;
 }
 
-export function CommandPalette({ open, actions, onClose }: {
+export function CommandPalette({
+  open,
+  actions,
+  onClose,
+  client,
+  jump,
+}: {
+  client?: TraceTransport;
+  jump: (project: number, file?: string, line?: number, title?: string) => void;
   open: boolean;
   actions: PaletteAction[];
   onClose: () => void;
@@ -36,26 +47,102 @@ export function CommandPalette({ open, actions, onClose }: {
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
+  const [query, search] = React.useState("");
+  const [matches, set] = React.useState<FindResult[]>([]);
+  const [status, message] = React.useState("");
+  React.useEffect(() => {
+    set([]);
+    message("");
+    if (!open) {
+      search("");
+      return;
+    }
+    const q = query.trim();
+    if (!client?.workspace || q.length < 2) return;
+    let live = true;
+    message("Searching projects…");
+    const timer = setTimeout(
+      () =>
+        client.workspace!("lookup", { query: q })
+          .then((data: FindResult[]) => {
+            if (live) {
+              set(data);
+              message("");
+            }
+          })
+          .catch(() => {
+            if (live) message("Project search unavailable.");
+          }),
+      180,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, client, open]);
+
   if (!open) return null;
+  const found: PaletteAction[] = [];
+  for (const group of matches) {
+    const project = group.index;
+    const hint = project + 1 + " · " + basename(group.workspace);
+    for (const h of group.hits.slice(0, 12)) {
+      found.push({
+        id: "hit:" + project + ":" + h.path + ":" + h.line,
+        label: h.path + (h.kind === "file" ? "" : ":" + h.line + " · " + h.label),
+        hint,
+        keywords: query,
+        run: () => jump(project, h.path, h.line),
+      });
+    }
+    for (const note of group.notes)
+      found.push({
+        id: "note:" + project + ":" + note.id,
+        label: "Decision · " + note.text.slice(0, 120),
+        hint,
+        keywords: query,
+        run: () => jump(project, note.path, 1),
+      });
+    for (const session of group.sessions)
+      found.push({
+        id: "history:" + project + ":" + session.id,
+        label: "History · " + session.title,
+        hint,
+        keywords: query,
+        run: () => jump(project, undefined, undefined, session.title),
+      });
+  }
 
   return (
     <dialog
       ref={dialogRef}
       className="palette-backdrop"
       onClose={onClose}
-      onClick={e => { if (e.target === dialogRef.current) onClose(); }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
       aria-label="Command palette"
     >
-      <div className="palette" onClick={e => e.stopPropagation()}>
+      <div className="palette" onClick={(e) => e.stopPropagation()}>
         <Command loop>
-          <Command.Input autoFocus placeholder="Type a command…" />
+          <Command.Input
+            autoFocus
+            value={query}
+            maxLength={160}
+            onValueChange={search}
+            placeholder={client ? "Search commands, projects, symbols and files…" : "Type a command…"}
+          />
           <Command.List>
-            <Command.Empty>No matching command.</Command.Empty>
-            {actions.map(action => (
+            {status ? <div role="status">{status}</div> : <Command.Empty>No matches.</Command.Empty>}
+            {[...actions, ...found].map((action) => (
               <Command.Item
                 key={action.id}
-                value={`${action.label} ${action.keywords ?? ""}`}
-                onSelect={() => { onClose(); action.run(); }}
+                value={action.id}
+                keywords={[action.label, action.keywords ?? ""]}
+                onSelect={() => {
+                  onClose();
+                  action.run();
+                }}
               >
                 <span>{action.label}</span>
                 {action.hint && <kbd>{action.hint}</kbd>}
