@@ -1,5 +1,11 @@
 # Change Log
 
+## 0.13.0 — Trace workspace edits and shell controls
+
+- Trace disables shell commands and explains why when a required sandbox is unavailable on the extension host.
+- Agent edits use the same workspace path checks as the CLI. Trace records the text applied by VS Code, including edits made during save, and preserves unsaved work in dirty documents.
+- For the multi-project inbox, Autopilot and Intelligence 3.0, install the matching npm package and run `oce trace` in a trusted repository. The extension keeps its compact Trace view.
+
 ## 0.12.0 — Trace agent cancellation
 
 - **Stop a turn while the model is responding.** The shared agent checks for cancellation when the response arrives, before acting on proposed tools.

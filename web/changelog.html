@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/oce.css?v=0.12.0">
+<link rel="stylesheet" href="/oce.css?v=0.13.0">
 <style>
   section.doc h2 { font-family: var(--mono); font-size: 20px; margin-top: 44px; }
   section.doc h3 { font-size: 14px; font-family: var(--mono); color: var(--ink-3); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; margin-top: 18px; }
@@ -81,6 +81,21 @@
 
   <section class="doc">
     <!-- changelog:start -->
+    <h2 id="v0-13-0">0.13.0 <span class="tagline">Trace Studio 5.0, Autopilot and Intelligence 3.0</span></h2>
+    <ul>
+      <li><strong>Studio 5.0</strong> brings approvals, failed checks and work ready for review into one inbox across projects. Save layouts, compare local previews and invite a reviewer to a selected diff.</li>
+      <li><strong>Trace Autopilot</strong> can schedule work, coordinate agents in isolated worktrees and run follow-up checks. Set spending limits, review the plan before edits and inspect a rollback before applying it.</li>
+      <li><strong>Trace Intelligence 3.0</strong> lets you follow callers and map HTTP, GraphQL and gRPC services across projects. Review a proposed repair lesson before allowing Trace to reuse it.</li>
+      <li><strong>Compare agents</strong> on the same tasks in Studio. Check which tools ran or waited for approval separately from timing and token use.</li>
+      <li><strong>Connect other tools</strong> through local plugins, issue imports and a scoped observer SDK. Phone access and live review are opt-in.</li>
+    </ul>
+    <h3>VS Code extension</h3>
+    <ul>
+      <li>Trace disables shell commands and explains why when a required sandbox is unavailable on the extension host.</li>
+      <li>Agent edits use the same workspace path checks as the CLI. Trace records the text applied by VS Code, including edits made during save, and preserves unsaved work in dirty documents.</li>
+      <li>For the multi-project inbox, Autopilot and Intelligence 3.0, install the matching npm package and run <code>oce trace</code> in a trusted repository. The extension keeps its compact Trace view.</li>
+    </ul>
+
     <h2 id="v0-12-0">0.12.0 <span class="tagline">Trace Studio 4.0 and the Universal Agent Hub</span> <span class="date">2026-12-26</span></h2>
     <ul>
       <li><strong>Hand off the next turn.</strong> Enable installed Codex, Claude Code, OpenCode, Gemini CLI, ACP or Ollama assistants. Switching shares the current conversation and tool output with the chosen assistant. External programs run with your account permissions.</li>
@@ -443,7 +458,7 @@
   <div class="wrap foot">
     <div>
       <span class="wordmark">oce<span class="caret">▍</span></span>
-      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.12.0<br>No telemetry. The index stays on your machine.</p>
+      <p class="legal" style="margin-top: 12px;">Open Context Engine · MIT core · v0.13.0<br>No telemetry. The index stays on your machine.</p>
       <p class="legal" style="margin-top: 12px;"><a href="mailto:hello@opencontextengine.com">hello@opencontextengine.com</a></p>
     </div>
     <div class="cols">
