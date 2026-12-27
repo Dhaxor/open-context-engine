@@ -15,9 +15,7 @@ async function checkPlan() {
   const acp = path.join(root, "tester");
   const env = { PATH: process.env.PATH, HOME: root, TMPDIR: root, GIT_CONFIG_NOSYSTEM: "1" };
   if (process.env.NODE_PATH) env.NODE_PATH = process.env.NODE_PATH;
-  env.PLAYWRIGHT_BROWSERS_PATH =
-    process.env.PLAYWRIGHT_BROWSERS_PATH ??
-    path.dirname(path.dirname(path.dirname(chromium.executablePath())));
+  env.PLAYWRIGHT_BROWSERS_PATH = require("./browser-cache.cjs")(chromium.executablePath());
   fs.mkdirSync(cwd);
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   const parallel = process.env.TRACE_TEST_PARALLEL === "1";

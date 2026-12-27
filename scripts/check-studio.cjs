@@ -17,7 +17,7 @@ async function checkStudio() {
   fs.writeFileSync(path.join(second,"second.js"),"module.exports = 0;\n");
   const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root, HOME: root, USERPROFILE: root };
   // Keep Chromium visible to the CLI despite using an isolated test HOME.
-  env.PLAYWRIGHT_BROWSERS_PATH ??= path.dirname(path.dirname(path.dirname(chromium.executablePath())));
+  env.PLAYWRIGHT_BROWSERS_PATH = require("./browser-cache.cjs")(chromium.executablePath());
   const extras = [];
   const acp = path.join(root,"advisor");
   if (process.platform !== "win32") {

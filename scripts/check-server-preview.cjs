@@ -23,9 +23,7 @@ async function check() {
     PATHEXT: process.env.PATHEXT,
     GIT_CONFIG_NOSYSTEM: "1",
     NODE_PATH: process.env.NODE_PATH,
-    PLAYWRIGHT_BROWSERS_PATH:
-      process.env.PLAYWRIGHT_BROWSERS_PATH ??
-      path.dirname(path.dirname(path.dirname(chromium.executablePath()))),
+    PLAYWRIGHT_BROWSERS_PATH: require("./browser-cache.cjs")(chromium.executablePath()),
   };
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   const write = (name, value) => fs.writeFileSync(path.join(cwd, name), value);
