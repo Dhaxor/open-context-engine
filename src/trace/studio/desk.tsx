@@ -11,19 +11,28 @@ import {
   Layers3,
   Network,
   Play,
+  Repeat2,
   Search,
   Star,
   X,
 } from "lucide-react";
-import { basename } from "../format";
+import { LocalModels } from "./local-models";
+import { basename, modelUSD } from "../format";
+import {RepairMemory} from "./repair-memory";
+import { ArchitectureView } from "./architecture";
 import type { AgentHub } from "../hub";
 import type { LearnedCheck, WorkspaceTools } from "../intelligence";
-import type { TraceTransport } from "./transport";
-import { busy, Icon, Modal, type Job } from "./workbench";
+import type { EvidenceAnchor, TraceTransport, StudioHost } from "./transport";
+import type { PullReview } from "../pull-review";
+import type {CiPreview} from "../ci";
+import {ReviewCI, CIWatches} from "./ci";
+import { ReviewPull } from "./pull-review";
+import { WorkerReview } from "./worker-review";
+import { busy, Icon, Modal, PlanButton, type Job } from "./workbench";
 
 type Client = TraceTransport;
 export type HubData = ReturnType<AgentHub["list"]>;
-type FindResult = {
+export type FindResult = {
   index: number;
   workspace: string;
   hits: ReturnType<WorkspaceTools["lookup"]>;
@@ -88,7 +97,7 @@ export function ProjectMap({
       <p>Search results will appear here with each turn.</p>
       <div className="label">
         <span>Source map</span>
-        <span>{paths.length.toLocaleString()} files</span>
+        <span>{paths.length.toLocaleString()} {paths.length === 1 ? "file" : "files"}</span>
       </div>
       {error && <p role="alert">{error}</p>}
       {file !== root && (
@@ -156,6 +165,8 @@ export function HubDialog({
   const [pending, wait] = React.useState("");
   const [error, fail] = React.useState("");
   const [tested, mark] = React.useState<string[]>([]);
+  const [local, manage] = React.useState(false);
+  if (local) return <LocalModels client={client} set={set} close={close} disabled={disabled} back={()=>manage(false)}/>;
   async function act(action: string, id: string) {
     wait(action + id);
     fail("");
@@ -177,7 +188,10 @@ export function HubDialog({
           Switching keeps this conversation, evidence and approvals. The next agent receives the session context,
           including tool output. Tests send a short request and can incur usage.
         </small>
-        {hub.engines.map((e) => (
+        <button className="btn local-launch" disabled={!!pending} onClick={()=>manage(true)}>
+          <Layers3/> Local models <ArrowUpRight/>
+        </button>
+        {hub.engines.filter(e=>e.id!=="ollama"&&(e.available||!e.id.startsWith("ollama:")||e.id===hub.selected)).map((e) => (
           <div className="desk-engine" key={e.id} data-active={e.id === hub.selected}>
             <Bot />
             <span>
@@ -185,9 +199,7 @@ export function HubDialog({
               <small>
                 {e.protocol} ·{" "}
                 {!e.available
-                  ? e.id === "ollama"
-                    ? "Local endpoint"
-                    : "Not found"
+                  ? "Not found"
                   : !e.enabled
                     ? "Disabled"
                     : tested.includes(e.id)
@@ -199,15 +211,11 @@ export function HubDialog({
               {!!e.calls && (
                 <small className="mono">
                   {e.tokens.toLocaleString()} reported{e.estimated ? " + ~" + e.estimated.toLocaleString() : ""}{" "}
-                  tokens · {e.latency}ms {e.cost !== undefined && "· $" + e.cost.toFixed(4)}
+                  tokens · {e.latency}ms {e.cost !== undefined && "· " + modelUSD(e.cost)}
                 </small>
               )}
             </span>
-            {e.id === "ollama" ? (
-              <button className="btn" disabled={!!pending} onClick={() => void act("discover", "")}>
-                Discover
-              </button>
-            ) : (
+            {(
               e.available &&
               e.enabled && (
                 <>
@@ -254,12 +262,14 @@ export function Finder({
   initial,
 }: {
   client: Client;
-  open: (project: number, path?: string, line?: number) => void;
+  open: (project: number, path?: string, line?: number, anchor?: EvidenceAnchor) => void;
   close: () => void;
   initial: string;
 }) {
   const [query, set] = React.useState(initial);
   const [history, learn] = React.useState<LearnedCheck[]>([]);
+  const [architecture, map] = React.useState(false);
+  const [repairs, review] = React.useState(false);
   React.useEffect(() => {
     client.workspace!("outcomes")
       .then(learn)
@@ -292,8 +302,12 @@ export function Finder({
     };
   }, [client, query]);
   return (
-    <Modal title="Intelligence" close={close}>
-      <div className="wb-form desk">
+    <Modal title={architecture ? "Architecture" : repairs ? "Verified repairs" : "Intelligence"} close={close} wide={architecture}>
+      {repairs ? <RepairMemory client={client} back={()=>review(false)}/> : architecture ? <ArchitectureView client={client} open={open} back={()=>map(false)}/> : <div className="wb-form desk">
+        <div className="repair-links">
+          <button className="btn" onClick={()=>map(true)}><Network/> Explore architecture</button>
+          <button className="btn" onClick={()=>review(true)}><Check/> Verified repairs</button>
+        </div>
         <label className="desk-query">
           <Search />
           <input
@@ -398,27 +412,30 @@ export function Finder({
               </section>
             ),
         )}
-      </div>
+      </div>}
     </Modal>
   );
 }
 
 export function TaskBoard({
-  jobs,
+  client, jobs,
   workers,
   open,
   inspect,
   newTask,
+  routines,
   close,
   control,
 }: {
+  client: Client;
   jobs: Job[];
   workers: number;
   inspect: (session: string, file: string) => void;
   open: (id: string) => void;
   newTask: () => void;
+  routines?: () => void;
   close: () => void;
-  control: (j: Job, action: string) => void;
+  control: (j: Job, action: string, goal?:string) => void;
 }) {
   const active = jobs.filter((j) => busy(j) && j.stage !== "queued");
   return (
@@ -426,10 +443,11 @@ export function TaskBoard({
       <header>
         <div>
           <small className="mono">
-            {active.length} / {workers} workers · {jobs.filter((t) => t.stage === "queued").length} queued
+            {active.reduce((sum,job)=>sum+(job.slots??1),0)} / {workers} worker slots · {jobs.filter((t) => t.stage === "queued").length} queued
           </small>
           <h1>Task queue</h1>
         </div>
+        {routines && <button className="btn" onClick={routines}><Repeat2/> Routines</button>}
         <button className="btn" onClick={newTask}>
           <Play /> New task
         </button>
@@ -476,7 +494,7 @@ export function TaskBoard({
                 <span>
                   {t.title}
                   <small>
-                    {t.agent ?? "Trace"} · {t.attached ? t.branch : "Reattach checkout"}
+                    {t.routine && "Run "+t.routine.number+"/"+t.routine.total+" · "+t.routine.base.slice(0,8)+" · "}{t.agent ?? "Trace"} · {t.attached ? t.branch : t.recoveryIssue ? "Review worktree" : "Reattach checkout"}
                   </small>
                 </span>
               </button>
@@ -486,12 +504,13 @@ export function TaskBoard({
                   <button disabled={!!t.stopping} className="btn" onClick={() => control(t, "pause")}>
                     Pause
                   </button>
-                ) : ["paused", "blocked"].includes(t.stage) ? (
+                ) : !t.ciRearm && !t.plan?.awaiting && ["paused", "blocked"].includes(t.stage) ? (
                   <button className="btn" onClick={() => control(t, "resume")}>
                     Resume
                   </button>
                 ) : null)}
             </header>
+            {t.attached && t.conflict ? <WorkerReview key={t.conflict.ticket} client={client} job={t}/> : t.attached && t.plan && <PlanButton key={t.plan.ticket} job={t} control={(action,goal)=>control(t,action,goal)}/>}
             <div className="track">
               {["queued", "working", "checking", "ready"].map((stage) => (
                 <span
@@ -512,6 +531,7 @@ export function TaskBoard({
             <details>
               <summary className={failed ? "fail" : ""}>{t.waiting ?? t.detail}</summary>
               <p>{t.goal}</p>
+              {t.retained?.map(dir=><p key={dir}>Check for remaining edits · <code>{dir}</code></p>)}
               <div className="board-results">
                 {t.checks?.map((c, i) => (
                   <small key={i} className={c.passed ? "passed" : "fail"}>
@@ -553,7 +573,7 @@ export function TaskBoard({
             </details>
             <small>
               {t.retries} {t.retries === 1 ? "repair" : "repairs"} · {t.estimated ? "~" : ""}
-              {t.tokens.toLocaleString()} tokens {t.cost !== undefined ? "· $" + t.cost.toFixed(4) : ""}{" "}
+              {t.tokens.toLocaleString()} tokens {t.cost !== undefined && !t.unpriced ? "· " + modelUSD(t.cost) : ""}{" "}
               {t.elapsedMs ? "· " + (t.elapsedMs / 1000).toFixed(1) + "s" : ""}
             </small>
           </article>
@@ -564,6 +584,7 @@ export function TaskBoard({
 }
 
 interface Pull {
+  revision: string;
   number: number;
   title: string;
   branch: string;
@@ -571,16 +592,22 @@ interface Pull {
   checks: { name: string; status: string }[];
 }
 export function Delivery({
+  openTask,
+  host,
   client,
   repo,
   draft,
   close,
 }: {
   client: Client;
+  host: StudioHost;
   repo: string;
   draft: (text: string) => void;
   close: () => void;
+  openTask:(id:string)=>void;
 }) {
+  const [ci,preview]=React.useState<CiPreview>();
+  const [review,inspect] = React.useState<PullReview>();
   const [data, show] = React.useState<{ pulls: Pull[]; issues: { title: string; number: number }[] }>();
   const [error, fail] = React.useState("");
   const [waiting, wait] = React.useState(false);
@@ -605,6 +632,21 @@ export function Delivery({
       live = false;
     };
   }, [client, tick]);
+  async function loadReview(number: number) {
+    wait(true); fail("");
+    try { inspect(await client.workspace!("github",{control:"review",number})); }
+    catch (e) { fail(errorText(e)); }
+    finally { wait(false); }
+  }
+  async function loadCI(pr:Pull){
+    wait(true);fail("");
+    try{preview(await client.workspace!("github",{control:"ci-preview",number:pr.number,head:pr.revision}));}
+    catch(e){fail(errorText(e));}
+    finally{wait(false);}
+  }
+  if(ci)return <ReviewCI client={client} repo={repo} preview={ci} close={close} back={()=>preview(undefined)} started={()=>{preview(undefined);refresh();}}/>;
+  if(review)return <ReviewPull client={client} repo={repo} pull={review} host={host}
+    back={()=>{inspect(undefined);refresh();}} close={close}/>;
   async function feedback(number: number) {
     wait(true);
     try {
@@ -628,6 +670,7 @@ export function Delivery({
           {waiting ? "Reading GitHub…" : "Refresh checks"}
         </button>
         {error && <span role="alert">{error}</span>}
+        <CIWatches client={client} open={openTask}/>
         {data && (
           <>
             <h2>Pull requests · {data.pulls.length}</h2>
@@ -644,6 +687,8 @@ export function Delivery({
                     {c.name} · {c.status}
                   </small>
                 ))}
+                <button className="btn" disabled={waiting} onClick={() => void loadReview(p.number)}>Review pull request</button>
+                <button className="btn" disabled={waiting||!p.revision} onClick={()=>void loadCI(p)}>Watch CI</button>
                 <button className="btn" disabled={waiting} onClick={() => void feedback(p.number)}>
                   Draft repair from feedback
                 </button>

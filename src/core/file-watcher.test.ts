@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import chokidar, { type FSWatcher } from "chokidar";
+import { EventEmitter } from "node:events";
 import { FileWatcher } from "./file-watcher";
 import { OpenContext } from "./context";
 import { OpenContextConfig, IndexingResult, File } from "./types";
@@ -148,6 +150,72 @@ function fakeContext(calls: FakeCalls): OpenContext {
 function fakeConfig(root: string): OpenContextConfig {
   return { workspaceRoot: root, embedding: { provider: "voyage", model: "voyage-code-3", dimension: 1024, batchSize: 32 } };
 }
+
+describe("FileWatcher resource limits", () => {
+  const limited = () => Object.assign(Error("watch capacity exhausted"), { code: "EMFILE" });
+  function stub() {
+    return Object.assign(new EventEmitter(), { close: vi.fn(async () => {}) });
+  }
+
+  it("waits for a live polling backend if native watch reports both error and ready", async () => {
+    const root = makeWorkspace();
+    const calls: FakeCalls = { added: [], removed: [], errors: [], reports: [] };
+    const watcher = new FileWatcher(fakeContext(calls), fakeConfig(root), 60);
+    const native = stub();
+    const watch = vi.spyOn(chokidar,"watch").mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        native.emit("error",limited());
+        native.emit("error",limited());
+        native.emit("ready");
+      });
+      return native as unknown as FSWatcher;
+    });
+    try {
+      await watcher.start({ onError: e => calls.errors.push(e) });
+      expect(watcher.isPolling).toBe(true);
+      expect(native.close).toHaveBeenCalledOnce();
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(watch.mock.calls[1][1]).toMatchObject({backend:"polling"});
+      fs.writeFileSync(path.join(root,"new.ts"),"const changed = 1");
+      await waitFor(()=>calls.added.flat().some(file=>file.path==="new.ts"),"polling recovers the save");
+      expect(calls.errors).toEqual([]);
+    } finally { await watcher.stop();watch.mockRestore(); }
+  });
+  it("reports a failed fallback once and closes both backends", async () => {
+    const root=makeWorkspace();
+    const watcher=new FileWatcher({} as OpenContext,fakeConfig(root));
+    const backends=[stub(),stub()];
+    let next=0;
+    const watch=vi.spyOn(chokidar,"watch").mockImplementation(()=>{
+      const backend=backends[next++];
+      queueMicrotask(()=>backend.emit("error",limited()));
+      return backend as unknown as FSWatcher;
+    });
+    try {
+      await expect(watcher.start()).rejects.toThrow(/capacity/);
+      expect(next).toBe(2);
+      expect(watcher.isPolling).toBe(false);
+      for(const backend of backends)expect(backend.close).toHaveBeenCalledOnce();
+    } finally {await watcher.stop();watch.mockRestore();}
+  });
+  it("does not restart after stop during a switch to polling", async () => {
+    const root=makeWorkspace();
+    const watcher=new FileWatcher({} as OpenContext,fakeConfig(root));
+    const native=stub();
+    const watch=vi.spyOn(chokidar,"watch").mockImplementation(()=>{
+      queueMicrotask(()=>native.emit("ready"));
+      return native as unknown as FSWatcher;
+    });
+    try {
+      await watcher.start();
+      native.emit("error",limited());
+      await watcher.stop();
+      await new Promise(resolve=>setImmediate(resolve));
+      expect(watch).toHaveBeenCalledOnce();
+      expect(native.close).toHaveBeenCalledOnce();
+    } finally {await watcher.stop();watch.mockRestore();}
+  });
+});
 
 describe("FileWatcher batching and failure behaviour", () => {
   it("reports removals alongside additions from the same window", async () => {

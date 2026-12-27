@@ -29,6 +29,35 @@ describe("AST graph: TypeScript", () => {
     expect(imports.some(e => e.targetPath === "src/req")).toBe(true);
   });
 
+  it.each(["ts", "js", "tsx"])("retains each namespace call name in a .%s file without changing the import", async ext => {
+    const { edges } = await extract({
+      path: "app." + ext,
+      contents: [
+        'import * as ui from "./components";',
+        'import theme, { paints as palette } from "./colors";',
+        'function view() { ui.render(); ui.reset(); palette.blue(); theme.get(); ui[method](); }',
+      ].join("\n"),
+    });
+    expect(edgesOfKind(edges, "calls").map(e => [e.targetPath, e.targetSymbol])).toEqual([
+      ["components", "render"], ["components", "reset"], ["colors", "paints"], ["colors", "default"],
+    ]);
+    expect(edgesOfKind(edges, "imports").find(e => e.sourceSymbol === "ui")?.targetSymbol).toBeUndefined();
+  });
+
+  it("ranks direct calls under await and retains the namespace member", async () => {
+    const { edges } = await extract({
+      path: "app.ts",
+      contents: [
+        'import * as api from "./api";',
+        'import { read as local } from "./disk";',
+        'async function job(){ await api.fetch<T>(); await /* local */ local<T>(); (await api.factory)<T>(); }',
+      ].join("\n"),
+    });
+    expect(edgesOfKind(edges, "calls").map(e => [e.targetPath, e.targetSymbol])).toEqual([
+      ["api", "fetch"], ["disk", "read"],
+    ]);
+  });
+
   it("emits BOTH imports and exports edges for re-exports (the barrel-file fix)", async () => {
     const file: File = {
       path: "src/barrel.ts",

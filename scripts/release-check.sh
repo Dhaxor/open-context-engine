@@ -49,10 +49,25 @@ tar -tzf "$TARBALL" > "$LISTING"
 for required in \
   package/dist/cli/index.js \
   package/dist/index.js \
+  package/dist/cli/trace-login.js \
+  package/dist/cli/login-entry.js \
+  package/dist/cli/trace-service.js \
   package/dist/trace/server.js \
+  package/dist/trace/check-plugins.js \
+  package/dist/trace/graphql-map.js \
+  package/dist/trace/graphql-fragments.js \
+  package/dist/trace/grpc-map.js \
+  package/dist/trace/observer.js \
+  package/dist/trace/observer.d.ts \
+  package/dist/trace/observer-access.js \
+  package/dist/trace/scoped-observer.js \
+  package/dist/trace/scoped-observer.d.ts \
   package/dist/trace/tui/index.js \
   package/dist/trace/studio/index.html \
   package/dist/trace/studio/studio.js \
+  package/dist/trace/studio/phone.html \
+  package/dist/trace/studio/review.html \
+  package/dist/trace/studio/live.html \
   package/dist/trace/studio/studio.css \
   package/dist/trace/studio/editor.js \
   package/dist/trace/studio/editor.css \
@@ -135,6 +150,40 @@ EOF
 step "quick start in a fresh workspace: oce index, oce search, no flags"
 WS="$WORK/workspace"
 new_workspace "$WS"
+cat > "$WS/src/billing.py" <<'EOF'
+from fastapi import APIRouter
+billing = APIRouter(prefix="/billing")
+@billing.get("/invoices")
+def invoices(): pass
+EOF
+cat > "$WS/src/invoices.yaml" <<'EOF'
+openapi: 3.1.0
+paths:
+  /billing/invoices:
+    get: {operationId: listInvoices, responses: {'200': {description: ok}}}
+EOF
+echo 'fetch("/billing/invoices");' > "$WS/src/invoices.ts"
+cat > "$WS/src/board.graphql" <<'EOF'
+#import "./queue.gql"
+query Board {
+  ...Queue
+}
+EOF
+cat > "$WS/src/queue.gql" <<'EOF'
+fragment Queue on Query {
+  upcomingJobs
+}
+type Query { upcomingJobs: [ID!]! }
+EOF
+echo 'export const resolvers = { Query: { upcomingJobs: list } };' > "$WS/src/resolvers.ts"
+cat > "$WS/src/jobs.proto" <<'EOF'
+syntax = "proto3";
+package test.v1;
+service Queue { rpc Watch (Query) returns (stream Result); }
+message Query { string id = 1; }
+message Result { bool done = 1; }
+EOF
+echo 'client.makeServerStreamRequest("/test.v1.Queue/Watch", serialize, deserialize, request);' > "$WS/src/client.ts"
 ( cd "$WS" && run_oce index > "$WORK/index.txt" 2>&1 ) || { cat "$WORK/index.txt"; fail "oce index failed"; }
 grep -q "Chunks: [1-9]" "$WORK/index.txt" || { cat "$WORK/index.txt"; fail "oce index produced no chunks"; }
 if grep -q "Error\|    at " "$WORK/index.txt"; then cat "$WORK/index.txt"; fail "oce index printed an error or stack trace"; fi
@@ -168,9 +217,11 @@ pass "$(tail -1 "$WORK/mcp.txt")"
 pass "none of it tried to reach the network"
 
 step "oce trace serves Studio and the API"
+as_new_user git -C "$WS" init -q
+cp "$ROOT/examples/trace-plugins.json" "$WORK/catalog.json"
 PORT=$(( 20000 + RANDOM % 20000 ))
 # exec, so that $! is the server: on Windows, killing a shell leaves its children.
-( cd "$WS" && EXEC=exec run_oce trace -p ollama --headless --no-index --port "$PORT" > "$WORK/trace.txt" 2>&1 ) &
+( cd "$WS" && EXEC=exec run_oce trace -p ollama --headless --no-index --plugin-catalog "$NATIVE_WORK/catalog.json" --port "$PORT" > "$WORK/trace.txt" 2>&1 ) &
 TRACE_PID=$!
 for _ in $(seq 1 60); do
   curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
@@ -184,6 +235,129 @@ TOKEN="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$WORK/trace.txt" | head 
 curl -sf -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/session" | grep -q '"meta"' \
   || fail "the API did not answer with the token"
 pass "healthy on :$PORT, token required, session reachable"
+
+step "installed Trace observer follows the CLI session"
+node - "$PREFIX" "$PORT" "$WORK/trace.txt" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const [prefix, port, log] = process.argv.slice(2);
+const packageRoot = path.join(prefix, process.platform === "win32" ? "" : "lib", "node_modules", "@dhaxor", "open-context");
+const { TraceObserver, observeTrace } = require(packageRoot);
+const token = fs.readFileSync(log, "utf8").match(/#token=([A-Za-z0-9_-]+)/)[1];
+(async () => {
+  const scan = async protocol => fetch("http://127.0.0.1:"+port+"/api/workspace", {
+    method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+    headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"services",protocol})
+  }).then(response=>{
+    assert.equal(response.status,200);
+    return response.json();
+  });
+  const http=await scan("http");
+  assert.equal(http.skipped+http.stale,0);
+  const route=http.endpoints.find(r=>r.method==="GET" && r.route==="/billing/invoices");
+  assert.equal(route.roles,3);
+  assert.equal(route.ambiguous,false);
+  const contract=route.sites.find(s=>s.role==="contract");
+  assert.equal(contract.operation,"listInvoices");
+  assert.equal(contract.line,4);
+  const handler=route.sites.find(s=>s.role==="handler");
+  assert.equal(handler.operation,"invoices");
+  assert.equal(handler.line,3);
+  console.log("Installed CLI matched a TypeScript client, YAML operation and Python handler offline.");
+  const graph=await scan("graphql");
+  assert.equal(graph.skipped+graph.stale+graph.fragmentGaps,0);
+  assert.equal(graph.endpoints.length,1);
+  assert.equal(graph.endpoints[0].roles,3);
+  const client=graph.endpoints[0].sites.find(s=>s.role==="client");
+  assert.equal(client.route,"upcomingJobs");
+  assert.equal(client.operation,"Board");
+  assert.equal(client.file,"src/queue.gql");
+  assert.equal(client.line,2);
+  assert.equal(client.via[0].file,"src/board.graphql");
+  assert.equal(client.via[0].fragment,"Queue");
+  assert.equal(client.via[0].line,3);
+  console.log("Installed CLI traced an imported GraphQL selection to its field, schema and resolver.");
+  const rpc=await scan("grpc");
+  assert.equal(rpc.skipped,0);
+  assert.equal(rpc.endpoints[0].route,"/test.v1.Queue/Watch");
+  assert.equal(rpc.endpoints[0].roles,2);
+  assert.equal(rpc.endpoints[0].mismatch,false);
+  assert.equal(rpc.endpoints[0].sites.find(s=>s.role==="contract").line,3);
+  console.log("Installed CLI matched a gRPC client and streaming contract offline.");
+  const observer = new TraceObserver({port:Number(port),token});
+  const signal = AbortSignal.timeout(15000);
+  const response = await fetch("http://127.0.0.1:"+port+"/api/workspace", {
+    method:"POST", redirect:"error", signal,
+    headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"plugins"})
+  });
+  assert.equal(response.status,200);
+  const {catalog,installed,warning} = await response.json();
+  assert.equal(warning,undefined);
+  assert.deepEqual(installed,[]);
+  assert(catalog.some(p=>p.source==="bundled" && p.manifest.id==="test-companion"));
+  assert.deepEqual(catalog.find(p=>p.source==="bundled" && p.manifest.id==="source-syntax").permissions, ["syntax"]);
+  assert.deepEqual(catalog.find(p=>p.source==="local" && p.manifest.id==="release-review").permissions,
+    ["additions","paths","summary"]);
+  console.log("Bundled and local checks discovered with no automatic installation.");
+  const {syntaxEvidence} = require(path.join(packageRoot,"dist/trace/syntax-evidence.js"));
+  const badSources = ["broken.js","broken.ts","broken.tsx","broken.py"];
+  const blobs = new Map();
+  const raw = badSources.map((file,i)=>{
+    const oid=String(i+1).repeat(40);
+    blobs.set(oid, file.endsWith(".py") ? "def invalid(:\n  pass" : "const invalid = ;");
+    return ":000000 100644 " + "0".repeat(40) + " " + oid + " A\0" + file + "\0";
+  }).join("");
+  const parsed = await syntaxEvidence(raw, async ([cmd,kind,oid])=>{
+    assert.equal(cmd,"cat-file");
+    const text = blobs.get(oid);
+    return kind === "-s" ? String(Buffer.byteLength(text)) : text;
+  }, () => true);
+  assert.deepEqual(parsed.errors, badSources.map(file=>({file,line:1})));
+  console.log("Installed Source syntax recognized invalid JS, TS, TSX and Python.");
+  const summary = await observer.overview(signal);
+  assert(!("tasks" in summary));
+  const id = summary.sessions.find(s => s.active).id;
+  const access = async change => {
+    const response = await fetch("http://127.0.0.1:"+port+"/api/workspace", {
+      method:"POST", redirect:"error", signal,
+      headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+      body:JSON.stringify({action:"observer",change})
+    });
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const invite = await access({op:"listen",session:id});
+  const feed = observeTrace({port:invite.port,name:"Package check",scopes:["usage","tools"],signal});
+  try {
+    const request = (await feed.next()).value;
+    const pending = await access();
+    assert.equal(pending.state,"pending");
+    assert.equal(request.code,pending.code);
+    const consent = await access({op:"approve",ticket:pending.ticket,shared:["usage"],minutes:5});
+    assert.deepEqual((await feed.next()).value.scopes,["usage"]);
+    assert.equal((await feed.next()).value.type,"status");
+    await access({op:"stop",ticket:consent.ticket});
+    assert.deepEqual((await feed.next()).value,{type:"closed",reason:"revoked"});
+  } finally { await feed.return(); }
+  console.log("Scoped SDK installed, approved, connected and revoked.");
+  const {meta,cursor} = await observer.session(id,signal);
+  assert.equal(meta.id,id);
+  const page = await observer.since(id,cursor,signal);
+  assert(page.cursor >= cursor);
+  assert(Array.isArray(await observer.checkpoints(id,signal)));
+  const stream = observer.events(id,{signal});
+  try {
+    const {value} = await stream.next();
+    assert.equal(value.seq,0);
+    assert.equal(value.sessionId,id);
+    assert.equal(value.event.type,"session");
+  } finally { await stream.return(); }
+})().catch(err=>{ console.error(err.message); process.exitCode=1; });
+NODE
+pass "observer imported from tarball, read state and received a live snapshot"
 kill "$TRACE_PID" 2>/dev/null || true
 TRACE_PID=""
 

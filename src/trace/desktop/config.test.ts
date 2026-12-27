@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { resolveDesktopConfig } from "./config";
+import { desktopProvider, resolveDesktopConfig } from "./config";
 import { OpenContext } from "../../core/context";
 import { SqliteStore, SqliteStoreOptions, readStoreIdentity } from "../../core/sqlite-store";
 
@@ -19,6 +19,22 @@ function workspace(fileConfig?: unknown): string {
   }
   return tmp;
 }
+
+describe("desktop model selection", () => {
+  it("opens locally on a fresh machine without writing provider settings", () => {
+    const ws = workspace();
+    expect(desktopProvider(ws, {})).toBe("ollama");
+    expect(fs.existsSync(path.join(ws, ".open-context"))).toBe(false);
+  });
+  it("preserves the configured provider even without a key", () => {
+    const ws = workspace({ llm: {provider:"anthropic"} });
+    expect(desktopProvider(ws, {})).toBeUndefined();
+  });
+  it("keeps an existing OpenAI setup when only embeddings are configured", () => {
+    const ws = workspace({ embedding: {provider:"none"} });
+    expect(desktopProvider(ws, { OPENAI_API_KEY: "fixture" })).toBeUndefined();
+  });
+});
 
 describe("resolveDesktopConfig", () => {
   it("defaults to voyage when nothing is configured", () => {

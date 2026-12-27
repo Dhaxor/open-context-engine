@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
+import { connect } from "node:net";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import * as os from "os";
 import * as path from "path";
 import { ContextAgent } from "../agent/agent";
@@ -10,6 +13,7 @@ import { AgentMessage, AgentRunOptions, StreamEvent } from "../agent/types";
 import { CheckpointStore } from "./checkpoints";
 import { ContextLedger } from "./ledger";
 import { SessionMeta, TraceEnvelope } from "./protocol";
+import { TraceObserver, TraceCursorError } from "./observer";
 import { SessionRegistry } from "./registry";
 import { TraceSession } from "./session";
 import { TraceServer, startTraceServer } from "./server";
@@ -53,11 +57,12 @@ let permissions: PermissionManager;
 let applier: MemoryApplier;
 let tmpDir: string | null = null;
 
-async function start(opts: { staticDir?: string; token?: string } = {}) {
+async function start(opts: { staticDir?: string; token?: string; bufferSize?:number } = {}) {
   agent = new StubAgent();
   applier = new MemoryApplier();
   permissions = new PermissionManager({ mode: "suggest" });
   session = new TraceSession({
+    bufferSize:opts.bufferSize,
     id: "s1",
     agent: agent as unknown as ContextAgent,
     plan: new AgentPlan(),
@@ -190,6 +195,23 @@ describe("Trace server event stream", () => {
     expect(text).toContain("event: trace");
     void reader.cancel();
   });
+
+  it("releases browser preconnects, unfinished requests and still-subscribed tabs on shutdown", async () => {
+    const idle = connect(server.port, "127.0.0.1");
+    const partial = connect(server.port, "127.0.0.1");
+    try {
+      await Promise.all([once(idle,"connect"),once(partial,"connect")]);
+      partial.write("POST /api/workspace HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99\r\n\r\n{");
+      const stream = await fetch(base()+"/api/events?token="+TOKEN);
+      const reader=stream.body!.getReader();
+      await reader.read();
+      await server.close();
+      while (!(await reader.read()).done) { /* drain queued frames */ }
+    } finally {
+      idle.destroy();
+      partial.destroy();
+    }
+  },5000);
 
   it("closing the server releases open streams", async () => {
     const res = await fetch(`${base()}/api/events?token=${TOKEN}`);
@@ -472,6 +494,82 @@ describe("Trace server static assets", () => {
 
   it("still requires auth for the API when assets are public", async () => {
     expect((await fetch(`${base()}/api/session`)).status).toBe(401);
+  });
+});
+
+describe("Trace observer SDK",()=>{
+  it("streams a current session, releases it on break and resumes without duplicates",async()=>{
+    const sdk=new TraceObserver({port:server.port,token:TOKEN});
+    expect(await sdk.overview()).toMatchObject({parallel:false,sessions:[{id:"s1"}]});
+    const stream=sdk.events("s1");
+    expect((await stream.next()).value).toMatchObject({seq:0,event:{type:"session"}});
+    const before=await sdk.session("s1");
+    await session.prompt("Review a π change");
+    const page=await sdk.since("s1",before.cursor);
+    expect(page.events.length).toBeGreaterThan(1);
+    expect((await stream.next()).value).toEqual(page.events[0]);
+    await stream.return(undefined);
+    const rest:TraceEnvelope[]=[];
+    for await(const item of sdk.events("s1",{since:page.events[0].seq})){
+      rest.push(item);
+      if(item.seq===page.cursor)break;
+    }
+    expect(rest).toEqual(page.events.slice(1));
+    expect(await sdk.checkpoints("s1")).toMatchObject([{turn:1}]);
+    expect((await sdk.since("s1",page.cursor)).events).toEqual([]);
+    await expect(sdk.since("s1",page.cursor+1)).rejects.toBeInstanceOf(TraceCursorError);
+    await expect(sdk.events("s1",{since:page.cursor+1}).next()).rejects.toBeInstanceOf(TraceCursorError);
+  });
+  it("does not follow a redirect or send the token in a URL",async()=>{
+    const requests:string[]=[];
+    const redirect=createServer((req,res)=>{
+      requests.push(req.url!);
+      if(req.url?.startsWith("/api/"))res.writeHead(302,{Location:"/other"});
+      res.end("{}");
+    });
+    redirect.listen(0,"127.0.0.1");
+    await once(redirect,"listening");
+    try{
+      const address=redirect.address();
+      if(!address || typeof address==="string")throw Error("No port");
+      await expect(new TraceObserver({port:address.port,token:TOKEN}).overview()).rejects.toThrow();
+      expect(requests).toEqual(["/api/sessions?project=0"]);
+    } finally {
+      redirect.close();
+      await once(redirect,"close");
+    }
+  });
+  it("detects missing replay history but permits a fresh subscription",async()=>{
+    await server.close();
+    await start({bufferSize:2});
+    const sdk=new TraceObserver({port:server.port,token:TOKEN});
+    await session.prompt("first");
+    await session.prompt("second");
+    await expect(sdk.since("s1",0)).rejects.toBeInstanceOf(TraceCursorError);
+    await expect(sdk.events("s1",{since:0}).next()).rejects.toBeInstanceOf(TraceCursorError);
+    const cursor=(await sdk.session("s1")).cursor;
+    const seen:number[]=[];
+    for await(const env of sdk.events("s1")){
+      seen.push(env.seq);
+      if(env.seq===cursor)break;
+    }
+    expect(seen).toEqual([0,cursor-1,cursor]);
+  });
+  it("never defaults a missing session or serializes the private token",async()=>{
+    const opts={port:server.port,token:TOKEN};
+    const sdk=new TraceObserver(opts);
+    expect(JSON.stringify(sdk)).not.toContain(TOKEN);
+    expect(()=>new TraceObserver({...opts,port:65536})).toThrow();
+    expect(()=>new TraceObserver({...opts,token:""})).toThrow();
+    await expect(sdk.session("")).rejects.toThrow(/session ID/);
+    await expect(sdk.session("s1&project=0")).rejects.toThrow(/404/);
+    await expect(new TraceObserver({...opts,project:3}).overview()).rejects.toThrow(/404/);
+    await expect(new TraceObserver({...opts,token:"bad"}).overview()).rejects.toThrow(/401/);
+    const stop=new AbortController();
+    const stream=sdk.events("s1",{signal:stop.signal});
+    await stream.next();
+    stop.abort();
+    await expect(stream.next()).rejects.toMatchObject({name:"AbortError"});
   });
 });
 

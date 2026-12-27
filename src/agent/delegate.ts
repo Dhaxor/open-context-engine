@@ -1,4 +1,4 @@
-import { StreamEvent, ToolDefinition } from "./types";
+import { AgentRunOptions, StreamEvent, ToolDefinition } from "./types";
 
 /**
  * Sub-agent delegation — hand a self-contained exploration to a scoped child
@@ -13,7 +13,7 @@ import { StreamEvent, ToolDefinition } from "./types";
  */
 
 export interface DelegateRunner {
-  run(task: string, options?: { signal?: AbortSignal; onStream?: (event: StreamEvent) => void }): Promise<string>;
+  run(task: string, options?: AgentRunOptions): Promise<string>;
 }
 
 /**
@@ -39,6 +39,8 @@ export interface DelegateToolOptions {
   maxResultChars?: number;
   /** Follow delegations. Unset elsewhere, so the plain agent path is unchanged. */
   observer?: DelegateObserver;
+  /** Unlike display observers, a metering failure must stop the child. */
+  meter?: () => Pick<AgentRunOptions, "beforeToolDispatch" | "beforeModelCall" | "onModelResponse"> | undefined;
 }
 
 let delegationCounter = 0;
@@ -71,6 +73,7 @@ export function delegateTool(opts: DelegateToolOptions): ToolDefinition {
       notify("start", id, task);
       try {
         const answer = await child.run(task, {
+          ...opts.meter?.(),
           signal,
           ...(observer ? { onStream: (event: StreamEvent) => notify("event", id, event) } : {}),
         });

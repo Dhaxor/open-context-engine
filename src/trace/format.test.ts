@@ -1,10 +1,18 @@
 import { describe, it, expect } from "vitest";
 import type { ContextSnapshot } from "./protocol";
 import {
-  basename, budgetSegments, diffLineKind, diffStat, duration, edgeLabel,
+  modelUSD, basename, budgetSegments, diffLineKind, diffStat, duration, edgeLabel,
   parseDiff, retrievalSummary, riskColor, score, scoreColor, stageBars, tokens,
 } from "./format";
 import { SCORE_RAMP } from "./tokens";
+
+it("distinguishes free, tiny and unknown charges", () => {
+  expect(modelUSD(0)).toBe("$0.0000");
+  expect(modelUSD(0.000001)).toBe("<$0.0001");
+  expect(modelUSD(0.0001)).toBe("$0.0001");
+  expect(modelUSD(0.25126)).toBe("$0.2513");
+  expect(modelUSD(NaN)).toBe("unknown");
+});
 
 describe("tokens()", () => {
   it("abbreviates consistently so columns line up", () => {
@@ -175,6 +183,18 @@ describe("riskColor()", () => {
 });
 
 describe("basename()", () => {
+  it.each([
+    ["C:\\work\\api", "api"],
+    ["C:\\work\\api\\", "api"],
+    ["\\\\server\\share\\my project", "my project"],
+    ["C:/work\\api/", "api"],
+    ["/src/sample/", "sample"],
+    ["C:\\", "C:\\"],
+    ["/", "/"],
+    ["", ""],
+  ])("labels workspace %s without exposing parent directories", (file, expected) => {
+    expect(basename(file)).toBe(expected);
+  });
   it("shortens a path for tight columns", () => {
     expect(basename("src/core/retriever.ts")).toBe("retriever.ts");
     expect(basename("retriever.ts")).toBe("retriever.ts");

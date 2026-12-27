@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { ContextAgent } from "../agent/agent";
+import { ModelRouter, type ModelTier } from "../agent/model-router";
+import { AgentHub } from "./hub";
 import { AgentPlan } from "../agent/plan";
 import { PermissionManager } from "../agent/permissions";
 import { EditApplier } from "../agent/edit-tools";
@@ -68,6 +70,88 @@ function build(over: { applier?: MemoryApplier; permissions?: PermissionManager 
   session.subscribe(e => { envelopes.push(e); events.push(e.event); });
   return { session, agent, plan, permissions, ledger, checkpoints, applier, events, envelopes };
 }
+
+it("aborts a task when delegation exhausts its threshold and releases the meter", async () => {
+  const {agent,session}=build();
+  agent.script=async()=>{
+    try { session.delegateMeter!.onModelResponse!({inputTokens:20,outputTokens:1},0); }
+    catch { /* child failures normally become tool results */ }
+  };
+  const billed:number[]=[];
+  await expect(session.prompt("research",{
+    task:true, onUsage:n=>billed.push(n), onPrice:(_,role)=>{ if (role==="delegate") throw Error("delegate limit"); }
+  })).rejects.toThrow("delegate limit");
+  expect(billed).toEqual([21]);
+  expect(session.delegateMeter).toBeUndefined();
+  expect(session.isRunning()).toBe(false);
+});
+
+it("meters the actual tier for the planner, primary response and summary without exposing provider options", async () => {
+  const { session, agent } = build();
+  const tier = (model: string): ModelTier => ({
+    name: model,
+    model,
+    provider: "openai",
+    maxTokens: 200,
+    baseUrl: "https://example.invalid",
+  });
+  const router = new ModelRouter({ fast: tier("fast"), standard: tier("base"), reasoning: tier("deep") });
+  for (const name of ["fast", "base", "deep"]) {
+    router.registerCaller("openai", name, {
+      call: async () => ({
+        text: "response",
+        toolCalls: [],
+        stopReason: "stop",
+        usage: { inputTokens: 100, outputTokens: 10 },
+      }),
+    });
+  }
+  const real = new ContextAgent({
+    provider: "openai",
+    model: "base",
+    router,
+    tools: [],
+    historyTokenBudget: 600,
+  });
+  Object.assign(agent, { run: real.run.bind(real), requestPlan: real.requestPlan.bind(real) });
+  session.hub = new AgentHub(
+    { rates: "trace=1=3,trace:openai:fast=2=5,trace:openai:deep=8=20" },
+    "base",
+    undefined,
+    "openai",
+  );
+  const keys: string[] = [];
+  const costs: number[] = [];
+  await session.planTask("find a file", new AbortController().signal, {
+    before: (key) => keys.push(key!),
+    record: (_tokens, _est, usd) => costs.push(usd!),
+  });
+  real.loadMessages(
+    Array.from({ length: 12 }, (_, i) => ({
+      role: i % 2 ? "assistant" : "user",
+      content: "notes ".repeat(200),
+    })),
+  );
+  const open = new Set<object>();
+  const roles: string[] = [];
+  await session.prompt("refactor across all modules", {
+    task: true,
+    beforeModelCall(key, attempt) {
+      keys.push(key!);
+      expect(attempt).toEqual({ provider: "openai", model: "deep" });
+      open.add(attempt!);
+    },
+    onPrice(usd, role, attempt) {
+      expect(open.delete(attempt!)).toBe(true);
+      roles.push(role!);
+      costs.push(usd!);
+    },
+  });
+  expect(roles).toEqual(["summary", "primary"]);
+  expect(keys).toEqual(["trace:openai:fast", "trace:openai:deep", "trace:openai:deep"]);
+  expect(costs).toEqual([0.00025, 0.001, 0.001]);
+  expect(session.hub.current.cost).toBeCloseTo(0.00225);
+});
 
 function types(events: TraceEvent[]): string[] { return events.map(e => e.type); }
 
@@ -398,6 +482,33 @@ describe("TraceSession sub-agents", () => {
 });
 
 describe("TraceSession approvals", () => {
+  it("serializes isolated worker approvals and denies the remaining requests on cancel", async () => {
+    const {session,events}=build();
+    const children=[build(),build(),build()];
+    await session.coordinateWorkers(async (signal,bind)=>{
+      const answers=children.map((child,i)=>{
+        bind(child.session,"Step "+(i+1));
+        child.permissions.registerMutatingTools(["run-command"]);
+        child.permissions.setTaskActive(true);
+        return child.permissions.check({id:"c",name:"run-command",arguments:{command:"npm test"}});
+      });
+      await new Promise(resolve=>setImmediate(resolve));
+      const first=session.pendingApproval();
+      expect(first).toHaveLength(1);
+      session.approve(first[0],"allow");
+      await new Promise(resolve=>setImmediate(resolve));
+      expect(session.pendingApproval()).toHaveLength(1);
+      expect(session.interrupt()).toBe(true);
+      expect(signal.aborted).toBe(true);
+      expect((await Promise.all(answers)).map(a=>a.behavior)).toEqual(["allow","deny","deny"]);
+    });
+    const requests=events.filter(e=>e.type==="approval_request");
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({request:{onceOnly:true,title:expect.stringMatching(/^Step 1/)}});
+    expect(requests[1]).toMatchObject({request:{onceOnly:true,title:expect.stringMatching(/^Step 2/)}});
+    expect(session.pendingApproval()).toEqual([]);
+    expect(session.isRunning()).toBe(false);
+  });
   it("surfaces a pending approval and resolves it from a command", async () => {
     const permissions = new PermissionManager({ mode: "suggest" });
     permissions.registerMutatingTools(["str-replace"]);

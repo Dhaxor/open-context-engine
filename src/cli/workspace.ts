@@ -46,6 +46,10 @@ export function checkWorkspaces(program: Command, io: CliIo): void {
     // With the parents' options: `oce mcp install` takes -w from `oce mcp`.
     const { workspace } = command.optsWithGlobals();
     if (workspace === "") io.fatal("The workspace is empty. Give the path to the project, or leave -w out to use the current folder.");
+    // These actions only read a supervisor record or revoke it. A moved
+    // checkout should never prevent stopping it or removing a login entry.
+    if (command.name() === "trace" && workspace && path.isAbsolute(workspace)
+      && ["status", "stop", "disable-login"].includes(command.opts().service)) return;
     if (workspace) requireWorkspace(workspace, io);
   });
 }

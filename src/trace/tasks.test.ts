@@ -15,6 +15,69 @@ function fixture() {
   const host: TaskHost = { session: session as any, verify, review: async () => ({ revision: "rev", files: ["parser.ts"] }) };
   return { host, verify, prompt, session };
 }
+describe("scheduled work", () => {
+  it("uses no worker until due, then verifies exactly once even after a long delay", async () => {
+    vi.useFakeTimers();
+    try {
+      const q = new TaskQueue();
+      const {host, prompt, verify} = fixture();
+      verify.mockResolvedValue({revision:"rev",passed:true,stale:false,checks:[]});
+      const delay=31*86400_000;
+      const t=q.enqueue(host,{...spec,scheduledAt:Date.now()+delay,scheduledRevision:"rev"});
+      await q.settle();
+      expect(q.executing).toBe(false);
+      expect(q.list()[0].waiting).toMatch(/Scheduled/);
+      vi.setSystemTime(Date.now()+delay-60000);
+      await vi.advanceTimersByTimeAsync(59999);
+      expect(prompt).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await q.settle();
+      expect(t.stage).toBe("ready");
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {vi.useRealTimers();}
+  });
+  it("does not run preparation or model calls on a changed revision",async()=>{
+    vi.useFakeTimers();
+    try {
+      const q = new TaskQueue();
+      const {host, prompt}=fixture();
+      host.prepare=vi.fn(async()=>{});
+      const t=q.enqueue(host,{...spec,scheduledAt:Date.now()+5000,scheduledRevision:"old"});
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(t.stage).toBe("blocked");
+      expect(t.detail).toMatch(/changed since scheduling/);
+      expect(host.prepare).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+    } finally {vi.useRealTimers();}
+  });
+  it("retains a future start when paused and disarms on cancellation or shutdown",async()=>{
+    vi.useFakeTimers();
+    try {
+      const q = new TaskQueue();
+      const {host,prompt}=fixture();
+      const t=q.enqueue(host,{...spec,scheduledAt:Date.now()+5000,scheduledRevision:"rev"});
+      q.control(t.id,"pause");
+      await q.settle();
+      expect(vi.getTimerCount()).toBe(0);
+      q.control(t.id,"resume");
+      expect(vi.getTimerCount()).toBe(1);
+      q.control(t.id,"cancel");
+      expect(vi.getTimerCount()).toBe(0);
+      await q.shutdown();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(prompt).not.toHaveBeenCalled();
+    } finally {vi.useRealTimers();}
+  });
+  it("rejects invalid times and missing checkout identities",()=>{
+    const q=new TaskQueue();
+    for (const scheduledAt of [Date.now()-1, Infinity, NaN, 9e15])
+      expect(()=>q.enqueue(fixture().host,{...spec,scheduledAt,scheduledRevision:"rev"})).toThrow(/future/);
+    expect(()=>q.enqueue(fixture().host,{...spec,scheduledAt:Date.now()+10000})).toThrow(/future/);
+  });
+});
+
 describe("task worker", () => {
   it("feeds failure evidence back once, then stops for human review", async () => {
     const { host, verify, prompt } = fixture();
@@ -109,9 +172,24 @@ it("rejects unindexed, secret, binary, stale and policy-blocked saves and invali
     const { revision } = tools.document("a.ts");
     tools.changeNote("a.ts", "verified design");
     expect(tools.brief(["a.ts"])).toContain("verified design");
+    const initial = tools.decisions("a.ts");
+    const id = initial.notes[0].id;
+    tools.changeNote("a.ts","revised design",undefined,id,initial.version);
+    expect(tools.notes()).toHaveLength(1);
+    expect(tools.notes()[0].id).toBe(id);
+    expect(tools.brief(["a.ts"])).toContain("revised design");
+    expect(()=>tools.changeNote("a.ts",undefined,id,undefined,initial.version)).toThrow(/changed/);
+    expect(()=>tools.changeNote("a.ts","overwrite",undefined,id)).toThrow(/Refresh/);
+    const fresh = tools.decisions("a.ts");
     await tools.save("a.ts", revision, "after");
     expect(ctx.addFiles).toHaveBeenCalled();
-    expect(tools.brief(["a.ts"])).not.toContain("verified design");
+    expect(tools.brief(["a.ts"])).not.toContain("revised design");
+    expect(()=>tools.changeNote("a.ts","overwrite",undefined,id,fresh.version)).toThrow(/changed/);
+    const changed = tools.decisions("a.ts");
+    tools.changeNote("a.ts","reconfirmed",undefined,id,changed.version);
+    expect(tools.brief(["a.ts"])).toContain("reconfirmed");
+    tools.changeNote("a.ts",undefined,id,undefined,tools.decisions("a.ts").version);
+    expect(tools.notes()).toEqual([]);
     await expect(tools.save("a.ts", revision, "bad")).rejects.toThrow(/changed/);
     ctx.getPolicy.mockReturnValue({ agent: { edits: { enabled: false } } });
     await expect(tools.save("a.ts", tools.document("a.ts").revision, "bad")).rejects.toThrow(/disabled/);

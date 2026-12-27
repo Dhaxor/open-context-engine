@@ -1,0 +1,179 @@
+.wb-modal:has(.imports) {
+  width: min(92vw, 736px);
+}
+.imports {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--type-mid);
+  line-height: 1.5;
+}
+.imports h3,
+.imports p,
+.imports pre {
+  margin: 0;
+}
+.imports h3 {
+  font-size: var(--type-h3);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.imports :is(input[type="search"], input[type="text"]) {
+  min-width: 0;
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  background: var(--void);
+  font: inherit;
+  color: var(--ink);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--edge-hi);
+  border-radius: var(--radius-sm);
+}
+.imports label input[type="text"] {
+  margin-top: var(--s1);
+}
+.imports button,
+.imports-link,
+.imports-line,
+.imports-top,
+.imports-note,
+.imports-message,
+.wb-modal .imports .imports-message small {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.imports button,
+.imports-link {
+  cursor: pointer;
+  min-height: 40px;
+  font-weight: 500;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--s2) var(--s3);
+}
+.imports button:not(.wb-primary),
+.imports-link {
+  color: var(--ink2);
+  background: transparent;
+}
+.imports button:not(.wb-primary):enabled:hover,
+.imports-link:hover,
+.imports-message:has(input:enabled):hover {
+  background: var(--lift);
+  color: var(--ink);
+}
+.imports button.imports-delete {
+  color: var(--del);
+}
+.imports-link,
+.imports-note {
+  background: var(--void);
+  color: var(--ink2);
+  padding: var(--s3);
+  border-radius: var(--radius-md);
+}
+.imports-link svg:last-child,
+.imports-entry svg:last-child {
+  margin-left: auto;
+}
+.imports-link svg:first-child,
+.imports-note svg {
+  color: var(--prompt);
+}
+.imports-top,
+.imports-line {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.imports-line > b,
+.imports-line > div,
+.imports-line > h3 {
+  flex: 1;
+  min-width: 100px;
+}
+.imports-scroll {
+  overflow: auto;
+  min-height: 132px;
+  max-height: 48dvh;
+  background: var(--void);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--edge);
+}
+.imports-scroll > p,
+.imports-scroll pre {
+  padding: var(--s4);
+  color: var(--ink2);
+}
+.imports-scroll pre {
+  font: var(--type-body) / 1.65 var(--type-mono);
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.imports button.imports-entry,
+.imports-message {
+  align-items: flex-start;
+  gap: var(--s3);
+  width: 100%;
+  padding: var(--s3);
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  border-radius: 0;
+}
+.imports-message + .imports-message,
+.imports-entry + .imports-entry {
+  border-top: 1px solid var(--edge);
+}
+.imports-entry svg {
+  align-self: center;
+}
+.imports-message span {
+  white-space: pre-wrap;
+  min-width: 0;
+}
+.imports-message input {
+  flex: none;
+  margin: var(--s1) 0 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--prompt);
+}
+.imports-message:has(input:disabled) {
+  cursor: default;
+}
+.imports .imports-message small {
+  margin-bottom: var(--s1);
+}
+.imports-message[data-selected="true"],
+.imports-message[data-selected="true"]:has(input:enabled):hover {
+  background: var(--prompt-dim);
+}
+.imports-message[data-selected="true"] b {
+  color: var(--prompt);
+}
+.imports-foot {
+  border-top: 1px solid var(--edge);
+  padding-top: var(--s3);
+}
+@media (max-width: 540px) {
+  .imports {
+    padding: var(--s3);
+    gap: var(--s2);
+  }
+  .imports-top button,
+  .imports-foot .wb-primary {
+    width: 100%;
+  }
+  .imports-line > small {
+    width: 100%;
+  }
+  .imports-scroll {
+    min-height: 180px;
+  }
+}

@@ -5,8 +5,7 @@
 // ordinary DOM CustomEvents: in the desktop app they fire, in a browser they
 // simply never do, and Studio needs no branch for either case.
 //
-// Nothing from Node or Electron is exposed to the page — the bridge is
-// one-directional and carries only a string.
+// Expose named actions and layout preferences only. Keep ipcRenderer private.
 
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -25,5 +24,15 @@ for (const channel of CHANNELS) {
   });
 }
 
-// A flag so Studio can show desktop-only affordances if it ever needs to.
-contextBridge.exposeInMainWorld("traceDesktop", { version: 1 });
+contextBridge.exposeInMainWorld("traceDesktop", {
+  version: 1,
+  chooseCheck: value => typeof value === "string" && value.length <= 32
+    ? ipcRenderer.invoke("trace:choose-check", value)
+    : Promise.resolve(false),
+  layout: {
+    read: () => ipcRenderer.sendSync("trace:layout-read"),
+    save: raw => typeof raw === "string" && raw.length <= 8192
+      ? ipcRenderer.invoke("trace:layout-save", raw)
+      : Promise.resolve(false),
+  },
+});

@@ -56,7 +56,8 @@ function visitPyFromImport(node: TsNode, ctx: Ctx): void {
   const targetPath = resolvePythonModule(ctx.filePath, module);
   for (const child of node.namedChildren) {
     if (!child) continue;
-    if (child === moduleNode) continue;
+    // web-tree-sitter may return different wrappers for the same syntax node.
+    if (child.id === moduleNode?.id) continue;
     if (child.type === "dotted_name") {
       const name = child.text;
       // `from x import *` shows up as a `wildcard_import` node, not a dotted_name,

@@ -619,11 +619,11 @@ describe("an index that does not cover the workspace", () => {
       const call = await serve({ embedder: slow.embedder }, { watch: true });
       await slow.asked; // the file has been read
       write("src/auth.ts", "export function checkToken() {}\n");
-      await new Promise((resolve) => setTimeout(resolve, 300));
       slow.release();
-      await vi.waitFor(async () => {
-        expect(await call("find-symbol-definition", { symbol: "checkToken" })).toContain("src/auth.ts:");
-      }, { timeout: 10000, interval: 100 });
+      // Verify that the watcher processed the save before querying both names.
+      // If it fails to attach, include the server diagnostics in the failure.
+      await vi.waitFor(() => expect(said.join("")).toContain("reindexed: +1"), { timeout: 30000 });
+      expect(await call("find-symbol-definition", { symbol: "checkToken" })).toContain("src/auth.ts:");
       expect(await call("find-symbol-definition", { symbol: "validateToken" })).toContain("No definition found");
     });
 

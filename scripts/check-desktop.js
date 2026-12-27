@@ -1,9 +1,7 @@
 // Verify the desktop shell's wiring without launching Electron.
 //
-// Electron needs a display and a GPU process, so it cannot run in CI or over a
-// plain shell. What actually breaks in practice is not Electron — it is a
-// require path that drifted or an export that got renamed. This checks exactly
-// that, and it runs anywhere Node does.
+// Check require paths and exports anywhere Node runs. The separate desktop
+// CI jobs launch the packaged app with a display and exercise native behavior.
 //
 //   npm run build && node scripts/check-desktop.js
 
@@ -25,9 +23,12 @@ function load(rel) {
 const REQUIRED = {
   "dist/trace/desktop/shell": [
     "MENU_ACTION_IDS", "WindowStateStore", "attentionFor",
-    "isTrustedUrl", "menuTemplate", "parseDeepLink", "studioUrl",
+    "isTrustedUrl", "externalWebLink", "menuTemplate", "parseDeepLink", "studioUrl",
   ],
-  "dist/trace/desktop/config": ["resolveDesktopConfig"],
+  "dist/trace/desktop/launch": ["desktopLaunch"],
+  "dist/trace/desktop/layout-store": ["LayoutStore"],
+  "dist/trace/desktop/config": ["resolveDesktopConfig", "desktopProvider"],
+  "dist/trace/desktop/checks": ["createCheckChooser", "desktopChecks"],
   "dist/cli/studio-project": ["openStudioProject"],
   "dist/trace/server": ["startTraceServer"],
 };
@@ -44,6 +45,8 @@ const FILES = [
   "desktop/main.js",
   "desktop/preload.js",
   "desktop/package.json",
+  "desktop/package-lock.json",
+  "desktop/package.cjs",
   "dist/trace/studio/index.html",
   "dist/trace/studio/studio.js",
   "dist/trace/studio/studio.css",

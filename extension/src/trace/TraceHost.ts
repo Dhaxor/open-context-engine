@@ -9,7 +9,7 @@ import { SessionMemory, memoryTags, validateMemoryContent, type MemoryEntry } fr
 import { ModelRouter, defaultRoutingConfig } from "../../../src/agent/model-router";
 import type { ApprovalMode } from "../../../src/agent/permissions";
 import type { ContextAgent } from "../../../src/agent/agent";
-import { detectSandbox, type SandboxKind } from "../../../src/agent/sandbox";
+import { detectSandbox, sandboxRequested } from "../../../src/agent/sandbox";
 import { buildReviewQuery, parseUnifiedDiff } from "../../../src/agent/review";
 import type { McpToolHub } from "../../../src/agent/mcp-client";
 import type { ToolDefinition } from "../../../src/agent/types";
@@ -223,9 +223,7 @@ export class TraceHost implements vscode.Disposable {
             ...editorContext(svc.getIndexWorkspaceRoot()),
             parallel: this.parallel,
             shellEnabled: shell.enabled,
-            shellSandbox: !shell.enabled ? "off"
-                : !shell.sandbox ? "none"
-                : detectSandboxKind(svc.getIndexWorkspaceRoot()),
+            shellSandbox: shellSandboxKind(shell, active ? this.builds.get(active)?.ctx : undefined),
             mcp: this.mcpStatus,
         };
     }
@@ -640,12 +638,9 @@ export class TraceHost implements vscode.Disposable {
         // worktree is the same repository, and it goes away when they land.
         const memoryRoot = input.primary ? workspace : this.primary()?.workspace ?? workspace;
         const memory = settings.memory ? this.memoryAt(memoryRoot) : undefined;
-        // The shell is on by default, so full-auto must not mean "run anything
-        // unasked" unless the command is contained: only Seatbelt also limits
-        // writes (bubblewrap isolates the network but leaves the filesystem
-        // writable; Windows has no OS sandbox). Elsewhere it asks until the
-        // user answers "always".
-        const sandbox = shellSandboxKind(settings, workspace);
+        // Keep the existing full-auto approval exception limited to Seatbelt.
+        const sandbox = shellSandboxKind(settings.shell, ctx);
+        if (sandbox === "unavailable") warnOnce("Agent shell commands are disabled. The required shell sandbox is unavailable on this host.");
         const stack = assembleAgentStack({
             ctx,
             workspaceRoot: workspace,
@@ -661,7 +656,7 @@ export class TraceHost implements vscode.Disposable {
             mode: this.currentMode() ?? settings.mode,
             ...(settings.shell && sandbox !== "seatbelt" ? { alwaysAsk: ["run-command"] } : {}),
             includeEdits: settings.includeEdits,
-            shell: settings.shell,
+            shell: sandbox === "unavailable" ? false : settings.shell,
             webSearch: settings.webSearch ? { enabled: true, apiKey: settings.webSearchKey } : false,
             retrieveOptions: () => svc.getIdeRetrieveOptionsForCurrentContext(),
             plan: true,
@@ -840,16 +835,11 @@ export class TraceHost implements vscode.Disposable {
     }
 }
 
-/** What the shell would run under: "off" (no shell tool), or the OS sandbox
- *  kind — "none" when sandboxing is turned off or the platform has none. */
-function shellSandboxKind(settings: AgentSettings, workspace: string): SandboxKind | "off" {
-    if (!settings.shell) return "off";
-    if (!settings.shell.sandbox) return "none";
-    return detectSandboxKind(workspace);
-}
-
-function detectSandboxKind(workspace: string): SandboxKind {
-    try { return detectSandbox(workspace || process.cwd()).kind; } catch { return "none"; }
+function shellSandboxKind(shell: ReturnType<typeof shellSettings> | false, ctx?: OpenContext): HostState["shellSandbox"] {
+    if (!shell || !shell.enabled) return "off";
+    if (!sandboxRequested(shell) && !ctx?.getPolicy()?.agent?.shell?.sandbox) return "none";
+    const kind = detectSandbox();
+    return kind === "none" ? "unavailable" : kind;
 }
 
 function memoryKind(kind: string): MemoryKind {

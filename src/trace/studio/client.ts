@@ -113,18 +113,20 @@ export class TraceClient implements TraceTransport {
     const res = await fetch(this.withSession("/api/sessions"), {
       headers: { Authorization: `Bearer ${this.token}` },
     });
-    return res.ok ? res.json() : { sessions: [], parallel: false };
+    if (!res.ok) throw Error("Cannot refresh sessions.");
+    return res.json();
   }
 
-  workspace(action: string, fields: Record<string, unknown> = {}) {
-    return this.post("/api/workspace", { ...fields, action });
+  workspace(action: string, fields: Record<string, unknown> = {}, signal?:AbortSignal) {
+    return this.post("/api/workspace", { ...fields, action }, !signal, signal);
   }
-  task(control: string, id: string, fields: Record<string, unknown> = {}) {
-    return this.post("/api/sessions", { ...fields, action: "task", control, id });
+  task(control: string, id: string, fields: Record<string, unknown> = {}, notify = true) {
+    // Keep review errors in the confirmation dialog for a retry.
+    return this.post("/api/sessions", { ...fields, action: "task", control, id }, notify && control !== "rollback" && control !== "resolve-conflict");
   }
-  switchProject(index: number) {
+  switchProject(index: number,session:string|null=null) {
     this.project = index;
-    this.sessionId = null;
+    this.sessionId = session;
     this.cursor = 0;
     this.handlers.onReset?.();
     this.connect(0);
@@ -133,21 +135,21 @@ export class TraceClient implements TraceTransport {
   reviewSession(id: string) { return this.post("/api/sessions", { action: "review", id }); }
   revertHunk(id:string,revision:string,index:number){return this.post("/api/sessions",{action:"hunk",id,revision,index});}
   verifySession(id: string, revision: string) { return this.post("/api/sessions", { action: "verify", id, revision }); }
-  landSession(id: string, revision?: string) { return this.post("/api/sessions", { action: "land", id, revision }); }
+  landSession(id: string, revision?: string) { return this.post("/api/sessions", { action: "land", id, revision }, false); }
   closeSession(id: string, discardChanges = false) {
     return this.post("/api/sessions", { action: "close", id, discardChanges });
   }
 
-  private async post(route: string, body: unknown): Promise<any> {
+  private async post(route: string, body: unknown, notify = true, signal?:AbortSignal): Promise<any> {
     const res = await fetch(this.withSession(route), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.token}` },
-      body: JSON.stringify(body ?? {}),
+      body: JSON.stringify(body ?? {}), signal,
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
       const message = payload?.error ?? `Request failed (${res.status})`;
-      this.handlers.onError?.(message);
+      if (notify) this.handlers.onError?.(message);
       throw new Error(message);
     }
     return payload;

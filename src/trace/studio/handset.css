@@ -1,0 +1,188 @@
+.handset {
+  max-width: 560px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--s4) var(--s4) max(env(safe-area-inset-bottom), var(--s6));
+  gap: var(--s5);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-mid);
+}
+.handset :is(h1, h2, p, pre, ol) {
+  margin: 0;
+}
+.handset header {
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: var(--s4);
+}
+.handset header b {
+  font-size: var(--type-h2);
+}
+.handset :is(header svg, .hand-live, .hand-heading > svg, output) {
+  color: var(--prompt);
+}
+.handset :is(section, form, label) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+}
+.handset form,
+.hand-heading:has(output) {
+  padding-top: var(--s6);
+  gap: var(--s4);
+}
+.handset :is(button, b, .hand-live, .hand-row, .hand-inline) {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.handset svg {
+  flex: none;
+  vertical-align: middle;
+}
+.handset h1 {
+  font-size: var(--type-display);
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+}
+.handset h2 {
+  font-size: var(--type-h3);
+}
+.handset :is(small, p) {
+  color: var(--ink2);
+}
+.handset small,
+.hand-live {
+  font-size: var(--type-small);
+}
+.handset :is(button, input) {
+  background: var(--panel);
+  border: 1px solid var(--edge-hi);
+  border-radius: var(--radius-sm);
+  min-height: 48px;
+  padding: var(--s2) var(--s3);
+  min-width: 0;
+}
+.handset input {
+  font-size: var(--type-h3);
+}
+.handset button {
+  cursor: pointer;
+  justify-content: center;
+  font-weight: 500;
+}
+.handset button:enabled:hover {
+  background: var(--lift);
+}
+.handset button:active {
+  transform: scale(0.97);
+}
+.handset .hand-primary {
+  background: var(--prompt);
+  color: var(--void);
+  font-weight: 600;
+  border-color: transparent;
+}
+.handset .hand-primary:enabled:hover {
+  background: var(--ink);
+}
+.handset button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.hand-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.handset .hand-heading {
+  gap: var(--s2);
+}
+.handset output {
+  font-size: var(--type-display);
+  letter-spacing: 0.1em;
+  font-weight: 500;
+  padding: var(--s5);
+  text-align: center;
+  border-block: 1px solid var(--edge);
+}
+.handset .hand-stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-block: 1px solid var(--edge);
+  padding-block: var(--s4);
+}
+.hand-stats b {
+  font-size: var(--type-h2);
+  font-weight: 500;
+}
+.hand-proposal,
+.hand-message,
+.hand-inline {
+  background: var(--panel);
+  border-radius: var(--radius-md);
+  padding: var(--s3);
+}
+.handset .hand-proposal {
+  gap: var(--s3);
+}
+.hand-proposal code,
+.hand-proposal pre {
+  font: var(--type-body) / 1.55 var(--type-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.hand-proposal code {
+  color: var(--prompt);
+}
+.hand-patch {
+  background: var(--void);
+  border-radius: var(--radius-sm);
+}
+.hand-patch > div {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3);
+}
+.hand-patch > div + div {
+  border-top: 1px solid var(--edge);
+}
+.hand-patch > div:first-child small {
+  color: var(--del);
+}
+.hand-patch > div:last-child small {
+  color: var(--ok);
+}
+.hand-decisions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.handset .hand-answer {
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.handset ol {
+  list-style: none;
+  padding: 0;
+}
+.handset li {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 32px;
+  color: var(--ink2);
+}
+.handset li::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--edge-hi);
+  border-radius: 50%;
+}
+.handset li:first-child {
+  color: var(--ink);
+}
+.handset li:first-child::before {
+  background: var(--prompt);
+}

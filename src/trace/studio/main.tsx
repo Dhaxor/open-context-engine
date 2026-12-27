@@ -9,6 +9,8 @@ import "./styles.css";
 import "./workbench.css";
 import "@xterm/xterm/css/xterm.css";
 import "./desk.css";
+import "./focus.css";
+import "./peer.css";
 
 const root = document.getElementById("root");
 if (root) mount(root);

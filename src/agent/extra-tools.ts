@@ -1,18 +1,21 @@
-import { spawn } from "child_process";
+import { executeCommand } from "./command-runner";
 import { resolveWorkspacePath } from "../core/utils";
 import { ToolDefinition } from "./types";
-import { detectSandbox, runSandboxed, sandboxRequested } from "./sandbox";
+import { runSandboxed, sandboxRequested } from "./sandbox";
 
 export interface ShellToolOptions {
   workspaceRoot: string;
   enabled?: boolean;
   allowlist?: string[];
   timeoutMs?: number;
+  /** Hard limit from policy, including when the tool caller overrides timeout_ms. */
+  maxTimeoutMs?: number;
   maxOutputChars?: number;
   onExit?: (code: number | null) => void;
+  /** Setup and verification must not leave background workers behind. */
+  finiteCheck?: boolean;
   /** Execute under an OS sandbox: network denied, writes limited to the
-   *  workspace + temp dirs. macOS Seatbelt / Linux bubblewrap; Windows has
-   *  no OS sandbox (scrubbed env + allowlist still apply). Default: off. */
+   *  workspace + temp dirs. Required sandbox unavailable means no execution. */
   sandbox?: boolean;
 }
 
@@ -47,7 +50,8 @@ export function shellTool(opts: ShellToolOptions): ToolDefinition {
       },
       required: ["command"],
     },
-    handler: async (args) => {
+    handler: async (args, signal) => {
+      signal?.throwIfAborted();
       if (!enabled) return "Shell execution is disabled. Enable openContext.agent.shell.enabled to use this tool.";
       const cmd = String(args.command ?? "").trim();
       if (!cmd) return "No command given.";
@@ -66,12 +70,11 @@ export function shellTool(opts: ShellToolOptions): ToolDefinition {
       } catch {
         return `Error: cwd '${args.cwd}' is outside the workspace.`;
       }
-      const to = clamp(Number(args.timeout_ms ?? timeoutMs), 1000, 300_000);
-      if (sandboxRequested(opts) || (opts as { sandboxForce?: boolean }).sandboxForce === true) {
-        const profile = detectSandbox(cwd);
-        return runSandboxed(profile, opts.workspaceRoot, cmd, cwd, to, scrubbedEnv(), undefined, opts.onExit);
-      }
-      return runShell(cmd, cwd, to, maxOutput, opts.onExit);
+      const limit = opts.maxTimeoutMs ?? 300_000;
+      if (!Number.isFinite(limit) || limit < 1) return "Command blocked by timeout policy.";
+      const to = Math.min(limit, clamp(Number(args.timeout_ms ?? timeoutMs), 1000, 300_000));
+      const input = { command: cmd, cwd, timeoutMs: to, maxOutput, signal, onExit: opts.onExit, finiteCheck: opts.finiteCheck, env: scrubbedEnv() };
+      return sandboxRequested(opts) ? runSandboxed(input, opts.workspaceRoot) : executeCommand(input);
     },
   };
 }
@@ -120,37 +123,6 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
   return out;
 }
 
-async function runShell(cmd: string, cwd: string, timeoutMs: number, maxOutput: number, onExit?: ShellToolOptions["onExit"]): Promise<string> {
-  return new Promise((resolve) => {
-    // Scrubbed env: the agent's own API keys (and any other secrets in the
-    // parent env) must not be readable by arbitrary model-chosen commands.
-    const child = spawn(cmd, { shell: true, cwd, stdio: ["ignore", "pipe", "pipe"], env: scrubbedEnv() });
-    let out = "";
-    let err = "";
-    let killed = false;
-    const append = (buf: string, acc: "out" | "err") => {
-      const cap = maxOutput;
-      if (acc === "out") out = (out + buf).slice(0, cap * 2);
-      else err = (err + buf).slice(0, cap * 2);
-    };
-    child.stdout.on("data", (b) => append(b.toString("utf8"), "out"));
-    child.stderr.on("data", (b) => append(b.toString("utf8"), "err"));
-    const timer = setTimeout(() => { killed = true; try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      onExit?.(killed ? null : code);
-      const parts: string[] = [];
-      parts.push(`$ ${cmd}`);
-      parts.push(`cwd: ${cwd}`);
-      parts.push(`exit: ${killed ? `killed (timeout ${timeoutMs}ms)` : code}`);
-      if (out) parts.push(`--- stdout ---\n${truncate(out, maxOutput)}`);
-      if (err) parts.push(`--- stderr ---\n${truncate(err, maxOutput)}`);
-      if (!out && !err) parts.push("(no output)");
-      resolve(parts.join("\n"));
-    });
-    child.on("error", (e) => { clearTimeout(timer); resolve(`Command failed to start: ${e.message}`); });
-  });
-}
 
 async function tavilySearch(query: string, max: number, key: string): Promise<string> {
   try {
@@ -179,4 +151,3 @@ async function tavilySearch(query: string, max: number, key: string): Promise<st
 }
 
 function clamp(n: number, lo: number, hi: number): number { return Math.min(hi, Math.max(lo, isFinite(n) ? n : lo)); }
-function truncate(s: string, n: number): string { return s.length > n ? s.slice(0, n) + `\n… (truncated, ${s.length - n} chars dropped)` : s; }

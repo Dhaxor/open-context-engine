@@ -14,6 +14,13 @@ import { defaultStorePath } from "../../core/context";
 import { readStoreIdentity } from "../../core/sqlite-store";
 import { loadFileConfig } from "../../cli/config-file";
 
+/** Defer to the normal resolver when a provider or OpenAI key is configured.
+ * Otherwise the desktop can open locally before a model has been installed. */
+export function desktopProvider(workspace: string, env: NodeJS.ProcessEnv = process.env): "ollama" | undefined {
+  const { config } = loadFileConfig(workspace, { env });
+  return config.llm?.provider || env.OPENAI_API_KEY?.trim() ? undefined : "ollama";
+}
+
 export interface DesktopConfigOptions {
   workspace?: string;
   /** Overrides, for tests and for a future settings pane. */

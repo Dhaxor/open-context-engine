@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { isKeyishPath, resolveWorkspacePath } from "../core/utils";
-import { FsEditApplier } from "./edit-tools";
+import { editTools, FsEditApplier } from "./edit-tools";
 import { shellTool, scrubbedEnv } from "./extra-tools";
 import { OpenContext } from "../core/context";
 import { EmbeddingProvider } from "../core/embedder";
@@ -105,6 +105,31 @@ describe("OpenContext.readFile containment", () => {
 });
 
 describe("FsEditApplier containment", () => {
+  it("refuses credential paths in every edit tool, including range inspection", async () => {
+    const applier = new FsEditApplier(ws);
+    const tools = editTools({ context: {} as OpenContext, applier });
+    for (const t of tools) {
+      const args = {path:"src/.ENV.local",old_str:"a",new_str:"b",contents:"x"};
+      expect(t.validate?.(args)).toMatch(/credential-like/i);
+      const output = await t.handler(args);
+      expect(t.failed?.(output)).toBe(true);
+      expect(output).toMatch(/credential-like/i);
+    }
+    const range = tools.find(t => t.name === "view-range")!;
+    expect(range.failed?.(await range.handler({path:"missing.txt"}))).toBe(true);
+    expect(range.failed?.(await range.handler({path:"inside.txt"}))).toBe(false);
+  });
+  it("checks the destination of links and rejects a dangling write", async () => {
+    const applier = new FsEditApplier(ws);
+    const destination = path.join(ws, ".env");
+    await fs.promises.symlink(destination, path.join(ws, "alias.txt"), "file");
+    await expect(applier.writeFile("alias.txt", "changed")).rejects.toThrow();
+    expect(fs.existsSync(destination)).toBe(false);
+    await fs.promises.writeFile(destination,"private fixture");
+    await expect(applier.readFile("alias.txt")).rejects.toThrow(/credential-like/i);
+    await expect(applier.writeFile("alias.txt","changed")).rejects.toThrow(/credential-like/i);
+    expect(fs.readFileSync(destination,"utf8")).toBe("private fixture");
+  });
   it("cannot read or write outside the workspace", async () => {
     const applier = new FsEditApplier(ws);
     await expect(applier.readFile("../somewhere.txt")).rejects.toThrow(/outside workspace/);

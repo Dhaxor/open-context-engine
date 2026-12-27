@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import * as http from "http";
 import type { AddressInfo } from "net";
-import * as os from "os";
+import { temporaryWorkspace } from "../../test/temp-workspace";
 import * as path from "path";
 import { OpenContext } from "../../../src/core/context";
 import { __setTransformersLoaderForTests } from "../../../src/core/embedder";
@@ -89,7 +89,7 @@ describe("openIndex", () => {
   const embedder = () => ({ embed: vi.fn(async (texts: string[]) => texts.map(t => Array.from({ length: 8 }, (_, i) => (t.length % (i + 2)) + 1))), getDimension: () => 8, getModel: () => "voyage-code-3" });
 
   it("searches a keyword index next to a semantic one it can't use, and leaves that one intact", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-open-"));
+    const root = temporaryWorkspace("open");
     fs.writeFileSync(path.join(root, "billing.ts"), "export function chargeInvoice(customer: string) {\n  return customer;\n}\n");
 
     const semantic = await OpenContext.create(config(root, { embedder: embedder() }));
@@ -115,7 +115,7 @@ describe("openIndex", () => {
   it("finds the settings that open a kept index as it is", async () => {
     /** A folder indexed with these settings, then opened by a window without a key. */
     const keptAfter = async (provider: string, modelKey: string, unstamp = false) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-open-"));
+      const root = temporaryWorkspace("open");
       fs.writeFileSync(path.join(root, "a.ts"), "export const a = 1;\n");
       const embedding = embeddingConfigFor(provider, modelKey);
       const ctx = await OpenContext.create(config(root, { embedding, embedder: { embed: async (texts) => texts.map(() => Array(embedding.dimension).fill(0.1)), getDimension: () => embedding.dimension, getModel: () => embedding.model } }));
@@ -134,7 +134,7 @@ describe("openIndex", () => {
   }, 60_000);
 
   it("uses the folder's own index when there is nothing to protect", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-open-"));
+    const root = temporaryWorkspace("open");
     const { ctx, kept } = await openIndex(config(root, { keywordOnly: "fallback" }));
     expect(kept).toBeUndefined();
     expect(ctx.getStorePath()).toBe(path.join(root, ".open-context"));

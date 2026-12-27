@@ -10,18 +10,22 @@ import type { DocumentView } from "../intelligence";
 
 Object.assign(self, { MonacoEnvironment: { getWorker: () => new Worker("/editor.worker.js") } });
 
-export function open(el: HTMLElement, file: DocumentView, line: number, save: () => void) {
+export function open(el: HTMLElement, file: DocumentView, line: number, save: () => void, column = 1) {
   const languages: Record<string,string> = { ts: "typescript", tsx: "typescript", js: "javascript",
     jsx: "javascript", mjs: "javascript", md: "markdown", py: "python", css: "css", html: "html" };
   const source = editor.create(el, {
     value: file.text, language: languages[file.path.split(".").pop()!] || "plaintext",
-    automaticLayout: true, theme: "vs-dark", minimap: { enabled: false }, fontSize: 13,
+    // Monaco's delayed word highlighter rejects an unhandled promise if a
+    // file is closed immediately after focus. Explicit Find stays enabled.
+    occurrencesHighlight: "off",
+    automaticLayout: true, theme: document.documentElement.dataset.scheme==="light"?"vs":"vs-dark", minimap: { enabled: false }, fontSize: 13,
     fontFamily: "IBM Plex Mono, monospace", readOnly: !file.editable, scrollBeyondLastLine: false,
     accessibilitySupport: "auto", ariaLabel: file.path, fixedOverflowWidgets: true,
   });
   source.addCommand(KeyMod.CtrlCmd | KeyCode.KeyS, save);
-  source.setPosition({ lineNumber: line || 1, column: 1 });
-  source.revealLineInCenter(line || 1);
+  const position = { lineNumber: line || 1, column };
+  source.setPosition(position);
+  source.revealPositionInCenter(position);
   source.focus();
   return { text: () => source.getModel()!.getValue(undefined, true), dispose: () => source.dispose() };
 }

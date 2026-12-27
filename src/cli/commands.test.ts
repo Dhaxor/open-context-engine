@@ -150,6 +150,8 @@ describe("oce agent when the provider has no such model", () => {
   const paths: string[] = [];
 
   beforeEach(async () => {
+    // Always use the fixture unless a case explicitly tests the environment override.
+    vi.stubEnv("OLLAMA_BASE_URL", undefined);
     paths.length = 0;
     server = http.createServer((req, res) => {
       paths.push(req.url ?? "");
@@ -159,7 +161,10 @@ describe("oce agent when the provider has no such model", () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   });
-  afterEach(() => new Promise(resolve => server.close(resolve)));
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
 
   const ask = (llm: object, ...flags: string[]) => {
     fs.mkdirSync(path.join(dir, ".open-context"), { recursive: true });

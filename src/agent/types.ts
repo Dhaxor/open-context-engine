@@ -11,6 +11,12 @@ export interface ToolDefinition {
    *  strictly in call order; read-only tools from one assistant turn run
    *  concurrently. Default: false (read-only). */
   mutates?: boolean;
+  /** Validate before requesting approval. Handlers must also check rewritten arguments. */
+  validate?: (args: unknown) => string | undefined;
+  /** Distinguish a tool's own error protocol from the contents of a file. */
+  failed?: (result: string) => boolean;
+  /** Only local, side-effect-free workspace inspection tools opt in. */
+  inspection?: boolean;
 }
 
 export interface ToolCall {
@@ -45,6 +51,7 @@ export interface RunStats {
   toolCalls: number;
   /** Tool invocations that returned an error. */
   toolErrors: number;
+  inspectionOnly?: boolean;
   usage: TokenUsage;
   durationMs: number;
 }
@@ -82,10 +89,20 @@ export interface EditProposal {
   replacedOccurrences?: number;
 }
 
+/** A fresh object identifies each attempt. Never pass a provider config to observers. */
+export type ModelAttempt = Readonly<{ provider: LLMProvider; model: string }>;
+
 export interface AgentRunOptions {
+  /** A concrete implementation turn rather than an ordinary chat message. */
+  implementation?: boolean;
+  /** Transient input on the first model request. Never part of saved messages. */
+  references?:import("./references").ReferenceFile[];
   /** Session-scoped adapter, decided before the turn starts. */
   caller?: import("./providers").LLMCaller;
-  onModelResponse?: (usage: TokenUsage | undefined, estimate: number) => void;
+  /** Runs synchronously after approvals and validation, just before the handler. */
+  beforeToolDispatch?: (name: string) => void;
+  beforeModelCall?: (attempt?: ModelAttempt) => void;
+  onModelResponse?: (usage: TokenUsage | undefined, estimate: number, source?: "summary", attempt?: ModelAttempt) => void;
   onStream?: (event: StreamEvent) => void;
   signal?: AbortSignal;
   /** Fired once per turn when remembered context was injected into the system

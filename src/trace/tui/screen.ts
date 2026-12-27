@@ -23,10 +23,10 @@ export interface ScreenIo {
   in?: NodeJS.ReadStream;
 }
 
-// Written with  rather than a literal escape byte: raw control characters
+// Written with \x1b rather than a literal escape byte: raw control characters
 // in source are invisible in diffs and easy to lose to a stray edit, and losing
 // one here silently disables the alternate buffer or arrow keys.
-const ESC = "";
+const ESC = "\x1b";
 const CSI = `${ESC}[`;
 
 const ALT_ON = `${CSI}?1049h`;

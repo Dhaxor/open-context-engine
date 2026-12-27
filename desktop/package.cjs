@@ -1,0 +1,188 @@
+// Keep the CLI's native driver intact. This build owns only a fresh temporary
+// runtime tree and desktop/release, never the checkout's node_modules.
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const root = path.resolve(__dirname, "..");
+const product = require("../package.json");
+const version = require("./package.json").devDependencies.electron;
+const output = path.join(__dirname, "release");
+
+function run(binary, args, cwd, env = process.env) {
+  const result = spawnSync(binary, args, { cwd, env, stdio: "inherit", windowsHide: true });
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    throw Error(path.basename(binary) + " failed (" + (result.signal || result.status) + ")");
+}
+
+function stage(dir) {
+  if (!process.env.npm_execpath)
+    throw Error("Run with npm --prefix desktop run pack, dist, test:pack or start.");
+  for (const name of [
+    "dist/cli/studio-project.js",
+    "dist/trace/studio/index.html",
+    "dist/trace/desktop/shell.js",
+  ]) {
+    if (!fs.existsSync(path.join(root, name))) throw Error("Run npm run build in the repository root first.");
+  }
+  for (const name of ["package.json", "package-lock.json", "LICENSE"])
+    fs.copyFileSync(path.join(root, name), path.join(dir, name));
+  // Optional platform packages include sqlite-vec. Run only the selected
+  // native install below. Never execute the root prepare in this directory.
+  run(
+    process.execPath,
+    [
+      process.env.npm_execpath,
+      "ci",
+      "--prefix",
+      dir,
+      "--omit=dev",
+      "--include=optional",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+    ],
+    dir,
+  );
+  const modules = path.join(dir, "node_modules");
+  const sqlite = path.join(modules, "better-sqlite3");
+  run(
+    process.execPath,
+    [path.join(modules, "prebuild-install", "bin.js"), "--runtime=electron", "--target=" + version],
+    sqlite,
+  );
+  fs.cpSync(path.join(root, "dist"), path.join(dir, "dist"), {
+    recursive: true,
+    filter: (f) => !fs.lstatSync(f).isSymbolicLink() && !/(\.test\.js|\.d\.ts|\.map)$/.test(f),
+  });
+  fs.mkdirSync(path.join(dir, "desktop"));
+  for (const name of ["main.js", "preload.js"])
+    fs.copyFileSync(path.join(__dirname, name), path.join(dir, "desktop", name));
+  const {
+    author,
+    license,
+    description,
+    homepage,
+    version: release,
+    dependencies,
+    optionalDependencies,
+  } = product;
+  const meta = {
+    name: "trace-desktop",
+    productName: "Trace",
+    version: release,
+    private: true,
+    main: "desktop/main.js",
+    description,
+    author,
+    license,
+    homepage,
+    dependencies,
+    optionalDependencies,
+  };
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(meta, null, 2) + "\n");
+  fs.unlinkSync(path.join(dir, "package-lock.json"));
+  const electron = require("electron");
+  run(
+    electron,
+    [
+      "-e",
+      [
+        'const db=new (require("better-sqlite3"))(":memory:");',
+        'require("sqlite-vec").load(db);',
+        'db.prepare("SELECT vec_version()").get();',
+        'db.exec("CREATE VIRTUAL TABLE search USING fts5(content)");db.close();',
+        'console.log("Staged SQLite, FTS5 and sqlite-vec verified in Electron",process.versions.electron);',
+      ].join(""),
+    ],
+    dir,
+    { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  );
+  return electron;
+}
+
+async function main([mode, ...args]) {
+  if (!["start", "dist", "pack", "test"].includes(mode)) throw Error("Unknown desktop build mode.");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-runtime-"));
+  try {
+    const electron = stage(dir);
+    if (mode === "start") {
+      const cwd = process.env.INIT_CWD || root;
+      // A source launch owns a temporary Electron runtime. Keep it alive
+      // while the workspace menu hands off to a new process.
+      const handoff = path.join(dir, "next-workspace.json");
+      for (;;) {
+        run(electron, [dir, ...args], cwd, { ...process.env, TRACE_SOURCE_RUNTIME: dir });
+        if (!fs.existsSync(handoff)) return;
+        const next = JSON.parse(fs.readFileSync(handoff, "utf8"));
+        fs.unlinkSync(handoff);
+        if (typeof next !== "string" || !path.isAbsolute(next)) throw Error("Invalid workspace handoff");
+        args = ["--workspace", next];
+      }
+    }
+    const { build, Platform } = require("electron-builder");
+    const platform = Platform.current();
+    let appOutDir;
+    const artifacts = await build({
+      projectDir: dir,
+      targets:
+        mode === "dist" || (mode === "test" && args.includes("--dist"))
+          ? platform.createTarget()
+          : platform.createTarget("dir"),
+      publish: "never",
+      config: {
+        afterPack: async (context) => {
+          appOutDir = context.appOutDir;
+        },
+        appId: "com.opencontextengine.trace",
+        productName: "Trace",
+        directories: { output },
+        electronVersion: version,
+        electronDist: path.join(__dirname, "node_modules", "electron", "dist"),
+        npmRebuild: false,
+        icon: path.join(root, "web", "logo.png"),
+        files: [
+          "desktop/**",
+          "dist/**",
+          "LICENSE",
+          "!node_modules/better-sqlite3/{src,deps}/**",
+          "!node_modules/better-sqlite3/binding.gyp",
+          "!node_modules/**/*.map",
+        ],
+        asarUnpack: ["node_modules/better-sqlite3/build/Release/*.node", "node_modules/sqlite-vec-*/**/*"],
+        protocols: [{ name: "Trace", schemes: ["trace"] }],
+        win: { target: ["nsis", "zip"] },
+        mac: { category: "public.app-category.developer-tools", target: ["dmg", "zip"] },
+        linux: {
+          category: "Development",
+          target: ["AppImage", "deb"],
+          // The npm author has no email. Debian requires a maintainer contact.
+          maintainer: "Open Context Engine <hello@opencontextengine.com>",
+        },
+      },
+    });
+    console.log("Trace", product.version, "built in", output);
+    for (const file of artifacts) console.log(path.basename(file));
+    if (mode === "test") {
+      const binary =
+        process.platform === "win32"
+          ? "Trace.exe"
+          : process.platform === "darwin"
+            ? "Trace.app/Contents/MacOS/Trace"
+            : "trace-desktop";
+      run(process.execPath, [path.join(root, "scripts/check-electron.cjs")], root, {
+        ...process.env,
+        NODE_PATH: path.join(__dirname, "node_modules"),
+        TRACE_PACKAGED_BIN: path.join(appOutDir, binary),
+      });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+  }
+}
+
+main(process.argv.slice(2)).catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

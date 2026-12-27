@@ -93,12 +93,40 @@ async function writeShell() {
   );
 }
 
+// Self-contained views have no Studio transport. The offline viewer
+// cannot connect anywhere. Each companion only needs its own origin.
+async function buildStandalone(name,file,title){
+  const online=name!=="reviewer";
+  const config={...options,entryPoints:["src/trace/studio/"+name+".tsx"],outfile:path.join(outdir,name+".js"),
+    write:false,sourcemap:false,minify:true,plugins:[{name,setup(build){
+      build.onEnd(async result=>{
+        if(result.errors.length)return;
+        const get=ext=>result.outputFiles.find(file=>file.path.endsWith(ext)).text;
+        const js=get(".js");
+        if(/<\/script/i.test(js))throw Error("Cannot inline standalone review script");
+        const hash=crypto.createHash("sha256").update(js).digest("base64");
+        fs.writeFileSync(path.join(outdir,file),`<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${online?"connect-src 'self'; ":""}script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trace · ${title}</title><style>${await renderTokens()}\n${get(".css")}</style></head>
+<body><div id="root"></div><script>${js}</script></body></html>`);
+      });
+    }}]};
+  if(watch)await (await esbuild.context(config)).watch();
+  else await esbuild.build(config);
+}
+
 async function run() {
   fs.mkdirSync(outdir, { recursive: true });
   const bundled = ["@fontsource/ibm-plex-sans", "@fontsource/ibm-plex-mono", "lucide-react", "monaco-editor"];
   const notices = bundled.map(name => name + "\n\n" +
     fs.readFileSync(path.join(__dirname, "node_modules", name, "LICENSE"), "utf8"));
+  notices.push("qrcode-generator\n"+fs.readFileSync(path.join(__dirname,"LICENSE"),"utf8").replace(/^Copyright .*$/m,"Copyright (c) 2009 Kazuhiko Arase"));
   fs.writeFileSync(path.join(outdir, "THIRD-PARTY.txt"), notices.join("\n\n"));
+  await buildStandalone("reviewer","review.html","Peer review");
+  await buildStandalone("handset","phone.html","Phone access");
+  await buildStandalone("guest","live.html","Live review");
   // Keep the source editor off the initial conversation path.
   for (const [name, entry] of Object.entries({
     editor: "src/trace/studio/editor.ts",

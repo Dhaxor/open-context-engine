@@ -1,0 +1,68 @@
+.wb-modal:has(.peer-panel) {
+  width: min(92vw, 800px);
+  font-variant-numeric: tabular-nums;
+}
+.peer-panel {
+  padding: var(--s4);
+  overflow-y: auto;
+  line-height: 1.55;
+}
+.peer-panel [aria-pressed="true"] {
+  background: var(--prompt-dim);
+  color: var(--prompt);
+  border-color: transparent;
+}
+.peer-panel .peer-filter svg,
+.peer-replies svg {
+  color: var(--prompt);
+}
+.peer-panel .mono {
+  font-size: var(--type-small);
+}
+.peer-filter small {
+  flex: 1;
+}
+.peer-opinion {
+  white-space: pre-wrap;
+  padding-block: var(--s2);
+}
+.peer-actions,
+.peer-error,
+.peer-replies {
+  border-top: 1px solid var(--edge);
+  padding: var(--s3) var(--s4);
+  flex: none;
+}
+.peer-actions :is(.btn, .wb-primary) {
+  min-height: 40px;
+  text-decoration: none;
+}
+.peer-replies {
+  padding: var(--s3) 0 0;
+  gap: var(--s2);
+}
+.peer-panel summary {
+  min-height: 40px;
+  line-height: 40px;
+  cursor: pointer;
+  color: var(--ink2);
+}
+.peer-panel summary:hover {
+  color: var(--prompt);
+}
+.peer-error {
+  color: var(--warn);
+  max-height: 16dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .peer-panel,
+  .peer-actions {
+    padding: var(--s3);
+  }
+  .peer-actions > * {
+    flex: auto;
+    justify-content: center;
+  }
+}

@@ -1,158 +1,160 @@
-/**
- * OS-sandboxed execution for the agent's shell tool.
- *
- * When enabled, `run-command` executes under an OS sandbox that denies
- * network access and restricts writes to the workspace (plus the temp
- * directories Node and commands legitimately need):
- *
- *  - macOS:  Sandbox-exec (Seatbelt) with a generated SBPL profile.
- *  - Linux:  bubblewrap (bwrap) network namespace isolation when installed.
- *  - Windows: no OS sandbox — the existing controls (scrubbed env, command
- *    allowlist, policy) still apply; documented limitation.
- *
- * Opt-in via `shell.sandbox: true`, the OCE_SANDBOX env var, or a policy
- * lock — defaulting it on would break legitimate flows like package
- * installs that need the network.
- */
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
-import { spawn } from "child_process";
+/** Shell sandboxing is opt-in. A requested sandbox must start or the
+ * command fails. Never retry a sandbox failure in the host shell. */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { executeCommand, type ShellLaunch } from "./command-runner";
 
 export type SandboxKind = "seatbelt" | "bwrap" | "none";
-
-export interface SandboxProfile {
-  kind: SandboxKind;
-  /** Executable to prefix the command with. */
-  file: string;
-  /** Fixed args between the executable and the wrapped command. */
-  args: string[];
-  /** Human-readable description of what the sandbox restricts. */
-  description: string;
-}
-
 export const SANDBOX_ENV = "OCE_SANDBOX";
-
-export function sandboxRequested(opts: { sandbox?: boolean } | undefined): boolean {
-  if (opts?.sandbox) return true;
-  try { return process.env[SANDBOX_ENV] === "1" || process.env[SANDBOX_ENV] === "true"; } catch { return false; }
+export function sandboxRequested(opts?: { sandbox?: boolean }) {
+  return !!opts?.sandbox || process.env[SANDBOX_ENV] === "1" || process.env[SANDBOX_ENV] === "true";
 }
 
-/** Detect what sandboxing this platform can offer. Cheap and cached per call —
- *  no side effects. */
-export function detectSandbox(workspaceRoot: string): SandboxProfile {
-  if (process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec")) {
-    return {
-      kind: "seatbelt",
-      file: "/usr/bin/sandbox-exec",
-      args: ["-f", seatbeltProfilePath(workspaceRoot)],
-      description: "Seatbelt: network denied; writes limited to the workspace and system temp dirs",
-    };
-  }
-  if (process.platform === "linux" && commandOnPath("bwrap")) {
-    return {
-      kind: "bwrap",
-      file: "bwrap",
-      args: ["--unshare-net", "--dev-bind", "/", "/", "--bind", workspaceRoot, workspaceRoot],
-      description: "bubblewrap: network namespace isolated; filesystem visible as-is (documented limitation)",
-    };
-  }
-  return { kind: "none", file: "", args: [], description: "no OS sandbox on this platform" };
-}
-
-function commandOnPath(cmd: string): boolean {
-  const dirs = (process.env.PATH ?? "").split(path.delimiter);
-  const exts = process.platform === "win32" ? ["", ".exe"] : [""];
-  for (const dir of dirs) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      try { fs.accessSync(path.join(dir, cmd + ext), fs.constants.X_OK); return true; } catch { /* next */ }
+export function detectSandbox(): SandboxKind {
+  if (process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec")) return "seatbelt";
+  // Don't run a wrapper supplied by a package script or workspace PATH.
+  if (process.platform === "linux") {
+    try {
+      fs.accessSync("/usr/bin/bwrap", fs.constants.X_OK);
+      return "bwrap";
+    } catch {
+      /* missing */
     }
   }
-  return false;
+  return "none";
 }
 
-function seatbeltProfilePath(workspaceRoot: string): string {
-  // One profile per workspace root, keyed by a hash so distinct workspaces
-  // never share (and a stale profile can't outlive its workspace's config).
-  const key = workspaceRoot.replace(/[^A-Za-z0-9]/g, "_").slice(-64);
-  return path.join(os.tmpdir(), `oce-seatbelt-${key}.sb`);
-}
-
-/** Generate (and cache) the Seatbelt profile for a workspace. Returns the
- *  profile file path. Both the realpath and the caller's spelling of the
- *  workspace are allowed — macOS may see either through symlinks/tmpdir
- *  aliases. */
-export function writeSeatbeltProfile(workspaceRoot: string): string {
-  const profilePath = seatbeltProfilePath(workspaceRoot);
-  let real = workspaceRoot;
-  try { real = fs.realpathSync(workspaceRoot); } catch { /* keep as given */ }
-  const home = os.homedir();
-  const writePaths = [...new Set([workspaceRoot, real])].map(p => `  (subpath "${p}")`);
-  const profile = [
+export function seatbeltProfile(root: string, temp: string) {
+  const literal = (p: string) => {
+    if (/[\x00-\x1f\x7f]/.test(p)) throw Error("Unsupported sandbox path.");
+    return JSON.stringify(p);
+  };
+  return [
     "(version 1)",
     "(allow default)",
     "(deny network*)",
     "(deny file-write*)",
     "(allow file-write*",
-    ...writePaths,
-    '  (subpath "/private/tmp")',
-    '  (subpath "/tmp")',
-    '  (subpath "/private/var/folders")',
-    `  (subpath "${home}/.open-context")`,
+    "  (subpath " + literal(root) + ")",
+    "  (subpath " + literal(temp) + ")",
     '  (literal "/dev/null")',
     '  (literal "/dev/dtracehelper")',
     ")",
+    ...[".git", ".open-context"].map(
+      (name) => "(deny file-write* (subpath " + literal(path.join(root, name)) + "))",
+    ),
   ].join("\n");
-  fs.writeFileSync(profilePath, profile + "\n", { encoding: "utf8" });
-  return profilePath;
 }
 
-/** Wrap a shell command for the detected sandbox. Returns the spawn target:
- *  on seatbelt/bwrap the command runs via /bin/sh -c INSIDE the sandbox; on
- *  none, the caller runs the command as before. */
-export function wrapCommand(profile: SandboxProfile, workspaceRoot: string, cmd: string): { file: string; args: string[] } | null {
-  if (profile.kind === "seatbelt") {
-    writeSeatbeltProfile(workspaceRoot); // refresh the profile file before spawn
-    return { file: profile.file, args: [...profile.args, "/bin/bash", "-c", cmd] };
+function linuxShell(root: string, relative: string, command: string): ShellLaunch {
+  // Start with an empty filesystem. Worktrees may be under HOME or /tmp.
+  // Give every worktree the same in-sandbox path without mounting its parents.
+  const args = [
+    "--die-with-parent",
+    "--new-session",
+    "--unshare-pid",
+    "--unshare-net",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--dir",
+    "/tmp/home",
+  ];
+  for (const dir of ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/alternatives", "/etc/ld.so.cache"]) {
+    if (fs.existsSync(dir)) args.push("--ro-bind", dir, dir);
   }
-  if (profile.kind === "bwrap") {
-    return { file: profile.file, args: [...profile.args, "--", "/bin/bash", "-c", cmd] };
+  // Support nvm and standalone Node installs without exposing the rest
+  // of the user's home or third-party global packages.
+  if (path.basename(process.execPath) === "node" && !process.execPath.startsWith("/usr/")) {
+    args.push("--ro-bind", process.execPath, "/opt/trace/bin/node");
+    const npm = path.resolve(path.dirname(process.execPath), "../lib/node_modules/npm");
+    if (fs.existsSync(path.join(npm, "bin/npm-cli.js")) && fs.realpathSync(npm) === npm) {
+      args.push(
+        "--ro-bind",
+        npm,
+        "/opt/trace/npm",
+        "--symlink",
+        "../npm/bin/npm-cli.js",
+        "/opt/trace/bin/npm",
+        "--symlink",
+        "../npm/bin/npx-cli.js",
+        "/opt/trace/bin/npx",
+      );
+    }
   }
-  return null;
+  args.push("--bind", root, "/workspace");
+  for (const name of [".git", ".open-context"]) {
+    const stat = fs.lstatSync(path.join(root, name), { throwIfNoEntry: false });
+    if (!stat) continue;
+    const target = "/workspace/" + name;
+    if (stat.isDirectory()) args.push("--tmpfs", target, "--remount-ro", target);
+    else if (stat.isFile()) args.push("--ro-bind", "/dev/null", target);
+    else throw Error("Unsupported sandbox metadata path.");
+  }
+  args.push(
+    "--chdir",
+    path.join("/workspace", relative),
+    "--",
+    "/bin/bash",
+    "--noprofile",
+    "--norc",
+    "-c",
+    command,
+  );
+  return {
+    file: "/usr/bin/bwrap",
+    args,
+    description: "bubblewrap · private network and temp · checkout at /workspace",
+  };
 }
 
-/** Run a command inside the sandbox (or plainly when no sandbox applies).
- *  Same output contract as the shell tool's runShell: resolved string with
- *  exit code, stdout, stderr. */
-export function runSandboxed(profile: SandboxProfile, workspaceRoot: string, cmd: string, cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv, onLine: undefined | ((s: string) => void) = undefined, onExit?: (code: number | null) => void): Promise<string> {
-  const wrapped = wrapCommand(profile, workspaceRoot, cmd);
-  const file = wrapped ? wrapped.file : cmd;
-  const args = wrapped ? wrapped.args : [];
-  const useShell = !wrapped;
-  return new Promise((resolve) => {
-    const child = spawn(file, args, { shell: useShell, cwd, stdio: ["ignore", "pipe", "pipe"], env });
-    let out = "";
-    let err = "";
-    let killed = false;
-    child.stdout.on("data", b => { out = (out + b.toString("utf8")).slice(0, 400_000); });
-    child.stderr.on("data", b => { err = (err + b.toString("utf8")).slice(0, 400_000); });
-    const timer = setTimeout(() => { killed = true; try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      onExit?.(killed ? null : code);
-      const head = [
-        `$ ${cmd}`,
-        `cwd: ${cwd}`,
-        profile.kind !== "none" ? `sandbox: ${profile.description}` : "",
-        `exit: ${killed ? `killed (timeout ${timeoutMs}ms)` : code}`,
-      ].filter(Boolean);
-      const parts = [...head];
-      if (out) parts.push(`--- stdout ---\n${out.slice(-200_000)}`);
-      if (err) parts.push(`--- stderr ---\n${err.slice(-100_000)}`);
-      if (!out && !err) parts.push("(no output)");
-      resolve(parts.join("\n"));
+export async function runSandboxed(
+  input: Omit<Parameters<typeof executeCommand>[0], "wrapped">,
+  workspaceRoot: string,
+): Promise<string> {
+  const kind = detectSandbox();
+  if (kind === "none") return "Required shell sandbox unavailable. Command blocked.";
+  const root = fs.realpathSync(workspaceRoot),
+    relative = path.relative(root, fs.realpathSync(input.cwd));
+  if (
+    root === path.parse(root).root ||
+    root === os.homedir() ||
+    relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+  )
+    return "Required sandbox needs a project directory and a working directory inside it.";
+  // Opt in only to build settings. In particular there is no agent socket,
+  // provider configuration, shell startup file or inherited NODE_OPTIONS.
+  const env: NodeJS.ProcessEnv = {
+    LANG: "C.UTF-8",
+    PATH: "/opt/trace/bin:/usr/local/bin:/usr/bin:/bin",
+    HOME: "/tmp/home",
+    TMPDIR: "/tmp",
+  };
+  for (const key of ["NODE_ENV", "CI", "NO_COLOR", "FORCE_COLOR", "TZ"])
+    if (input.env[key] !== undefined) env[key] = input.env[key];
+  if (kind === "bwrap")
+    return executeCommand({ ...input, env, wrapped: linuxShell(root, relative, input.command) });
+  const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "trace-check-")));
+  try {
+    const wrapped = {
+      file: "/usr/bin/sandbox-exec",
+      args: ["-p", seatbeltProfile(root, temp), "/bin/bash", "--noprofile", "--norc", "-c", input.command],
+      description: "Seatbelt · network denied · writes limited to checkout and private temp",
+    };
+    return await executeCommand({
+      ...input,
+      wrapped,
+      env: { ...env, HOME: temp, TMPDIR: temp, PATH: input.env.PATH },
     });
-    child.on("error", e => { clearTimeout(timer); resolve(`Command failed to start: ${e.message}`); });
-  });
+  } finally {
+    fs.rmSync(temp, { force: true, recursive: true, maxRetries: 3 });
+  }
 }

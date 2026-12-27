@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
-import * as os from "os";
+import { temporaryWorkspace } from "../../test/temp-workspace";
 import * as path from "path";
 import * as vscode from "vscode";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-host-"));
+const root = temporaryWorkspace("host", "suite");
 const fakeCtx = { getWorkspaceRoot: () => root, getPolicy: () => undefined, incrementalIndex: async () => ({}), close: () => {} };
 
 const searchable = vi.fn(async () => fakeCtx);
@@ -34,14 +34,14 @@ vi.mock("../../../src/core/context", () => ({ OpenContext: { create: async () =>
 
 /** Just enough TraceSession for the host: identity, mode, a run flag, and an
  *  event stream the test can push into (`emit`). */
-type Fake = { id: string; mode: string; resets: number; memory?: unknown; workspace: string; title: string; emit: (event: any, agentId?: string) => void };
+type Fake = { shell: unknown; id: string; mode: string; resets: number; memory?: unknown; workspace: string; title: string; emit: (event: any, agentId?: string) => void };
 const built: Fake[] = [];
 vi.mock("../../../src/trace/stack", () => ({
     assembleAgentStack: (input: any) => {
         const subs = new Set<(env: any) => void>();
         let seq = 0;
         const state: Fake = {
-            id: input.sessionId, mode: input.mode, resets: 0, memory: input.memory, workspace: input.workspaceRoot, title: input.meta?.title ?? "",
+            shell: input.shell, id: input.sessionId, mode: input.mode, resets: 0, memory: input.memory, workspace: input.workspaceRoot, title: input.meta?.title ?? "",
             emit: (event, agentId) => { const env = { seq: ++seq, ts: "", sessionId: input.sessionId, ...(agentId ? { agentId } : {}), event }; for (const fn of subs) fn(env); },
         };
         built.push(state);
@@ -73,6 +73,7 @@ vi.mock("../../../src/trace/worktree", async (original) => ({
 }));
 
 import { TraceHost } from "./TraceHost";
+import * as sandbox from "../../../src/agent/sandbox";
 
 function host() {
     const review = { record: vi.fn(), clear: vi.fn() };
@@ -90,6 +91,19 @@ beforeEach(() => {
 });
 
 describe("TraceHost", () => {
+    it("withholds the shell when required isolation is unavailable", async () => {
+        const detector = vi.spyOn(sandbox, "detectSandbox").mockReturnValue("none");
+        const { host: h } = host();
+        try {
+            await h.ready();
+            expect((await h.state()).shellSandbox).toBe("unavailable");
+            expect(built[0].shell).toBe(false);
+        } finally {
+            detector.mockRestore();
+            h.dispose();
+        }
+    });
+
     it("has the index filled for a turn in the main checkout, not just for showing the agent", async () => {
         const { host: h } = host();
         searchable.mockClear();

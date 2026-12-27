@@ -22,3 +22,28 @@ export async function probeOllama(timeoutMs = 1500): Promise<{ up: boolean; mode
     clearTimeout(timer);
   }
 }
+
+// Query only an explicitly selected, loopback Ollama endpoint. Some proxies
+// expose only the OpenAI surface. In that case the model ID rules still apply.
+export async function localVision(base:string,model:string):Promise<boolean|undefined>{
+ try {
+   const url=new URL(base);
+   if(!["localhost","127.0.0.1","[::1]"].includes(url.hostname)||url.search||url.hash||url.username||url.password)return undefined;
+   const result=await fetch(ollamaServer(base)+"/api/show",{
+     method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({model}),signal:AbortSignal.timeout(2000)
+   });
+   if(!result.ok || !result.body){await result.body?.cancel();return undefined;}
+   const reader=result.body.getReader();
+   const decoder=new TextDecoder();
+   let data="";
+   for(;;){
+     const part=await reader.read();
+     if(part.done)break;
+     data+=decoder.decode(part.value,{stream:true});
+     if(data.length>1048576){await reader.cancel();return undefined;}
+   }
+   const caps=JSON.parse(data+decoder.decode())?.capabilities;
+   return Array.isArray(caps)?caps.includes("vision"):undefined;
+ }catch{return undefined;}
+}

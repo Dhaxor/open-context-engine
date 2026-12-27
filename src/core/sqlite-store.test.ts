@@ -50,6 +50,22 @@ describe("SqliteStore", () => {
     try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch {}
   });
 
+  it("limits caller lookups by distinct source and prioritizes the requested symbol", () => {
+    const edge = { sourcePath: "a.ts", targetPath: "lib.ts", kind: "calls" as const, confidence: 1 };
+    store.addGraphEdges([
+      ...Array.from({ length: 550 }, (_, i) => ({ ...edge, sourceSymbol: "fn" + i })),
+      { ...edge, sourcePath: "b.ts", kind: "imports" },
+      { ...edge, sourcePath: "z.ts", targetSymbol: "render" },
+      { ...edge, sourcePath: "other.ts", targetPath: "other.ts" },
+    ]);
+    expect(store.getCallerSources("lib.ts")).toEqual(["a.ts", "b.ts", "z.ts"]);
+    expect(store.getCallerSources("lib.ts", "render")).toEqual(["z.ts", "a.ts", "b.ts"]);
+    store.addGraphEdges(Array.from({ length: 510 }, (_, i) => ({ ...edge, sourcePath: "c" + i + ".ts" })));
+    const page = store.getCallerSources("lib.ts", "render");
+    expect(page).toHaveLength(500);
+    expect(page[0]).toBe("z.ts");
+  });
+
   it("starts empty", () => {
     expect(store.getChunkCount()).toBe(0);
     expect(store.getFileCount()).toBe(0);

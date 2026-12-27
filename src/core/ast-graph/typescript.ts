@@ -73,7 +73,7 @@ function visitTsImport(node: TsNode, ctx: Ctx): void {
     } else if (child.type === "namespace_import") {
       // * as ns
       const id = child.namedChildren.find((c) => c && c.type === "identifier");
-      if (id) pushImport(ctx, targetPath, { sourceSymbol: id.text, isTypeOnly: stmtTypeOnly });
+      if (id) pushImport(ctx, targetPath, { sourceSymbol: id.text, isTypeOnly: stmtTypeOnly, namespace: true });
     }
   }
 }
@@ -205,8 +205,19 @@ function visitTsDynamicImportLike(node: TsNode, ctx: Ctx): void {
   }
 }
 
+// The pinned grammar parses await fn<T>() as a call whose function is
+// "await fn". The source position belongs to fn. Keep (await fn)<T>()
+// opaque: the call there is to the resolved value, not to fn itself.
+export function tsCallee(node: TsNode): TsNode | null {
+  let fn = node.childForFieldName("function");
+  if (fn?.type === "await_expression" && node.childForFieldName("type_arguments")) {
+    while (fn?.type === "await_expression") fn = fn.lastNamedChild;
+  }
+  return fn;
+}
+
 function visitTsCall(node: TsNode, ctx: Ctx): void {
-  const fn = node.childForFieldName("function");
+  const fn = tsCallee(node);
   if (!fn) return;
   let calleeName: string | undefined;
   if (fn.type === "identifier") calleeName = fn.text;
@@ -216,7 +227,11 @@ function visitTsCall(node: TsNode, ctx: Ctx): void {
   }
   if (!calleeName) return;
   const target = ctx.importAliases.get(calleeName);
-  if (target) pushCall(ctx, target);
+  if (!target) return;
+  // A namespace member names an export. Members of named/default imports
+  // belong to the imported object. Keep the shared alias intact across calls.
+  const member = target.namespace && fn.type === "member_expression" && fieldText(fn, "property");
+  pushCall(ctx, member ? { ...target, targetSymbol: member } : target);
 }
 
 function typeIdentifiersIn(node: TsNode): string[] {

@@ -52,7 +52,9 @@ exports.run = async function run() {
     await within("the create turn", session.prompt("E2E-CREATE: add hello.txt with a greeting"));
     const file = path.join(root, "hello.txt");
     await waitFor("hello.txt on disk", () => fs.existsSync(file));
-    assert.equal(fs.readFileSync(file, "utf8"), "hello from the agent\n");
+    const saved = fs.readFileSync(file, "utf8");
+    assert.match(saved, /^hello from the agent\r?\n$/);
+    assert.equal(events.find(e => e.type === "edit").edit.newContents, saved);
     const kinds = events.map(e => e.type);
     for (const kind of ["turn_start", "tool_call", "edit", "tool_result", "text", "turn_end", "checkpoint"]) {
       assert.ok(kinds.includes(kind), `the turn emitted ${kind} (got: ${[...new Set(kinds)].join(", ")})`);
@@ -61,6 +63,7 @@ exports.run = async function run() {
 
   step("a shell command waits for approval in auto-edit, then runs", async () => {
     const before = events.length;
+    assert.equal((await handles.traceHost.state()).shellSandbox, "none");
     const turn = session.prompt("E2E-SHELL: run a command");
     const ask = await waitFor("an approval request", () => events.slice(before).find(e => e.type === "approval_request"));
     assert.equal(ask.request.kind, "shell");
@@ -91,6 +94,17 @@ exports.run = async function run() {
     assert.ok(rewound, "a rewound event");
     assert.equal(rewound.turnsDropped, 2);
     assert.ok(fs.existsSync(path.join(root, "hello.txt")), "the first turn's file survives a rewind to its own checkpoint");
+  });
+
+  step("rewind recognizes files written with native editor line endings", async () => {
+    const first = session.checkpoints()[0];
+    await within("the line ending turn", session.prompt("E2E-LINES: create a file"));
+    const file = path.join(root, "lines.txt");
+    const saved = fs.readFileSync(file, "utf8");
+    assert.match(saved, /^one\r?\ntwo\r?\n$/);
+    assert.equal(events.filter(e => e.type === "edit").at(-1).edit.newContents, saved);
+    await session.rewind(first.hash);
+    assert.equal(fs.existsSync(file), false, "rewind removed exactly the file created by the agent");
   });
 
   const attention = [];
@@ -166,6 +180,19 @@ exports.run = async function run() {
       assert.match(events.filter(e => e.type === "text").map(e => e.text).join(""), /Fixed: `broken\.ts:1`/);
     } finally {
       diagnostics.dispose();
+    }
+  });
+
+  step("requiring a sandbox replaces the local shell even after approval", async () => {
+    await vscode.workspace.getConfiguration("openContext").update("agent.shell.sandbox", true, vscode.ConfigurationTarget.Workspace);
+    const current = await handles.traceHost.sessionForTurn(null);
+    const mode = (await handles.traceHost.state()).shellSandbox;
+    assert.notEqual(current, session, "the session with local commands was replaced");
+    assert.ok(["unavailable", "bwrap", "seatbelt"].includes(mode), mode);
+    if (process.platform === "win32") assert.equal(mode, "unavailable");
+    if (mode === "unavailable") {
+      const output = await within("blocked direct shell", current.runShell("echo e2e-shell"), 3000);
+      assert.match(output, /disabled by policy/i);
     }
   });
 

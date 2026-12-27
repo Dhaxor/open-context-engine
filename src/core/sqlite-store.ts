@@ -63,7 +63,13 @@ function sqliteVecExtensionPath(): string {
   const pkg = sqliteVecPackage();
   const suffix = platform === "win32" ? "dll" : platform === "darwin" ? "dylib" : "so";
   try {
-    return requireFromHere.resolve(`${pkg}/vec0.${suffix}`);
+    const resolved = requireFromHere.resolve(`${pkg}/vec0.${suffix}`);
+    // SQLite's native loader needs an OS path, outside Electron's virtual ASAR.
+    const archive = path.join(__dirname, "..", "..");
+    return process.versions.electron && path.basename(archive) === "app.asar" &&
+      resolved.startsWith(archive + path.sep)
+      ? archive + ".unpacked" + resolved.slice(archive.length)
+      : resolved;
   } catch (err) {
     throw new Error(
       `Could not locate sqlite-vec native extension. Install ${pkg}, or use a platform supported by sqlite-vec. (${(err as Error).message})`,
@@ -253,7 +259,7 @@ const FAILED_PATHS_KEY = "failed_paths";
 const CHUNKS_PER_TRANSACTION = 500;
 
 /** Raise it when edge extraction finds more: every file is then read again, without embedding anything. */
-const GRAPH_VERSION = "1";
+const GRAPH_VERSION = "2";
 
 /** Raise it when files are cut into chunks in another way. */
 const CHUNK_VERSION = "1";
@@ -1409,6 +1415,27 @@ export class SqliteStore {
     if (kinds?.length) { sql += ` AND ${path ? "+" : ""}kind IN (${kinds.map(() => "?").join(",")})`; params.push(...kinds); }
     sql += " LIMIT 500";
     return (this.db.prepare(sql).all(...params) as any[]).map(rowToEdge);
+  }
+
+  /** Bound candidate files, so many calls in one module cannot hide other callers.
+   * A matching symbol earns priority but every candidate still needs AST validation. */
+  getCallerSources(file: string, symbol?: string): string[] {
+    return this.db.prepare(`
+      SELECT source_path FROM graph_edges
+      WHERE target_path = ? AND +kind IN ('imports', 'calls')
+      GROUP BY source_path
+      ORDER BY MAX(CASE WHEN target_symbol = ? THEN
+        CASE WHEN kind = 'calls' THEN 2 ELSE 1 END
+        ELSE 0 END) DESC, source_path
+      LIMIT 500
+    `).pluck().all(file, symbol ?? null) as string[];
+  }
+
+  /** A bounded, read-only view for the architecture explorer. */
+  graphSample(limit: number): GraphEdge[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 5001) throw Error("Invalid graph sample size.");
+    const rows = this.db.prepare("SELECT * FROM graph_edges WHERE source_path <> target_path LIMIT ?").all(limit);
+    return rows.map(rowToEdge);
   }
 
   getGraphEdgeCount(): number {

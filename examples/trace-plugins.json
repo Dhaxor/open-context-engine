@@ -1,0 +1,16 @@
+{
+  "format": "trace.checks/1",
+  "plugins": [
+    {
+      "id": "release-review",
+      "version": 1,
+      "title": "Release review",
+      "description": "Keep patches small, flag unfinished work and require release notes for schema edits.",
+      "rules": [
+        { "type": "limit", "metric": "files", "max": 12 },
+        { "type": "avoid", "literals": ["FIXME", "TODO"] },
+        { "type": "companion", "when": [".sql", ".proto"], "require": [".md", ".mdx"] }
+      ]
+    }
+  ]
+}

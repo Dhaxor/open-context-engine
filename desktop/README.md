@@ -18,41 +18,75 @@ hold the database open.
 
 ## Run it
 
-From the repository root:
+Use Node 22 or 24, npm and Git. From the repository root run
 
 ```bash
-npm run build && npm run desktop
+npm ci
+npm --prefix desktop ci --ignore-scripts
+node desktop/node_modules/electron/install.js
+npm run build
+npm run desktop
 ```
 
-The first launch indexes the current working directory. Pass another with
-`--workspace`:
+Choose a trusted project to index. A shortcut opens a folder picker. The app
+can open without a paid key. The fallback for a fresh profile is keyword
+search and Ollama. To run an agent, start Ollama with a tool-capable model
+or configure a provider with `oce setup`. Trace does not install a model at
+launch.
+
+To set task spending limits for one workspace, supply launch options from the
+repository root. Replace these example prices with your own rates.
 
 ```bash
-npm run desktop -- --workspace ~/code/my-project
+npm --prefix desktop start -- --workspace /absolute/path/to/project \
+  --rates trace=1=3 --daily-usd 2 --reserve-usd 0.25 \
+  --reserve-models trace=0.30 --tool-rates run-command=0.10
 ```
 
-## Native modules
+The packaged executable accepts the same options. Prices are estimates.
+With a limit or tool prices enabled, give each MCP tool and enabled web
+search an explicit price, including zero for free calls. Switching folders
+drops launch options. Reopen the new folder with its own prices and checks.
 
-`better-sqlite3` is compiled for Node's ABI, and Electron uses a different one.
-Rebuild once per Electron version:
+Open **Run task** in a Git project, enter a goal, choose a verification
+command and select **Review check**. Confirm the workspace and command in
+the native prompt. Only **Start task** starts the task. Checks can execute
+project code, including edits by the agent, and failed output can reach the
+model. Trust only projects you would run yourself. Worktrees isolate Git
+changes and share your operating system permissions. Install the tools the
+check requires on PATH.
+
+Use **New session** in the app menu or the plus beside Sessions to name
+a parallel session in a Git project. Cancel to leave the conversation where
+it is. Outside a Git project, starting over asks before clearing the chat.
+
+The verification choice lasts until you quit or switch workspace. For a custom command
+or multiple checks, supply each explicitly at launch.
 
 ```bash
-cd desktop && npm install && npm run rebuild
+npm run desktop -- --workspace ~/code/my-project --check "npm test"
 ```
-
-That runs `electron-rebuild` against the root `node_modules`. (The VS Code
-extension no longer needs this: it ships better-sqlite3 13, whose Node-API
-binary loads in any Electron.)
 
 ## Packaging
 
+Each launch from source and each package build stages the production
+dependencies in a fresh temporary directory using the root lockfile. It
+fetches the Electron-specific SQLite prebuild there and tests SQLite, FTS5
+and sqlite-vec before opening a window. Network access may be needed for
+the runtime, native modules and packaging tools. The CLI keeps its Node
+binary. The Linux prebuild needs newer system libraries than Ubuntu 20.04.
+
 ```bash
-cd desktop && npm run dist
+npm --prefix desktop run pack
+npm --prefix desktop run dist
 ```
 
-`electron-builder` emits a DMG/zip on macOS, an NSIS installer on Windows, and
-AppImage/deb on Linux, into `desktop/release/`. The published npm package does
-not include any of this — the root `files` field ships `dist/` only.
+`pack` makes an unpacked app. `dist` targets the current host and writes
+to `desktop/release/`. Windows targets NSIS and a portable ZIP, macOS targets
+DMG and ZIP, and Linux targets AppImage and deb. Extract the entire Windows
+ZIP before opening Trace.exe. Local previews use the root package version.
+These commands never publish. A local build does not establish signing,
+installer support or automatic updates.
 
 ## Where the logic lives
 
@@ -63,6 +97,7 @@ in `src/trace/desktop/` and runs in the normal test suite:
 | Module | Responsibility |
 | --- | --- |
 | `shell.ts` | window-bounds validation, the menu template, deep links, navigation trust, when to notify |
+| `layout-store.ts` | validated profile storage for theme, width, visibility and named layouts |
 | `config.ts` | resolving the workspace's embedding config without commander |
 
 Two of those are worth calling out. `reconcileBounds` refuses to restore a
@@ -75,6 +110,32 @@ the app.
 ## The bridge to Studio
 
 `preload.js` re-publishes menu and deep-link actions as DOM `CustomEvent`s.
-Studio listens for them and is otherwise unaware it is in a shell — the same
-bundle runs unmodified in a browser, where those events simply never fire.
-Nothing from Node or Electron is exposed to the page.
+The main Studio window can read and save a bounded layout through the preload
+bridge. The main process checks the requesting frame, validates layout fields
+and replaces `studio-layout.json` in the desktop profile. Up to 12 layouts are
+shared across projects on this profile. A new loopback port preserves these
+settings. Console commands, open files and session contents stay out of this file.
+
+## Native regression test
+
+After setup and build, run `npm --prefix desktop run test:pack`. Add
+`-- --dist` to produce distribution files in the same build. The test
+launches the unpacked app in a temporary profile and Git project. The
+Windows, macOS and Linux CI jobs build both distribution formats with
+`-- --dist` and run the unpacked app. Linux uses Xvfb. These checks cover
+bundled native modules, JavaScript parsing, gRPC service discovery, isolation,
+docking and saved layouts across a restart. Installer and update behavior
+require separate tests on disposable systems.
+A local scripted model exercises a task retry, worktree edit, approval and
+a real project test. It also checks cancellation, session creation and
+workspace handoff. The harness simulates responses to the native consent
+dialog and uses no provider account.
+
+On Linux, the Electron 42 x64 SQLite binary requires glibc 2.34 or newer
+and a libstdc++ with GLIBCXX_3.4.29. The CLI uses a separate Node binary.
+To repeat the Linux job on a compatible headless host, run
+`xvfb-run -a -s "-screen 0 1600x1000x24" npm --prefix desktop run test:pack -- --dist`.
+
+To test an extracted ZIP, point `TRACE_PACKAGED_BIN` at the absolute path of
+the extracted executable, set `NODE_PATH` to the absolute path of
+`desktop/node_modules` and run `node scripts/check-electron.cjs` from the root.

@@ -9,6 +9,8 @@
 
 import type { ApprovalDecision, ApprovalMode, TraceEnvelope } from "../protocol";
 
+export type EvidenceAnchor = { revision: string; column?: number };
+
 export interface TraceTransportHandlers {
   onEvent: (envelope: TraceEnvelope) => void;
   onConnectionChange: (connected: boolean) => void;
@@ -28,10 +30,10 @@ export interface TraceTransport {
   switchTo(sessionId: string | null): void;
   getSessionId(): string | null;
 
-  sessions(): Promise<{ sessions: any[]; parallel: boolean; projects?: string[]; tasks?: import("../tasks").Task[]; workers?:number; prepare?:string; github?:string; terminal?:boolean; inspectApp?:string; commands?: string[] }>;
-  workspace?(action: string, fields?: Record<string,unknown>): Promise<any>;
-  switchProject?(index: number): void;
-  task?(control: string, id: string, fields?: Record<string,unknown>): Promise<any>;
+  sessions(): Promise<{ sessions: any[]; parallel: boolean; projects?: string[]; inbox?: import("../inbox").InboxItem[]; tasks?: import("../tasks").Task[]; workers?:number; canManagePlugins?:boolean; canManageRoutines?:boolean; canImportHistory?:boolean; peerReview?:boolean; liveReview?:boolean; phoneState?:{state:import("../phone").PhonePanel["state"];project?:number}; observerStates?:import("../observer-access").AccessPanel["state"][]; localGit?:boolean; resumeScheduled?:boolean; prepare?:string; checkMode?:import("../verification").CheckMode; checkCleanup?:ReturnType<typeof import("../../agent/command-runner").checkCleanup>; github?:string; terminal?:boolean; inspectApp?:string; inspectStatic?:string; inspectServer?:string; commands?: string[] }>;
+  workspace?(action: string, fields?: Record<string,unknown>, signal?:AbortSignal): Promise<any>;
+  switchProject?(index: number, session?: string|null): void;
+  task?(control: string, id: string, fields?: Record<string,unknown>, notify?: boolean): Promise<any>;
   createSession(title: string): Promise<any>;
   reviewSession(id: string): Promise<any>;
   revertHunk?(id:string,revision:string,index:number): Promise<any>;

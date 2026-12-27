@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
-import * as os from "os";
+import { temporaryWorkspace } from "../../test/temp-workspace";
 import * as path from "path";
 import * as vscode from "vscode";
 import { EditReviewService } from "./EditReviewService";
@@ -9,7 +9,7 @@ const index = { added: [] as any[], removed: [] as any[], addFiles: vi.fn(async 
 vi.mock("./ContextService", () => ({ ContextService: { getInstance: () => ({ write: async (change: any) => change(index) }) } }));
 
 // undo/redo resolve the workspace root with realpath, so it must exist on every OS
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "oce-review-"));
+const root = temporaryWorkspace("review", "suite");
 const rootOf = async () => root;
 
 beforeEach(() => { index.added = []; index.removed = []; vi.clearAllMocks(); vscode.commands._calls = []; vscode.workspace._files = new Map(); vscode.workspace._stats = new Set(); });

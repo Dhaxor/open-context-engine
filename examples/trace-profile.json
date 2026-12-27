@@ -1,0 +1,53 @@
+{
+  "format": "trace.profile/1",
+  "name": "Bug fix with regression coverage",
+  "agent": "trace",
+  "planning": {
+    "review": true
+  },
+  "budget": 50000,
+  "limit": 2,
+  "skills": [
+    {
+      "name": "Reproduce the failure",
+      "stages": [
+        "plan"
+      ],
+      "text": "Identify one observable failure and the smallest input that reproduces it. Plan a regression test and an implementation step with explicit dependencies. Add a docs step only for a change in public behavior."
+    },
+    {
+      "name": "Lock in the behavior",
+      "stages": [
+        "tests"
+      ],
+      "text": "Use the existing test runner. Exercise the failure through a public entry point, then check a nearby case that already works. Use deterministic local fixtures. Report what the test establishes.",
+      "references": [
+        {
+          "name": "regression-cases.md",
+          "text": "Cover the triggering input, one adjacent valid input and any documented error case. Assert the observable result. Keep setup independent of the implementation."
+        }
+      ]
+    },
+    {
+      "name": "Keep the patch focused",
+      "stages": [
+        "implementation"
+      ],
+      "text": "Trace the failing input to the relevant decision. Follow existing conventions, keep the public API stable and preserve unrelated edits. Avoid dependency changes unless the goal explicitly requires one."
+    },
+    {
+      "name": "Update usage",
+      "stages": [
+        "docs"
+      ],
+      "text": "Check that examples still match the tested behavior. Include a short example using the corrected input if it helps someone avoid the original problem."
+    },
+    {
+      "name": "Diagnose the failed check",
+      "stages": [
+        "repair"
+      ],
+      "text": "Use the first failing assertion to locate the cause. Explain what changed since the previous attempt. Keep the regression test and verification settings intact."
+    }
+  ]
+}

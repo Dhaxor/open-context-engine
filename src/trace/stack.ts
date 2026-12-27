@@ -156,6 +156,7 @@ export function assembleAgentStack(input: AgentStackInput): AgentStack {
     plan: input.plan ? plan : undefined,
     ...(traced ? { onRetrieval: ((o) => observer.fn?.(o)) as RetrievalObserver } : {}),
     delegate: input.delegate ? {
+      meter: () => trace?.delegateMeter,
       ...(traced ? { observer: {
         start: (id, task) => delegation.observer?.start(id, task),
         event: (id, event) => delegation.observer?.event(id, event),

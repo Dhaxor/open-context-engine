@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { ContextAgent } from "./agent";
+import { ContextAgent, defaultCodebaseTools } from "./agent";
 import { AgentMessage, StreamEvent, ToolDefinition } from "./types";
 import { LLMCaller, LLMResponse } from "./providers";
 import { AgentPlan, planTool } from "./plan";
@@ -35,6 +35,51 @@ function agentWith(caller: LLMCaller, tools: ToolDefinition[], extra: Partial<Co
 const final = (text = "done"): LLMResponse => ({ text, toolCalls: [], stopReason: "stop" });
 const calls = (cs: { id: string; name: string; arguments?: any }[]): LLMResponse =>
   ({ text: "", toolCalls: cs.map(c => ({ id: c.id, name: c.name, arguments: c.arguments ?? {} })), stopReason: "tool_use" });
+
+it("gives every retry a distinct identity and charges only its own response", async () => {
+  let sent = 0;
+  const agent = agentWith(scripted([final()], () => {
+    if (++sent === 1) throw Object.assign(new Error("retry"), {status: 429});
+  }), [], {maxRetries: 1});
+  const attempts: object[] = [];
+  let settled: object | undefined;
+  await agent.run("retry the query", {
+    beforeModelCall: attempt => attempts.push(attempt!),
+    onModelResponse: (_, __, ___, attempt) => { settled = attempt; },
+  });
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0]).not.toBe(attempts[1]);
+  expect(settled).toBe(attempts[1]);
+});
+
+it.each([true, false])("a denied tool stops the entire batch, drains started calls and preserves a resumable history (mutating=%s)",async mutates=>{
+  const launched:string[]=[];
+  const done:string[]=[];
+  const gated:string[]=[];
+  let requests=0;
+  const names=["lookup","denied","must-skip","last"];
+  const caller=scripted([calls(names.map(name=>({name,id:name}))),final()],()=>{requests++;});
+  const agent=agentWith(caller,names.map(name=>({
+    name,mutates,description:name,parameters:{},handler:async()=>{
+      launched.push(name);
+      await new Promise(resolve=>setTimeout(resolve,10));
+      done.push(name);
+      return "ok";
+    },
+  })));
+  await expect(agent.run("test prices",{
+    beforeToolDispatch(name){
+      gated.push(name);
+      if(name==="denied")throw Error("No allowance");
+    }
+  })).rejects.toThrow("No allowance");
+  expect(requests).toBe(1);
+  expect(gated).toEqual(["lookup","denied"]);
+  expect(launched).toEqual(["lookup"]);
+  expect(done).toEqual(launched);
+  expect(agent.getMessages().filter(m=>m.role==="tool").map(m=>m.toolCallId)).toEqual(names);
+  expect(await agent.run("continue")).toBe("done");
+});
 
 describe("AgentPlan + planTool", () => {
   it("replaces the plan, notifies listeners, and renders a checklist", async () => {
@@ -253,6 +298,17 @@ describe("summarizing compaction", () => {
     expect(t).toContain("…");
   });
 
+  it("charges the summary and stops before the next model call on a metering failure", async () => {
+    let calls = 0;
+    const caller = scripted([final("summary"),final("unused")], () => calls++);
+    const agent = agentWith(caller, [], { historyTokenBudget: 800, compaction: "summarize" });
+    agent.loadMessages(longHistory(8));
+    await expect(agent.run("continue", {onModelResponse: (_, __, role) => {
+      if (role === "summary") throw Error("threshold reached");
+    }})).rejects.toThrow("threshold reached");
+    expect(calls).toBe(1);
+  });
+
   it("compacts over-budget history into a context note via the model", async () => {
     // Caller 1st response = the summary; 2nd = the actual answer.
     const systems: string[] = [];
@@ -310,5 +366,80 @@ describe("summarizing compaction", () => {
     const result = await agent.compact();
     expect(result.summarized).toBe(true);
     expect(agent.getMessages().some(m => m.content.includes("condensed note"))).toBe(true);
+  });
+});
+
+describe("workspace implementation turns", () => {
+  const read = {name:"read-file", inspection:true, description:"read", parameters:{}, handler:async()=>"Error: source text"};
+  const edit = {name:"str-replace",mutates:true,description:"edit",parameters:{},handler:async()=>"Error: no match",failed:(value:string)=>value.startsWith("Error:")};
+  it("preserves guidelines, current environment and the caller's tool set in the short task prompt",async()=>{
+    const seen:string[]=[];
+    const extra = {...edit,name:"create-file"};
+    const agent=agentWith(scripted([]),[read,edit,extra],{
+      guidelinesProvider:()=>"repository instructions",environmentProvider:()=>"pinned lines",
+    });
+    const caller:LLMCaller={call:async(_messages,tools,system)=>{
+      seen.push(system);
+      expect(tools.map(t=>t.name)).toEqual(["read-file","str-replace","create-file"]);
+      return final();
+    }};
+    await agent.run("work",{caller,implementation:true});
+    await agent.run("question",{caller});
+    expect(seen[0]).toContain("working checkout");
+    expect(seen[0]).toContain("repository instructions");
+    expect(seen[0]).toContain("pinned lines");
+    expect(seen[0].length).toBeLessThan(seen[1].length/2);
+    expect(seen[1]).not.toContain("working checkout");
+    const custom=agentWith(scripted([]),[read,edit,extra],{systemPrompt:"specialist"});
+    await custom.run("work",{caller,implementation:true});
+    expect(seen[2]).toBe("specialist");
+  });
+  it("keeps module guidance local to an unambiguous implementation request",async()=>{
+    const seen:string[]=[];
+    const caller:LLMCaller={call:async(_messages,_tools,system)=>{ seen.push(system); return final(); }};
+    const tools=[read,edit,{...edit,name:"create-file"}];
+    const agent=agentWith(scripted([]),tools);
+    for (const query of ["Create lib.js", "Use CommonJS for privateThing", "Update a.cjs", "Provide an ES module", "Convert CJS to ESM", "Edit lib.js"])
+      await agent.run(query,{caller,implementation:true});
+    expect(seen[1]).toContain("module.exports");
+    expect(seen[1]).not.toContain("privateThing");
+    expect(seen[2]).toBe(seen[1]);
+    expect(seen[3]).toContain("export default");
+    expect(seen[4]).toBe(seen[0]);
+    expect(seen[5]).toBe(seen[0]);
+    await agent.run("Explain CommonJS",{caller});
+    expect(seen[6]).not.toContain("module.exports");
+    const custom=agentWith(scripted([]),tools,{systemPrompt:"specialist"});
+    await custom.run("Use CommonJS",{caller,implementation:true});
+    expect(seen[7]).toBe("specialist");
+  });
+  it("distinguishes missing files from source code beginning with an error message",async()=>{
+    for(const value of [null,"Not found: demo.ts","Error: compiler output"]){
+      const tools=defaultCodebaseTools({readFile:async()=>value} as any);
+      const agent=agentWith(scripted([calls([{id:"a",name:"read-file",arguments:{path:"demo.ts"}}]),final()]),tools);
+      await agent.run("work");
+      expect(!!agent.getLastRunStats()?.inspectionOnly).toBe(value!==null);
+    }
+  });
+  it("classifies only successful workspace inspection across the complete turn",async()=>{
+    const cases=[["read-file"],["read-file","str-replace"],["str-replace","read-file"],["other"],["missing"]];
+    for(const names of cases){
+      const agent=agentWith(scripted([...names.map((name,i)=>calls([{id:String(i),name}])),final()]),[read,edit,{...read,name:"other",inspection:undefined}]);
+      await agent.run("work");
+      const stats=agent.getLastRunStats()!;
+      expect(!!stats.inspectionOnly).toBe(names.length===1 && names[0]==="read-file");
+      expect(stats.toolErrors).toBe(names.includes("str-replace")||names.includes("missing")?1:0);
+    }
+  });
+  it("does not request approval or count a malformed mutation as inspection", async()=>{
+    let asked=false;
+    const agent=agentWith(scripted([calls([{id:"bad", name:edit.name}]),final()]),[{...edit,validate:()=>"missing argument"}],{
+      hooks:{preToolCall:()=>{asked=true;return {behavior:"allow"}}}
+    });
+    const events:StreamEvent[]=[];
+    await agent.run("work",{onStream:e=>events.push(e)});
+    expect(asked).toBe(false);
+    expect(agent.getLastRunStats()?.toolErrors).toBe(1);
+    expect(events.find(e=>e.type==="tool_result")?.toolResult?.error).toBe(true);
   });
 });
