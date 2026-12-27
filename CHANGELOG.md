@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — Trace Studio 5.0, Autopilot and Intelligence 3.0
+
+- **Studio 5.0** brings approvals, failed checks and work ready for review into one inbox across projects. Save layouts, compare local previews and invite a reviewer to a selected diff.
+- **Trace Autopilot** can schedule work, coordinate agents in isolated worktrees and run follow-up checks. Set spending limits, review the plan before edits and inspect a rollback before applying it.
+- **Trace Intelligence 3.0** lets you follow callers and map HTTP, GraphQL and gRPC services across projects. Review a proposed repair lesson before allowing Trace to reuse it.
+- **Compare agents** on the same tasks in Studio. Check which tools ran or waited for approval separately from timing and token use.
+- **Connect other tools** through local plugins, issue imports and a scoped observer SDK. Phone access and live review are opt-in.
+
 ## 0.12.0 — Trace Studio 4.0 and the Universal Agent Hub
 
 - **Hand off the next turn.** Enable installed Codex, Claude Code, OpenCode, Gemini CLI, ACP or Ollama assistants. Switching shares the current conversation and tool output with the chosen assistant. External programs run with your account permissions.
