@@ -95,6 +95,8 @@ describe("Sign-in launch", () => {
     expect(content.split("\n").filter((line) => line.startsWith("Exec="))).toEqual([
       'Exec="/bin/my node" "/a\\\\$\\\\"b/trace.js" "' + id + '" "' + digest + '"',
     ]);
+    const backslash = loginEntry(id, digest, "/bin/node", "/a\\b/trace.js", "linux").toString();
+    expect(backslash).toContain('"/a' + "\\".repeat(4) + 'b/trace.js"');
     expect(() => loginEntry(id, digest, "/bin/node", "%f", "linux")).toThrow("percent");
     expect(() => loginEntry(id, digest, "/bin/node\nExec=x", "y", "linux")).toThrow("arguments");
     expect(() => loginEntry(id, "invalid", "/bin/node", "y", "linux")).toThrow("arguments");

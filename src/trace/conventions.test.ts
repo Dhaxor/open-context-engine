@@ -8,6 +8,7 @@ test("proposes only consistent local formatting, never arbitrary file text", () 
     "Indent with tabs.",
     "Use CRLF line endings.",
   ]);
-  expect(fileConventions(lines.join("\n").replace("  first", "   first").replace("\n", "\r\n"))).toEqual([]);
+  const mixed = lines[0] + "\r\n" + ["   first", ...lines.slice(2)].join("\n");
+  expect(fileConventions(mixed)).toEqual([]);
   expect(fileConventions("  one\n    two\n")).toEqual([]);
 });

@@ -104,7 +104,9 @@ export class AnthropicCaller implements LLMCaller {
       stream: true,
     };
     // Proxies give their address with or without /v1, as with Ollama.
-    const base = this.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+    let end = this.baseUrl.length;
+    while (end > 0 && this.baseUrl[end - 1] === "/") end--;
+    const base = this.baseUrl.slice(0, end).replace(/\/v1$/, "");
     const resp = await fetch(`${base}/v1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": this.apiKey, "anthropic-version": "2023-06-01" },

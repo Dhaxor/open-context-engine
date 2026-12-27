@@ -104,7 +104,9 @@ function stage(dir) {
 
 async function main([mode, ...args]) {
   if (!["start", "dist", "pack", "test"].includes(mode)) throw Error("Unknown desktop build mode.");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-runtime-"));
+  // macOS aliases /var to /private/var. npm 11 compares --prefix with
+  // the physical cwd and can treat a symlinked staging path as a dependency.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "trace-runtime-"));
   try {
     const electron = stage(dir);
     if (mode === "start") {

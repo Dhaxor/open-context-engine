@@ -17,6 +17,7 @@ describe("AnthropicCaller", () => {
   it.each([
     [undefined, "https://api.anthropic.com"], ["https://proxy.test", "https://proxy.test"],
     ["https://proxy.test/v1", "https://proxy.test"], ["https://proxy.test/v1/", "https://proxy.test"],
+    ["https://proxy.test/v1////", "https://proxy.test"],
     ["https://proxy.test/v1/anthropic", "https://proxy.test/v1/anthropic"],
   ])("finds the messages endpoint at %s", async (address, base) => {
     const urls: string[] = [];

@@ -37,7 +37,10 @@ export function loginEntryPath(id: string, platform = process.platform, home = h
 function quoted(value: string) {
   // Desktop Entry Exec has both string escapes and command quoting.
   if (value.includes("%")) throw Error("Install Node and Trace in paths without percent signs.");
-  return '"' + value.replace(/["$\x60\\]/g, "\\$&").replaceAll("\\", "\\\\") + '"';
+  // Each command escape needs two backslashes in the desktop file.
+  // A literal backslash needs two such escapes.
+  const escape = "\\\\";
+  return '"' + value.replace(/["$\x60\\]/g, (ch) => escape + (ch === "\\" ? escape : ch)) + '"';
 }
 function xml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
