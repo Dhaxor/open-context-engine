@@ -349,6 +349,14 @@ else process.exit(2);
     const message = page.getByRole("textbox", { name: "Message", exact: true });
     const shot = async (name, audit = false) => {
       await page.evaluate(() => document.fonts.ready);
+      // A visible notice can still be midway through its entrance fade.
+      // Audit the finished colors and layout, without pausing ongoing activity.
+      await page.waitForFunction(() =>
+        document.getAnimations().every(
+          (animation) =>
+            animation.playState !== "running" || animation.effect?.getComputedTiming().endTime === Infinity,
+        ),
+      );
       const root = process.env.STUDIO_SCREENSHOTS;
       if (root) await page.screenshot({ path: path.join(root, name + ".png") });
       const defects = await page.evaluate(async (run) => {
