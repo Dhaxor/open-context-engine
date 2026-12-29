@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## 0.14.0 — Trace Studio 6.0 in VS Code
 
 - Trace Studio 6.0 adds a five-mode workspace, task evidence, revision-aware source navigation, project memories and an interactive timeline in the editor tab.
 - Trusted Git workspaces can approve a check for the current window, verify a task in an isolated checkout and inspect the result before landing. Save modified editor buffers first.
