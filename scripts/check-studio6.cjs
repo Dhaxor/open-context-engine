@@ -386,6 +386,14 @@ else process.exit(2);
       { width: 375, height: 812 },
       { width: 320, height: 680 },
     ];
+    const resizeWorkspace = async (viewport) => {
+      await page.setViewportSize(viewport);
+      // CSS resizes before the media query listener closes or docks the drawer.
+      // A still-mounted drawer dims the whole workspace, including its dialogs.
+      await page.locator(".wb-nav").waitFor({
+        state: viewport.width > 900 ? "visible" : "detached",
+      });
+    };
     const go = async (name) => {
       if (await page.getByLabel("Workspace mode", { exact: true }).isVisible())
         await page.getByLabel("Workspace mode", { exact: true }).selectOption({ label: name });
@@ -460,7 +468,7 @@ else process.exit(2);
       await message.fill("An unsent follow-up");
       assert.equal(await wouldLoseDraft(), true);
       await go("Build");
-      await page.setViewportSize(widths[2]);
+      await resizeWorkspace(widths[2]);
       const narrow = page.getByLabel("Source for index.js", { exact: true });
       await page.getByLabel("Build file", { exact: true }).selectOption({ value: "index.js" });
       await narrow.fill("// ship\n" + edited);
@@ -486,7 +494,7 @@ else process.exit(2);
       await page.getByText("Drafts from a closed session").waitFor();
       assert.equal(await message.inputValue(), "");
       await btn("Recover drafts (2)").click();
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       await shot("closed-session-1440", true);
       for (let n = 0; n < 2; n++) {
         await btn("Discard").click();
@@ -548,7 +556,7 @@ else process.exit(2);
       await btn("Stop listening").click();
       assert.deepEqual(await page.evaluate(() => window.voiceEvents), [true, "start", true, "start"]);
       for (const n of [0, 2, 3]) {
-        await page.setViewportSize(widths[n]);
+        await resizeWorkspace(widths[n]);
         await shot("voice-" + widths[n].width, true);
       }
       await btn("Review task").click();
@@ -559,7 +567,7 @@ else process.exit(2);
       assert.equal(await btn("Create plan").isDisabled(), true);
       await shot("voice-criteria", true);
       await exit();
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       assert.equal(await message.inputValue(), "unsent");
       await page.evaluate(() => {
         window.SpeechRecognition = class {
@@ -631,7 +639,7 @@ else process.exit(2);
       await box.getByLabel(/Include results/).check();
       await box.getByLabel("Quiet hours").check();
       for (const n of [0, 2, 3]) {
-        await page.setViewportSize(widths[n]);
+        await resizeWorkspace(widths[n]);
         await shot("alerts-" + widths[n].width, true);
       }
       await btn("Pause for one hour").click();
@@ -785,7 +793,7 @@ else process.exit(2);
       await page.locator(".build-source [role=alert]").filter({ hasText: "changed on disk" }).waitFor();
       assert.ok(await btn("Save file").isDisabled());
       await shot("build-conflict", true);
-      await page.setViewportSize(widths[2]);
+      await resizeWorkspace(widths[2]);
       const narrow = page.getByLabel("Source for index.js", { exact: true });
       await narrow.waitFor();
       assert.equal(await narrow.inputValue(), "/*myDraft*/" + program);
@@ -796,9 +804,9 @@ else process.exit(2);
       assert.equal(await narrow.inputValue(), "/*incoming*/" + program);
       await narrow.fill("/*revised*/" + program);
       await shot("build-375", true);
-      await page.setViewportSize(widths[3]);
+      await resizeWorkspace(widths[3]);
       await shot("build-320", true);
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       await editor.filter({ hasText: "revised" }).waitFor();
       await editor.click();
       await page.keyboard.press("Control+s");
@@ -806,9 +814,9 @@ else process.exit(2);
       assert.equal(fs.readFileSync(pathOnDisk, "utf8"), "/*revised*/" + program);
       assert.equal(await page.locator(".notice").filter({ hasText: "changed on disk" }).count(), 0);
       await btn("Load local app").click();
-      await page.setViewportSize(widths[1]);
+      await resizeWorkspace(widths[1]);
       await shot("build-1024", true);
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       await shot("build-1440", true);
       assert.equal(requests.length, 0);
       assert.deepEqual(violations, []);
@@ -833,9 +841,9 @@ else process.exit(2);
       const snapshot = page.getByLabel("Reviewed pull request input");
       await snapshot.locator('[data-prefix="+"]').filter({ hasText: "amount * 9" }).waitFor();
       assert.equal(requests.length, 0);
-      await page.setViewportSize(widths[2]);
+      await resizeWorkspace(widths[2]);
       await shot("event-patch", true);
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       fs.writeFileSync(path.join(root, "patch.txt"), "8");
       await btn("Share and review").click();
       await page
@@ -911,13 +919,10 @@ else process.exit(2);
       if (startup === "offline") await page.locator(".route-tag").getByText("Offline").waitFor();
       const readyMs = Date.now() - launched;
       assert.equal(requests.length, 0);
-      for (const [viewport, navigation] of [[widths[3], "detached"], [widths[0], "visible"]]) {
-        await page.setViewportSize(viewport);
-        // The hint remains mounted during resize. Wait for the responsive
-        // drawer to close or dock before auditing the unobscured workspace.
-        await page.locator(".wb-nav").waitFor({ state: navigation });
+      for (const width of [widths[3], widths[0]]) {
+        await resizeWorkspace(width);
         await hint.waitFor();
-        await shot("onboarding-" + startup + "-" + viewport.width, true);
+        await shot("onboarding-" + startup + "-" + width.width, true);
       }
       await hint
         .getByRole("button", { name: unavailable ? "Find local models" : "Check edit support" })
@@ -971,7 +976,7 @@ else process.exit(2);
         assert.ok(fragment && saved.every((text) => !text.includes(fragment)), "no saved launch key");
         await page.reload();
         await page.getByRole("heading", { name: "Open the Studio link again" }).waitFor();
-        await page.setViewportSize(widths[3]);
+        await page.setViewportSize(widths[3]); // The locked page has no workspace.
         await shot("link-required-320", true);
         assert.equal(await message.count(), 0);
         await page.goto(url);
@@ -1005,12 +1010,12 @@ else process.exit(2);
       assert.equal(await page.getByText("paid:cloud").count(), 0);
       assert.equal(await btn("Connect for this project").isDisabled(), true);
       await shot("account-1440", true);
-      await page.setViewportSize(widths[3]);
+      await resizeWorkspace(widths[3]);
       await page.getByRole("checkbox", { name: /Allow this local/ }).check();
       await shot("account-320", true);
       await btn("Connect for this project").click();
       await btn("Disconnect").waitFor();
-      await page.setViewportSize(widths[0]);
+      await resizeWorkspace(widths[0]);
       await btn("Agent hub", page.locator("dialog")).click();
       await page
         .locator(".desk-engine")
@@ -1119,9 +1124,9 @@ else process.exit(2);
           await proof.getByText(/Verify that it still tests the original behavior/).waitFor();
         } else await proof.getByText(/passed.*fixed/).waitFor();
         await proof.getByText(/Original \+ test · exit 1 .*blob [a-f0-9]{12}/).waitFor();
-        await page.setViewportSize(widths[2]);
+        await resizeWorkspace(widths[2]);
         await shot(edited ? "changed-check-phone" : "pair-proof-phone", true);
-        await page.setViewportSize(widths[0]);
+        await resizeWorkspace(widths[0]);
         const decisions = proof.getByLabel("Decision");
         assert.equal(await decisions.count(), edited ? 2 : 1);
         for (let n = 0; n < (await decisions.count()); n++) {
@@ -1133,7 +1138,7 @@ else process.exit(2);
         }
         // A narrower viewport must not leave the focused evidence field
         // under the action bar. Check the actual scrollable part of the dialog.
-        await page.setViewportSize(widths[2]);
+        await resizeWorkspace(widths[2]);
         await page.waitForFunction(
           () => {
             const form = document.querySelector(".criteria-proof");
@@ -1147,7 +1152,7 @@ else process.exit(2);
           { timeout: 4000 },
         );
         if (edited) await shot("changed-check-focus-phone", true);
-        await page.setViewportSize(widths[0]);
+        await resizeWorkspace(widths[0]);
         await btn("Record decisions").click();
         await form.waitFor({ state: "hidden" });
         if (edited) {
@@ -1211,7 +1216,7 @@ else process.exit(2);
     await envCompare.setInputFiles(saved);
     await page.getByText("All captured inputs match.").waitFor();
     await shot("policy-controls", true);
-    await page.setViewportSize(widths[2]);
+    await resizeWorkspace(widths[2]);
     lock.runtime.node = "0.0.0";
     await envCompare.setInputFiles({
       name: "other.json",
@@ -1220,14 +1225,14 @@ else process.exit(2);
     });
     await page.getByText("Environment differs").waitFor();
     await shot("environment-drift", true);
-    await page.setViewportSize(widths[0]);
+    await resizeWorkspace(widths[0]);
     await exit();
     await btn("Project setup").click();
     await btn("Draft first question").click();
     assert.match(await message.inputValue(), /index.js/);
     await message.fill("Compare totals");
     for (const width of widths) {
-      await page.setViewportSize(width);
+      await resizeWorkspace(width);
       await go("Focus");
       await shot("focus-" + width.width, width.width === 1440 || width.width === 375);
       for (const name of ["Build", "Review", "Explore", "Fleet"]) {
@@ -1277,7 +1282,7 @@ else process.exit(2);
       await go("Focus");
       assert.equal(await message.inputValue(), "Compare totals");
     }
-    await page.setViewportSize(widths[0]);
+    await resizeWorkspace(widths[0]);
     await btn("Local preview").click();
     await btn("All sizes").click();
     await page.getByRole("group", { name: "Responsive previews" }).waitFor({ timeout: 60000 });
@@ -1310,9 +1315,9 @@ else process.exit(2);
     await form.locator(".wb-scope > summary").click();
     await form.locator(".compiled summary").first().click();
     await shot("criteria", true);
-    await page.setViewportSize(widths[2]);
+    await resizeWorkspace(widths[2]);
     await shot("criteria-phone", true);
-    await page.setViewportSize(widths[0]);
+    await resizeWorkspace(widths[0]);
     await exit();
     await message.fill("Correct the total in index.js");
     await btn("Send").click();
@@ -1354,7 +1359,7 @@ else process.exit(2);
     await btn("Branch from here").click();
     await page.getByLabel("Replay recorded agent edits").check();
     await page.locator(".trace-delta").filter({ hasText: "amount * 2" }).waitFor();
-    await page.setViewportSize(widths[2]);
+    await resizeWorkspace(widths[2]);
     await page.waitForFunction(
       () => {
         const current = document.querySelector('.timeline-grid nav [aria-current="step"]');
@@ -1372,7 +1377,7 @@ else process.exit(2);
     );
     assert.ok(await page.getByLabel("Replay recorded agent edits").isChecked());
     await shot("checkpoint-branch-phone", true);
-    await page.setViewportSize(widths[0]);
+    await resizeWorkspace(widths[0]);
     await page.getByText("1 recorded file change", { exact: true }).waitFor();
     await shot("checkpoint-branch", true);
     await btn("Create branch").click();
