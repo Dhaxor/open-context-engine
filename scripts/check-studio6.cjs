@@ -903,10 +903,13 @@ else process.exit(2);
       if (startup === "offline") await page.locator(".route-tag").getByText("Offline").waitFor();
       const readyMs = Date.now() - launched;
       assert.equal(requests.length, 0);
-      for (const width of [widths[3], widths[0]]) {
-        await page.setViewportSize(width);
+      for (const [viewport, navigation] of [[widths[3], "detached"], [widths[0], "visible"]]) {
+        await page.setViewportSize(viewport);
+        // The hint remains mounted during resize. Wait for the responsive
+        // drawer to close or dock before auditing the unobscured workspace.
+        await page.locator(".wb-nav").waitFor({ state: navigation });
         await hint.waitFor();
-        await shot("onboarding-" + startup + "-" + width.width, true);
+        await shot("onboarding-" + startup + "-" + viewport.width, true);
       }
       await hint
         .getByRole("button", { name: unavailable ? "Find local models" : "Check edit support" })
