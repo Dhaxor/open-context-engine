@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OllamaEmbeddingProvider, chunkTextsByBatchBudget } from "./embedder";
+import { ollamaServer } from "./ollama";
 
 describe("OllamaEmbeddingProvider", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("only removes trailing slashes and a final /v1, preserving proxy paths", () => {
+    const base = "http://box:11434/proxy";
+    expect(ollamaServer(base + "/v1///")).toBe(base);
+    const nested = base + "/".repeat(50_000) + "v10";
+    expect(ollamaServer(nested + "///")).toBe(nested);
+  });
 
   it.each(["http://box:11434", "http://box:11434/", "http://box:11434/v1", "http://box:11434/v1/"])("finds the embeddings of the server at %s", async baseUrl => {
     const asked: string[] = [];

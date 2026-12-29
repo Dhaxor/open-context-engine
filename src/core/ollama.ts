@@ -4,7 +4,10 @@
  * else at the server is found without it.
  */
 export function ollamaServer(address?: string): string {
-  return (address || process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/+$/, "").replace(/\/v1$/, "");
+  const base = address || process.env.OLLAMA_BASE_URL || "http://localhost:11434";
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  return base.slice(0, base.endsWith("/v1", end) ? end - 3 : end);
 }
 
 /** Is a local Ollama actually running? Used by `oce setup` to lead with it. */

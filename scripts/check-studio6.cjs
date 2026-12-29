@@ -20,8 +20,10 @@ async function check(scenario) {
     APPDATA: root,
     LOCALAPPDATA: root,
   };
-  for (const k of ["PATH", "SystemRoot", "PATHEXT", "ComSpec", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH"])
+  for (const k of ["PATH", "SystemRoot", "PATHEXT", "ComSpec", "NODE_PATH"])
     if (process.env[k]) env[k] = process.env[k];
+  // The CLI also launches a browser. Its temporary HOME has no Playwright cache.
+  env.PLAYWRIGHT_BROWSERS_PATH = require("./browser-cache.cjs")(chromium.executablePath());
   const report = process.env.TRACE_TEST_REPORT === "1";
   const startup = process.env.TRACE_TEST_START;
   const experience = process.env.TRACE_TEST_EXPERIENCE === "1";

@@ -164,6 +164,10 @@ describe("a definition lookup", () => {
     expect(find("shop::Cart::total")).toEqual(["cart.cpp:1 int& Cart::total() {"]);
     expect(find("Cart::total_")).toEqual(["cart.h:3   int total_ = 0;"]);
     expect(find("Other::total")).toEqual([]);
+    expect(find("::total")).toEqual([]);
+    expect(find("Cart:::total")).toEqual([]);
+    expect(find("Cart::total:")).toEqual([]);
+    expect(find("0".repeat(50_000))).toEqual([]);
   }));
 
   it("finds the variable that an enum without a name is the type of", () => lookup({
