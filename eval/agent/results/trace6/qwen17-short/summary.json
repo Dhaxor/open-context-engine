@@ -1,0 +1,580 @@
+{
+  "runtime": "llama.cpp",
+  "build": "b13368-7b923e60a",
+  "context": 12288,
+  "digest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "settings": {
+    "temperature": 0,
+    "max_tokens": 512,
+    "reasoning_effort": "none"
+  },
+  "timeoutMs": 180000,
+  "repairs": 0,
+  "order": "Alternating, Trace first",
+  "summary": {
+    "runs": [
+      {
+        "harness": "Trace",
+        "passed": 1,
+        "firstPass": 1,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 1262842,
+        "tokens": null
+      },
+      {
+        "harness": "OpenCode 1.19.6",
+        "passed": 0,
+        "firstPass": 0,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 1397749,
+        "tokens": null
+      }
+    ],
+    "model": "qwen3:1.7b",
+    "tasks": [
+      {
+        "id": "fix-failing-test",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "fix-failing-test",
+            "ok": false,
+            "failure": "verification",
+            "steps": 3,
+            "toolCalls": 2,
+            "durationMs": 126492,
+            "reportedTokens": 4487,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          },
+          {
+            "id": "fix-failing-test",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180007,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "create-module",
+        "outcomes": [
+          true,
+          false
+        ],
+        "results": [
+          {
+            "id": "create-module",
+            "ok": true,
+            "steps": 2,
+            "toolCalls": 1,
+            "durationMs": 104473,
+            "reportedTokens": 2774,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          },
+          {
+            "id": "create-module",
+            "ok": false,
+            "failure": "verification",
+            "steps": 2,
+            "toolCalls": 1,
+            "durationMs": 136774,
+            "reportedTokens": 7978,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          }
+        ]
+      },
+      {
+        "id": "rename-symbol",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "rename-symbol",
+            "ok": false,
+            "failure": "verification",
+            "steps": 3,
+            "toolCalls": 8,
+            "durationMs": 129762,
+            "reportedTokens": 4740,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          },
+          {
+            "id": "rename-symbol",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180124,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "delete-dead-code",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "delete-dead-code",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180436,
+            "repairs": 0
+          },
+          {
+            "id": "delete-dead-code",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180113,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "add-endpoint",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "add-endpoint",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180437,
+            "repairs": 0
+          },
+          {
+            "id": "add-endpoint",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180067,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "test-driven-feature",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "test-driven-feature",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180381,
+            "repairs": 0
+          },
+          {
+            "id": "test-driven-feature",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180155,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "cross-file-dependency",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "cross-file-dependency",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180459,
+            "repairs": 0
+          },
+          {
+            "id": "cross-file-dependency",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180265,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "precision-edit",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "precision-edit",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180402,
+            "repairs": 0
+          },
+          {
+            "id": "precision-edit",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180244,
+            "repairs": 0
+          }
+        ]
+      }
+    ],
+    "shared": 0,
+    "different": 1,
+    "timeChange": null,
+    "tokenChange": null
+  },
+  "runs": [
+    {
+      "task": "fix-failing-test",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1136,
+          "output": 93
+        },
+        {
+          "input": 1245,
+          "output": 63
+        },
+        {
+          "input": 1735,
+          "output": 215
+        }
+      ],
+      "idleWaitMs": 258,
+      "measured": 4487,
+      "consistent": true
+    },
+    {
+      "task": "fix-failing-test",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3808,
+          "output": 20
+        },
+        {
+          "input": 3966,
+          "output": 31
+        },
+        {
+          "input": 4015,
+          "output": 20
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 255,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "create-module",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3814,
+          "output": 153
+        },
+        {
+          "input": 3984,
+          "output": 27
+        }
+      ],
+      "idleWaitMs": 507,
+      "measured": 7978,
+      "consistent": true
+    },
+    {
+      "task": "create-module",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1170,
+          "output": 205
+        },
+        {
+          "input": 1396,
+          "output": 3
+        }
+      ],
+      "idleWaitMs": 254,
+      "measured": 2774,
+      "consistent": true
+    },
+    {
+      "task": "rename-symbol",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1131,
+          "output": 113
+        },
+        {
+          "input": 1453,
+          "output": 216
+        },
+        {
+          "input": 1731,
+          "output": 96
+        }
+      ],
+      "idleWaitMs": 252,
+      "measured": 4740,
+      "consistent": true
+    },
+    {
+      "task": "rename-symbol",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 253,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "delete-dead-code",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 1549,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "delete-dead-code",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1126,
+          "output": 66
+        },
+        {
+          "input": 1269,
+          "output": 32
+        },
+        {
+          "input": 1366,
+          "output": 115
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 1019,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "add-endpoint",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1152,
+          "output": 47
+        },
+        {
+          "input": 1498,
+          "output": 58
+        },
+        {
+          "input": 1577,
+          "output": 62
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 68076,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "add-endpoint",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3824,
+          "output": 50
+        },
+        {
+          "input": 3909,
+          "output": 35
+        },
+        {
+          "input": 3962,
+          "output": 20
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 2599,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "test-driven-feature",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3860,
+          "output": 99
+        },
+        {
+          "input": 3987,
+          "output": 45
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 1013,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "test-driven-feature",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1216,
+          "output": 32
+        },
+        {
+          "input": 1806,
+          "output": 32
+        },
+        {
+          "input": 2396,
+          "output": 23
+        },
+        {
+          "input": 2476,
+          "output": 32
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 260,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "cross-file-dependency",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1159,
+          "output": 160
+        },
+        {
+          "input": 1378,
+          "output": 67
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 2399,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "cross-file-dependency",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3829,
+          "output": 54
+        },
+        {
+          "input": 3901,
+          "output": 54
+        },
+        {
+          "input": 3973,
+          "output": 54
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 280,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "precision-edit",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3863,
+          "output": 20
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 536,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "precision-edit",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1193,
+          "output": 40
+        },
+        {
+          "input": 1810,
+          "output": 62
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 10401,
+      "measured": null,
+      "consistent": false
+    }
+  ]
+}

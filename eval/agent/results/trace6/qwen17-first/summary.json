@@ -1,0 +1,190 @@
+{
+  "runtime": "llama.cpp",
+  "build": "b13368-7b923e60a",
+  "context": 12288,
+  "digest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "settings": {
+    "temperature": 0,
+    "max_tokens": 512,
+    "reasoning_effort": "none"
+  },
+  "timeoutMs": 180000,
+  "repairs": 0,
+  "order": "Alternating, Trace first",
+  "summary": {
+    "runs": [
+      {
+        "harness": "Trace",
+        "passed": 1,
+        "firstPass": 1,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 352380,
+        "tokens": null
+      },
+      {
+        "harness": "OpenCode 1.19.6",
+        "passed": 0,
+        "firstPass": 0,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 320817,
+        "tokens": null
+      }
+    ],
+    "model": "qwen3:1.7b",
+    "tasks": [
+      {
+        "id": "fix-failing-test",
+        "outcomes": [
+          true,
+          false
+        ],
+        "results": [
+          {
+            "id": "fix-failing-test",
+            "ok": true,
+            "steps": 3,
+            "toolCalls": 2,
+            "durationMs": 172233,
+            "reportedTokens": 6413,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          },
+          {
+            "id": "fix-failing-test",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180104,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "create-module",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "create-module",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180147,
+            "repairs": 0
+          },
+          {
+            "id": "create-module",
+            "ok": false,
+            "failure": "verification",
+            "steps": 2,
+            "toolCalls": 1,
+            "durationMs": 140713,
+            "reportedTokens": 7982,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          }
+        ]
+      }
+    ],
+    "shared": 0,
+    "different": 1,
+    "timeChange": null,
+    "tokenChange": null
+  },
+  "runs": [
+    {
+      "task": "fix-failing-test",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1576,
+          "output": 121
+        },
+        {
+          "input": 2124,
+          "output": 167
+        },
+        {
+          "input": 2313,
+          "output": 112
+        }
+      ],
+      "idleWaitMs": 263,
+      "measured": 6413,
+      "consistent": true
+    },
+    {
+      "task": "fix-failing-test",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3808,
+          "output": 20
+        },
+        {
+          "input": 3966,
+          "output": 28
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 256,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "create-module",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3815,
+          "output": 154
+        },
+        {
+          "input": 3986,
+          "output": 27
+        }
+      ],
+      "idleWaitMs": 1009,
+      "measured": 7982,
+      "consistent": true
+    },
+    {
+      "task": "create-module",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1610,
+          "output": 167
+        },
+        {
+          "input": 1821,
+          "output": 36
+        },
+        {
+          "input": 2039,
+          "output": 92
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 254,
+      "measured": null,
+      "consistent": false
+    }
+  ]
+}

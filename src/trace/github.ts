@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseCi } from "./ci";
-import { randomUUID } from "node:crypto";
+import { parseIssue } from "./issue-intake";
+import { staleIssue, type CommentChannel, type CommentTarget } from "./issue-comments";
+import { createHash, randomUUID } from "node:crypto";
 import { reviewLines, validateReview, type PullReview, type ReviewFile } from "./pull-review";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -40,6 +42,36 @@ export class GitHub {
   private async gh(cwd: string, ...args: string[]) {
     return this.run("gh", [...args, "--repo", this.repo], cwd);
   }
+  commentChannel(cwd:string): CommentChannel {
+    const root="repos/"+this.repo+"/issues";
+    const api=(name:string,input?:string)=>this.run("gh",["api","--hostname","github.com",name,...(input?["--method","POST","--input","-"]:[])],cwd,input);
+    const target=(row:any):CommentTarget[]=>{
+      const issue=parseIssue(row);
+      if(!issue||issue.tracker!=="GitHub"||issue.ref.toLowerCase()!==(this.repo+"#"+row.number).toLowerCase()||row.state!=="open"||row.locked!==false||!Number.isSafeInteger(row.id)||!Number.isFinite(Date.parse(row.updated_at)))return [];
+      return [{ref:issue.ref,title:issue.title,version:createHash("sha256").update(JSON.stringify([row.id,row.updated_at,issue])).digest("hex"),updated:new Date(row.updated_at).toISOString()}];
+    }
+    return {
+      source:{tracker:"GitHub",id:randomUUID(),label:this.repo},
+      list:async signal=>{
+        signal.throwIfAborted();
+        const rows=JSON.parse(await api(root+"?state=open&per_page=40&sort=updated"));
+        if(!Array.isArray(rows)||rows.length>40)throw Error("Could not read GitHub issues.");
+        return rows.flatMap(target);
+      },
+      prepare:async(review,signal)=>{
+        signal.throwIfAborted();
+        const number=review.ref.split("#")[1];
+        if(!/^[1-9]\d{0,15}$/.test(number))throw Error(staleIssue);
+        const endpoint=root+"/"+number;
+        const [live]=target(JSON.parse(await api(endpoint)));
+        if(live?.version!==review.version||live.ref!==review.ref)throw Error(staleIssue);
+        return async text=>{
+          const result=JSON.parse(await api(endpoint+"/comments",JSON.stringify({body:text})));
+          if(!Number.isSafeInteger(result?.id))throw Error("Unconfirmed comment.");
+        }
+      }
+    };
+  }
   async list(cwd: string) {
     const [issues, prs] = await Promise.all([
       this.gh(cwd, "issue", "list", "--limit", "20", "--json", "number,title"),
@@ -50,7 +82,7 @@ export class GitHub {
         "--limit",
         "20",
         "--json",
-        "number,title,headRefName,headRefOid,reviewDecision,statusCheckRollup",
+        "number,title,headRefName,headRefOid,reviewDecision,statusCheckRollup,mergeable",
       ),
     ]);
     return {
@@ -61,6 +93,7 @@ export class GitHub {
         branch: p.headRefName,
         revision: p.headRefOid,
         decision: p.reviewDecision,
+        mergeable:p.mergeable,
         checks: (p.statusCheckRollup ?? []).map((c: any) => ({
           name: c.name || c.context,
           status: c.conclusion || c.state || c.status,

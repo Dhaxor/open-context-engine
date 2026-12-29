@@ -100,6 +100,10 @@ export class HybridRetriever {
     this.cache = cache ?? new QueryCache();
   }
 
+  recentFileScore(path: string): number {
+    return this.recency?.scores.get(path) ?? 0;
+  }
+
   setRecencyScores(scores: RecencyScores): void {
     this.recency = scores;
   }

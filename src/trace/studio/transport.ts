@@ -13,6 +13,8 @@ export type EvidenceAnchor = { revision: string; column?: number };
 
 export interface TraceTransportHandlers {
   onEvent: (envelope: TraceEnvelope) => void;
+  /** Browser only. Pin the session selected by the first HTTP snapshot. */
+  onScope?: (address: string) => void;
   onConnectionChange: (connected: boolean) => void;
   onError?: (message: string) => void;
   /** The session behind the stream was replaced (a rebuilt or new conversation)
@@ -22,7 +24,56 @@ export interface TraceTransportHandlers {
 
 export type ContextAction = "pin" | "unpin" | "evict" | "restore";
 
+export interface SessionSummary {
+  primary?: boolean;
+  createdAt?: string;
+  activityAt?: string;
+  existingBranch?: boolean;
+  id: string;
+  title: string;
+  status: "starting" | "ready" | "failed" | "closed";
+  branch?: string;
+  error?: string;
+  changedFiles: number;
+  running: boolean;
+  needsApproval?: boolean;
+  active: boolean;
+}
+
+/** The first list response also advertises the capabilities of this host. */
+export interface StudioSessions {
+  sessions: SessionSummary[];
+  parallel: boolean;
+  projects?: string[];
+  inbox?: import("../inbox").InboxItem[];
+  alerts?: import("../alerts").AlertSignal[];
+  tasks?: import("../tasks").Task[];
+  workers?: number;
+  canManagePlugins?: boolean;
+  canManageRoutines?: boolean;
+  issueComments?: boolean;
+  canImportHistory?: boolean;
+  peerReview?: boolean;
+  liveReview?: boolean;
+  phoneState?: { state: import("../phone").PhonePanel["state"]; project?: number };
+  observerStates?: import("../observer-access").AccessPanel["state"][];
+  localGit?: boolean;
+  resumeScheduled?: boolean;
+  prepare?: string;
+  checkMode?: import("../verification").CheckMode;
+  checkCleanup?: ReturnType<typeof import("../../agent/command-runner").checkCleanup>;
+  github?: string;
+  terminal?: boolean;
+  inspectApp?: string;
+  inspectStatic?: string;
+  inspectServer?: string;
+  commands?: string[];
+}
+
 export interface TraceTransport {
+  readonly editor?:boolean;
+  chooseCheck?: (command:string)=>Promise<boolean>;
+  command?(name:"settings"):Promise<unknown>;
   connect(): void;
   stop(): void;
   /** Point at a different session (null = the host's active one). The cursor
@@ -30,8 +81,8 @@ export interface TraceTransport {
   switchTo(sessionId: string | null): void;
   getSessionId(): string | null;
 
-  sessions(): Promise<{ sessions: any[]; parallel: boolean; projects?: string[]; inbox?: import("../inbox").InboxItem[]; tasks?: import("../tasks").Task[]; workers?:number; canManagePlugins?:boolean; canManageRoutines?:boolean; canImportHistory?:boolean; peerReview?:boolean; liveReview?:boolean; phoneState?:{state:import("../phone").PhonePanel["state"];project?:number}; observerStates?:import("../observer-access").AccessPanel["state"][]; localGit?:boolean; resumeScheduled?:boolean; prepare?:string; checkMode?:import("../verification").CheckMode; checkCleanup?:ReturnType<typeof import("../../agent/command-runner").checkCleanup>; github?:string; terminal?:boolean; inspectApp?:string; inspectStatic?:string; inspectServer?:string; commands?: string[] }>;
-  workspace?(action: string, fields?: Record<string,unknown>, signal?:AbortSignal): Promise<any>;
+  sessions(): Promise<StudioSessions>;
+  workspace?(action: string, fields?: Record<string,unknown>, signal?:AbortSignal, notify?:boolean): Promise<any>;
   switchProject?(index: number, session?: string|null): void;
   task?(control: string, id: string, fields?: Record<string,unknown>, notify?: boolean): Promise<any>;
   createSession(title: string): Promise<any>;
@@ -65,7 +116,7 @@ export interface StudioHost {
   confirm(message: string): Promise<boolean>;
   ask(message: string, placeholder?: string): Promise<string | null>;
   /** A `path:line` citation was clicked. */
-  openFile(path: string, line: number): void;
+  openFile(path: string, line: number,anchor?:EvidenceAnchor): void;
 }
 
 export const browserHost: StudioHost = {

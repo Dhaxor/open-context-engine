@@ -13,29 +13,64 @@
 const { resolveDesktopConfig, desktopProvider } = require("../dist/trace/desktop/config");
 const { desktopLaunch } = require("../dist/trace/desktop/launch");
 const { createCheckChooser } = require("../dist/trace/desktop/checks");
-const { LayoutStore } = require("../dist/trace/desktop/layout-store");
+const { AlertQueue, readAlerts, initialAlerts, alertSignals, silent } = require("../dist/trace/alerts");
+const { inboxItems } = require("../dist/trace/inbox");
+const { LayoutStore, AlertStore } = require("../dist/trace/desktop/layout-store");
 const { app, BrowserWindow, Menu, Notification, dialog, shell, ipcMain } = require("electron");
 const path = require("path");
 
 const {
-  MENU_ACTION_IDS, WindowStateStore, attentionFor, isTrustedUrl, externalWebLink,
+  MENU_ACTION_IDS, WindowStateStore, isTrustedUrl, externalWebLink,
   menuTemplate, parseDeepLink, studioUrl,
 } = require("../dist/trace/desktop/shell");
 const { openStudioProject } = require("../dist/cli/studio-project");
 const { startTraceServer } = require("../dist/trace/server");
 
 const PROTOCOL = "trace";
+let desktopUpdates;
+let closing;
+let stopAlerts;
+let updateAlerts;
+function stopBackend(){
+  stopAlerts?.();
+  closing??=(async()=>{await server?.close();await built?.close();})();
+  return closing;
+}
+function updaterMenu(){
+  if(!app.isPackaged)return;
+  const file=path.join(__dirname,"release-channel.json");
+  const fs=require("node:fs");
+  if(!fs.existsSync(file))return;
+  const config=JSON.parse(fs.readFileSync(file,"utf8"));
+  if(config.platform!==process.platform||config.arch!==process.arch||
+    (process.platform==="linux"&&!process.env.APPIMAGE))return;
+  desktopUpdates=require("./updates.cjs").updates({
+    app,dialog,updater:require("./update-runtime.cjs").runtime(config),
+    canRestart:()=>!hasDrafts&&!built.session.isRunning()&&!built.registry?.list().some(item=>item.running||item.checking)&&
+      !built.registry?.taskInfo().tasks.some(task=>["queued","working","checking"].includes(task.stage)),
+    shutdown:stopBackend,refresh:installMenu,
+  });
+}
 
 let mainWindow = null;
 let server = null;
 let built = null;
 let windowState = null;
 let pendingDeepLink = null;
+let nextWorkspace;
+let hasDrafts = false;
 
 // One instance owns the index; a second would open the same SQLite file twice.
-if (!app.requestSingleInstanceLock()) {
+// Some Linux launchers add this switch if the host lacks user namespaces.
+// Refuse before opening any workspace, even if a launcher silently added it.
+if (app.commandLine.hasSwitch("no-sandbox")) {
+  dialog.showErrorBox("Trace requires Chromium sandboxing",
+    "Use a regular user account and a sandbox-compatible installation. On Linux, try the Debian package or browser Studio.");
+  app.exit(1);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.enableSandbox();
   app.on("second-instance", (_event, argv) => {
     const link = argv.find(a => a.startsWith(`${PROTOCOL}://`));
     if (link) handleDeepLink(link);
@@ -65,6 +100,7 @@ async function main() {
 
   const chooseCheck = createCheckChooser(check);
   const layouts = new LayoutStore(app.getPath("userData"));
+  const alertStore = new AlertStore(app.getPath("userData"));
   const trusted = event => {
     const frame = event.senderFrame;
     return !!mainWindow && !mainWindow.isDestroyed() && !!frame &&
@@ -73,10 +109,23 @@ async function main() {
   };
   // One synchronous read before first paint. Writes acknowledge persistence
   // asynchronously, including failures on a read-only profile.
+  ipcMain.on("trace:drafts", (event, dirty) => {
+    if (trusted(event) && typeof dirty === "boolean") hasDrafts = dirty;
+  });
   ipcMain.on("trace:layout-read", event => {
     event.returnValue = trusted(event) ? layouts.read() : null;
   });
   ipcMain.handle("trace:layout-save", (event, raw) => trusted(event) && layouts.save(raw));
+  ipcMain.on("trace:alerts-read", event => {
+    event.returnValue = trusted(event) ? alertStore.read() : null;
+  });
+  ipcMain.handle("trace:alerts-save", (event, value) => {
+    if (!trusted(event) || !alertStore.save(value)) return false;
+    alertSettings = readAlerts(value) ?? initialAlerts;
+    updateAlerts?.();
+    return true;
+  });
+  alertSettings = readAlerts(alertStore.read()) ?? initialAlerts;
   ipcMain.handle("trace:choose-check", (event, value) =>
     chooseCheck(value, () => !!built?.registry && trusted(event), async command => {
       const result = await dialog.showMessageBox(mainWindow, {
@@ -87,6 +136,7 @@ async function main() {
       return result.response === 1;
     }));
   createWindow();
+  try{updaterMenu();}catch{log("Automatic desktop updates unavailable for this installation.");}
   installMenu();
 
   app.on("activate", () => {
@@ -97,7 +147,7 @@ async function main() {
 
 async function startBackend(workspace, launch) {
   built = await openStudioProject({
-    opts: { ...launch, workspace, watch: true, provider: desktopProvider(workspace), hub: "ollama" },
+    opts: { ...launch, workspace, watch: true, provider: desktopProvider(workspace), automaticModel:true, hub: "ollama" },
     diag: { progress: log, info: log, warn: log, error: log, debug: () => {} },
     resolveConfig: resolveDesktopConfig,
     fatal: (message) => { throw new Error(message); },
@@ -109,20 +159,63 @@ async function startBackend(workspace, launch) {
     registry: built.registry,
     port: 0,
     staticDir: path.join(__dirname, "..", "dist", "trace", "studio"),
+    reviewModelDownload: async ({ name, size, origin }) => {
+      const owner = mainWindow;
+      const current = () => !closing && !!owner && owner === mainWindow && !owner.isDestroyed() &&
+        !owner.webContents.isDestroyed() && isTrustedUrl(owner.webContents.getURL(), server.port);
+      if (!current()) return false;
+      const estimate = size >= 1e9 ? (size / 1e9).toFixed(1) + " GB" : Math.round(size / 1e6) + " MB";
+      const result = await dialog.showMessageBox(owner, {
+        type: "question", buttons: ["Cancel", "Download"], defaultId: 0, cancelId: 0,
+        message: "Download " + name + " with Ollama?",
+        detail: "Ollama at " + origin + " will contact the model registry and store about " + estimate +
+          " on disk. The transfer continues if you close Local models. Your active model stays selected.",
+      });
+      return result.response === 1 && current();
+    },
     onLog: log,
   });
 
-  // Desktop notifications are the one thing the shell adds to the web surface:
-  // an agent that blocks on approval while you are in another window is
-  // otherwise invisible.
-  built.session.subscribe(envelope => {
-    const focused = !!(mainWindow && mainWindow.isFocused());
-    const notice = attentionFor(envelope.event, focused);
-    if (!notice || !Notification.isSupported()) return;
-    const notification = new Notification({ title: notice.title, body: notice.body });
-    notification.on("click", focusWindow);
-    notification.show();
-  });
+  stopAlerts = watchAlerts(built.registry);
+}
+
+let alertSettings = initialAlerts;
+
+// Keep polling the native registry even if Chromium throttles a hidden tab.
+// The renderer has no API to choose the system message or open arbitrary links.
+function watchAlerts(registry) {
+  if (!registry || !Notification.isSupported()) return;
+  const queue = new AlertQueue();
+  let current;
+  const update = () => {
+    if (closing) return;
+    const focused = !mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused();
+    if (silent(alertSettings, Date.now()) || focused) {
+      current?.close();
+      current = undefined;
+    }
+    if (alertSettings.mode === "off") { queue.poll([], alertSettings, focused); return; }
+    try {
+      const sessions = registry.list();
+      const inbox = inboxItems(0, sessions, registry.taskInfo().tasks);
+      const next = queue.poll(alertSignals(0, sessions, inbox), alertSettings, focused);
+      if (!next) return;
+      current?.close();
+      current = new Notification({ title: next.title, body: next.body });
+      const notice = current;
+      current.on("click", () => {
+        if (current !== notice || closing || silent(alertSettings, Date.now())) return;
+        focusWindow();
+        send("trace:open-alert", next.target);
+      });
+      current.show();
+    } catch { /* OS notifications are optional. */ }
+  };
+  updateAlerts = update;
+  update();
+  const timer = setInterval(update, 2000);
+  timer.unref();
+  return () => { updateAlerts = undefined; clearInterval(timer); current?.close(); current = undefined; };
 }
 
 function createWindow() {
@@ -156,7 +249,21 @@ function createWindow() {
   mainWindow.on("resize", persist);
   mainWindow.on("move", persist);
   mainWindow.on("close", persist);
-  mainWindow.on("closed", () => { mainWindow = null; });
+  mainWindow.on("closed", () => { mainWindow = null; hasDrafts = false; });
+  // BrowserWindow.close, Quit, Reload and switching projects must all offer
+  // the same choice. Electron otherwise silently blocks the attempted close.
+  const owner = mainWindow;
+  owner.webContents.on("will-prevent-unload", event => {
+    const response = dialog.showMessageBoxSync(owner, {
+      type: "warning",
+      message: "Discard unsaved work?",
+      detail: "Unsent messages and unsaved file edits in this window will be lost.",
+      buttons: ["Keep working", "Discard and leave"],
+      defaultId: 0, cancelId: 0,
+    });
+    if (response === 1) event.preventDefault();
+    else nextWorkspace = undefined;
+  });
 
   // The renderer may only ever be our own loopback origin; anything else is a
   // link the user clicked and belongs in their real browser.
@@ -191,6 +298,7 @@ function installMenu() {
     "toggle-rail": () => send("trace:toggle-rail"),
   };
   const template = bindMenu(menuTemplate(process.platform), actions);
+  if(desktopUpdates)template.push(desktopUpdates.menu());
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -217,7 +325,13 @@ async function chooseWorkspace() {
 
 async function openWorkspace() {
   const workspace = await chooseWorkspace();
-  if (!workspace) return;
+  if (!workspace || nextWorkspace) return;
+  // Do not register a relaunch until every window has agreed to close.
+  nextWorkspace = workspace;
+  app.quit();
+}
+
+function handOff(workspace) {
   // A new checkout must not inherit the previous project's check commands.
   const runtime = process.env.TRACE_SOURCE_RUNTIME;
   if (process.defaultApp && runtime && path.resolve(process.argv[1]) === path.resolve(runtime)) {
@@ -227,7 +341,6 @@ async function openWorkspace() {
     const entry = process.defaultApp ? [path.resolve(process.argv[1])] : [];
     app.relaunch({ args: [...entry, "--workspace", workspace] });
   }
-  app.quit();
 }
 
 function registerProtocol() {
@@ -273,7 +386,30 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", async () => {
-  try { await (server && server.close()); } catch {}
-  try { await (built && built.close()); } catch {}
+// A before-quit listener runs even on a cancelled quit. Start shutdown only
+// once Electron has closed the windows, and let the backend flush its writes.
+let quitting = false;
+let stopped = false;
+app.on("will-quit", event => {
+  if (stopped) return;
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  desktopUpdates?.close();
+  void stopBackend()
+    .catch(() => log("Trace could not finish closing this workspace."))
+    .finally(() => {
+      // On Windows even a resolved shutdown promise can run inside the
+      // cancelled will-quit dispatch. Electron ignores a reentrant quit.
+      // Wait a full turn before registering a relaunch or requesting exit.
+      setImmediate(() => {
+        try {
+          if (nextWorkspace) handOff(nextWorkspace);
+        } catch {
+          log("Could not open the next workspace. Start Trace again to choose a folder.");
+        }
+        stopped = true;
+        app.quit();
+      });
+    });
 });

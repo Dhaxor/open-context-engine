@@ -14,6 +14,12 @@ const source = (name: string): Impact => ({
   tests: [{ path: name + ".test.ts", via: "imports" }],
 });
 
+it("prefers a module's own test over incidental imports without displacing measured coverage",()=>{
+  const input=source("clock");
+  input.tests.unshift({path:"async.test.ts",via:"imports"});
+  expect(rankTests([input],[],[])[0].path).toBe("clock.test.ts");
+  expect(rankTests([input],[{path:input.path,total:3,hit:1,stale:false,namedTests:["async.test.ts"]}],[])[0].path).toBe("async.test.ts");
+});
 it("ranks related failures and aggregate coverage gaps while distinguishing direct test evidence", () => {
   const ranked = rankTests(
     [source("math"), source("str"), source("empty")],
@@ -70,7 +76,7 @@ it("uses exact indexed test names in LCOV only for fresh files with executed lin
       bm25Search: () => [],
     };
     const tools = new WorkspaceTools(
-      { getWorkspaceRoot: () => root, getStore: () => db, getIndexedPaths: () => paths } as any,
+      { getWorkspaceRoot: () => root, getStore: () => db, getIndexedPaths: () => paths, getPolicy: () => undefined } as any,
       {} as any,
       root,
     );

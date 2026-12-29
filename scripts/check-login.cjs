@@ -56,7 +56,9 @@ check(async ({ cwd, env, home, crash, calls, until, schedule, sessions, spend, u
     await assert.rejects(service("enable-login", "--full-auto"));
     await assert.rejects(service("enable-login", "--resume-scheduled"));
     assert(!fs.existsSync(entry));
+    const started = Date.now();
     assert.match(await service("enable-login", ...options), /Registered/);
+    console.log(`Created and verified the sign-in entry in ${Date.now() - started} ms.`);
     await assert.rejects(service("enable-login", ...options));
     assert.match(await service("status"), /stopped[\s\S]*registered/);
     const original = fs.readFileSync(profile, "utf8"),

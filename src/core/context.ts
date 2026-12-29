@@ -724,7 +724,16 @@ export class OpenContext {
    *  of it among constants and the fields of classes. `Cart::add` is the `add`
    *  of `Cart`. */
   findSymbolDefinitions(symbol: string, limit = 5): Chunk[] {
-    const [, scope, name = symbol] = /(\w+)::([^:]+)$/.exec(symbol) ?? [];
+    // Only the innermost owner matters. Scan back once rather than retrying
+    // a match from every position in a long, unqualified identifier.
+    const colon = symbol.lastIndexOf(":");
+    let scope = "", name = symbol;
+    if (colon >= 2 && symbol[colon - 1] === ":" && colon + 1 < symbol.length) {
+      let start = colon - 1;
+      while (start > 0 && /\w/.test(symbol[start - 1])) start--;
+      scope = symbol.slice(start, colon - 1);
+      if (scope) name = symbol.slice(colon + 1);
+    }
     const inScope = (c: Chunk) => !scope || c.parentSymbol === scope || !!c.parentSymbol?.endsWith(`::${scope}`);
     const named = this.store.getChunksBySymbol(name, scope ? 2000 : 100).filter(inScope);
     const found = joinParts(scope ? [...this.store.getChunksBySymbol(symbol, 100), ...named] : named);
@@ -754,6 +763,7 @@ export class OpenContext {
   /** Store access for capability modules (LSP symbol lookup) that need the
    *  anchor data but not the retrieval pipeline. Not for mutation. */
   getStore(): SqliteStore { return this.store; }
+  recentFileScore(path: string): number { return this.retriever.recentFileScore(path); }
 
   getIndexedFiles(): { path: string; chunkCount: number; lastModified: number }[] {
     const state = this.store.getState(this.workspaceRoot, this.embeddingConfig.provider, this.embedder.getModel());

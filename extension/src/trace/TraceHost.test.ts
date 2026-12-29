@@ -166,6 +166,30 @@ describe("TraceHost", () => {
         vi.unstubAllEnvs();
     });
 
+    it("reuses a single refreshed stack for a settings event and simultaneous turns", async () => {
+        const { host: h } = host();
+        const registry = await h.ready();
+        const before = registry.active();
+        const id = before!.meta().id;
+        vscode.workspace._config.set("llm.model", "changed-for-next-turn");
+        vscode.workspace._fireConfig("openContext.llm.model");
+        const [a, b] = await Promise.all([h.sessionForTurn(null), h.sessionForTurn(id)]);
+        expect(a).toBe(b);
+        expect(a).not.toBe(before);
+        expect(a).toBe(registry.get(id));
+        expect(built).toHaveLength(2);
+        h.dispose();
+    });
+
+    it("will not send a delayed turn to a different active conversation", async () => {
+        const { host: h } = host();
+        const registry = await h.ready();
+        const previous = registry.activeId_()!;
+        await h.newConversation(null);
+        await expect(h.sessionForTurn(previous)).rejects.toThrow(/no longer open/);
+        h.dispose();
+    });
+
     it("applies an approval mode changed in settings to every open session", async () => {
         const { host: h } = host();
         const registry = await h.ready();

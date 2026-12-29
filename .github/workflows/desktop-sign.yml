@@ -1,0 +1,60 @@
+name: Sign Trace desktop for review
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, target: win32-x64, environment: desktop-windows }
+          - { runner: macos-latest, target: darwin-arm64, environment: desktop-macos }
+          - { runner: macos-15-intel, target: darwin-x64, environment: desktop-macos }
+          - { runner: ubuntu-22.04, target: linux-x64, environment: desktop-linux }
+    name: Verify ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    environment: ${{ matrix.environment }}
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm run build
+      - run: npm --prefix desktop ci --ignore-scripts --no-audit --no-fund
+      - run: node desktop/node_modules/electron/install.js
+      - run: npm --prefix desktop run check:updates
+      - name: Confirm native runner target
+        run: node -e "if(process.platform+'-'+process.arch!=='${{ matrix.target }}')process.exit(1)"
+      - name: Package with platform checks and sign update manifest
+        env:
+          TRACE_UPDATE_PUBLIC_KEY: ${{ vars.TRACE_UPDATE_PUBLIC_KEY }}
+          TRACE_UPDATE_SIGNING_KEY: ${{ secrets.TRACE_UPDATE_SIGNING_KEY }}
+          TRACE_WINDOWS_PUBLISHER: ${{ vars.TRACE_WINDOWS_PUBLISHER }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm --prefix desktop run dist:signed
+      - uses: actions/upload-artifact@v6
+        with:
+          name: review-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            desktop/release/Trace-*.exe
+            desktop/release/Trace-*.zip
+            desktop/release/Trace-*.dmg
+            desktop/release/Trace-*.AppImage
+            desktop/release/trace-*.json

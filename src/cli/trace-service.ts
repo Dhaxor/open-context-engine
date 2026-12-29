@@ -28,6 +28,12 @@ function endpoint(name: string) {
   return join("/tmp", "trace-" + name, "control");
 }
 
+/** Public identifier for detecting a replacement supervisor across a reconnect. */
+export function serviceInstance(root:string) {
+  const name=readFileSync(join(directory(root), "instance"), "utf8").split(" ",1)[0];
+  endpoint(name);
+  return name;
+}
 export async function serviceCommand(root: string, action: string) {
   if (!["status", "stop", "url"].includes(action)) throw Error("Use --service status, url, stop, start, enable-login or disable-login.");
   let name: string, authorization: string;

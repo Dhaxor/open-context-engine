@@ -47,6 +47,8 @@ export class TracePanel implements vscode.Disposable {
         panel.onDidDispose(() => this.dispose());
     }
 
+    get whenLoaded(): Promise<void> { return this.bridge.whenLoaded; }
+
     dispose(): void {
         if (TracePanel.current === this) TracePanel.current = undefined;
         this.bridge.dispose();

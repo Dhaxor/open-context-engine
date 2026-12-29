@@ -844,6 +844,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     if(extras.length) {
       const row=page.locator(".desk-engine").filter({hasText:"Custom agent"});
       await row.getByRole("button",{name:"Test"}).click();
+      await button("Send test").click();
       await row.getByText(/Connected/).waitFor();
     }
     await shot("agents");
@@ -1161,7 +1162,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     replies[count+2] = ["str-replace", { path: "index.js", old_str: brokenExport, new_str: repairExport(3) }];
     await button(/^Run task$/).click();
     await page.getByLabel("Goal and plan").fill("Update @index.js to export three");
-    await page.locator(".wb-scope summary").click();
+    await page.locator(".wb-scope > summary").click();
     await page.locator(".wb-scope").getByText(/index.js/).first().waitFor();
     if (extras.length) {
       const routing=page.locator('select[name="agent"]');
@@ -1172,6 +1173,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       await page.getByText(/Starting hands this session/).waitFor();
       await routing.selectOption("");
       await page.locator('select[name="reviewer"]').selectOption("acp");
+    }
+    if(extras.length){
+      assert(await button("Start task").isDisabled());
+      await page.getByRole("checkbox",{name:"Approve sharing for this task"}).check();
     }
     await shot("task-dialog");
     await page.setViewportSize({width:375,height:740});
@@ -1284,6 +1289,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     if(extras.length){
       await button("Select agent").click();
       await page.locator(".desk-engine").filter({hasText:"Custom agent"}).getByRole("button",{name:"Use"}).click();
+      await button("Share and switch").click();
       await page.locator(".agent-button").filter({hasText:"Custom agent"}).waitFor();
       await page.getByRole("textbox",{name:"Message",exact:true}).fill("Did you receive previous turns?");
       await button("Send").click();
@@ -1349,7 +1355,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     assert(await button("Land changes").isDisabled());
     await page.keyboard.press("Escape");
     await button("Resume task").click();
-    await page.locator(".wb-task summary").filter({hasText:/Checks passed/}).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({hasText:/Checks passed/}).waitFor();
     assert.equal(count, beforeRestart + 1);
     await button(/^Review( · [0-9]+)?$/).click();
     page.once("dialog",d=>d.accept("Keep the public API stable"));
@@ -1382,15 +1388,15 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     await page.getByLabel("Extra checks").fill("3");
     await shot("schedule");
     await button("Schedule task").click();
-    await page.locator(".wb-task summary").filter({hasText:"Scheduled"}).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({hasText:"Scheduled"}).waitFor();
     assert.equal(await page.getByText(/Restart recovery enabled/).count(),1);
     assert.equal(await page.getByText("Follow-up checks · 3 left · every 6 hours").count(),1);
     await button("Pause task").click();
     await button("Resume task").click();
     await page.getByText(/Restart recovery enabled/).waitFor({state:"detached"});
-    await page.locator(".wb-task summary").filter({hasText:"Scheduled"}).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({hasText:"Scheduled"}).waitFor();
     await button("Cancel task").click();
-    await page.locator(".wb-task summary").filter({hasText:"cancelled"}).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({hasText:"cancelled"}).waitFor();
     assert.equal(count,scheduledCount,"A scheduled task ran before it was due");
     // A second worktree has a different path. Only the normalized diagnostic,
     // checks and failed tree can cause an approved hint to reach this repair.
@@ -1401,9 +1407,9 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     await page.getByLabel("Goal and plan").fill("Update @index.js to export four");
     await button(/^Start task$/).click();
     // Same four model turns, two local checks and worktree creation as the first repair.
-    await page.locator(".wb-task summary").filter({hasText:"Checks passed"}).waitFor({timeout:30000})
+    await page.locator(".wb-task > div > details > summary").filter({hasText:"Checks passed"}).waitFor({timeout:30000})
       .catch(async error => {
-        console.error("Repair turns",count-scheduledCount,"task status",await page.locator(".wb-task summary").allTextContents());
+        console.error("Repair turns",count-scheduledCount,"task status",await page.locator(".wb-task > div > details > summary").allTextContents());
         throw error;
       });
     assert.equal(count,scheduledCount+4);
@@ -1412,7 +1418,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     const userText=payload.messages.filter(m=>m.role==="user").flatMap(m=>Array.isArray(m.content)?m.content.map(p=>p.text):[m.content]);
     assert(userText.some(text=>text?.includes(preview)),"The agent should see the exact approved preview");
     assert(prompts[scheduledCount+2].includes("index.js:1 — Filled a missing expression"));
-    await page.locator(".wb-task summary").click();
+    await page.locator(".wb-task > div > details > summary").click();
     await page.getByText(/Used approved repair/).waitFor();
     await button(/^Intelligence$/).click();
     await button("Verified repairs").click();
@@ -1425,7 +1431,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     await page.keyboard.press("Escape");
     await button("Review rollback").click();
     await button("Roll back task").click();
-    await page.locator(".wb-task summary").filter({hasText:"original Git tree verified"}).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({hasText:"original Git tree verified"}).waitFor();
     await button(/^Intelligence$/).click();
     await button("Verified repairs").click();
     await library.getByText("No verified repairs yet").waitFor();

@@ -12,6 +12,17 @@ import type { ContextBucket, ContextSnapshot, GraphEdgeRef, RetrievalStage, Retr
 
 export { scoreColor, SCORE_RAMP, BUCKET_COLORS };
 
+/** Decimal sizes match the model registry and the local runtime's RAM estimates. */
+export function modelSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "unknown";
+  return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+}
+
+/** Pair an integer count with the exact unit used by the task or check. */
+export function quantity(n: number, unit: string, plural = unit + "s") {
+  return n.toLocaleString() + " " + (n === 1 ? unit : plural);
+}
+
 /** A positive metered charge should never look like an explicitly free call. */
 export function modelUSD(usd: number) {
   if (!Number.isFinite(usd) || usd < 0) return "unknown";

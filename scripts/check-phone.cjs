@@ -116,6 +116,7 @@ async function main(proxy = false) {
         };
         await pair();
         await panel.getByLabel("Share future model responses").check();
+        assert(await panel.getByLabel("Allow status after going offline").isDisabled());
         await panel.getByLabel("Review and decide single file edits").check();
         assert.equal(await panel.getByLabel("Share future model responses").isChecked(), true);
         await shot(desktop, "permissions");
@@ -158,7 +159,10 @@ async function main(proxy = false) {
         await button(panel, "Close").click();
         await phone.goto("about:blank");
         await pair();
+        await panel.getByLabel("Allow status after going offline").check();
+        assert(await panel.getByLabel("Review and decide single file edits").isDisabled());
         await button(panel, "Connect phone").click();
+        await phone.getByText(/Reconnect until expiry/).waitFor();
         await phone.getByText("Live", { exact: true }).waitFor();
         assert.equal(await phone.getByText("Ready for review.", { exact: true }).count(), 0);
         await button(phone, "Disconnect").click();

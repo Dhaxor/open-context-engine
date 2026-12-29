@@ -75,7 +75,9 @@ function shortcut(node: string, script: string, id: string, digest: string) {
       {
         windowsHide: true,
         stdio: "ignore",
-        timeout: 20000,
+        // Cold PowerShell and COM initialization can take more than 20 seconds
+        // on busy Windows hosts. Keep a bound on the entire verified write.
+        timeout: 90_000,
         env: {
           ...process.env,
           TRACE_NODE: node,
@@ -85,6 +87,10 @@ function shortcut(node: string, script: string, id: string, digest: string) {
       },
     );
     return readFileSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT")
+      throw new Error("Windows timed out creating the Trace shortcut. Sign-in launch was not enabled.", { cause: error });
+    throw error;
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

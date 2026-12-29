@@ -6,17 +6,20 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 const product = require("../package.json");
+const release = require("./release.cjs");
 const version = require("./package.json").devDependencies.electron;
 const output = path.join(__dirname, "release");
 
 function run(binary, args, cwd, env = process.env) {
-  const result = spawnSync(binary, args, { cwd, env, stdio: "inherit", windowsHide: true });
+  const child = { ...env };
+  for (const key of Object.keys(child)) if (/^(CSC_|APPLE_|TRACE_UPDATE_SIGN)/.test(key)) delete child[key];
+  const result = spawnSync(binary, args, { cwd, env: child, stdio: "inherit", windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0)
     throw Error(path.basename(binary) + " failed (" + (result.signal || result.status) + ")");
 }
 
-function stage(dir) {
+function stage(dir, channel) {
   if (!process.env.npm_execpath)
     throw Error("Run with npm --prefix desktop run pack, dist, test:pack or start.");
   for (const name of [
@@ -57,21 +60,23 @@ function stage(dir) {
     filter: (f) => !fs.lstatSync(f).isSymbolicLink() && !/(\.test\.js|\.d\.ts|\.map)$/.test(f),
   });
   fs.mkdirSync(path.join(dir, "desktop"));
-  for (const name of ["main.js", "preload.js"])
+  for (const name of ["main.js", "preload.js", "updates.cjs"])
     fs.copyFileSync(path.join(__dirname, name), path.join(dir, "desktop", name));
+  if (channel) release.stageChannel(path.join(dir, "desktop"), channel);
   const {
     author,
     license,
     description,
     homepage,
-    version: release,
+    version: desktopVersion,
     dependencies,
     optionalDependencies,
   } = product;
   const meta = {
     name: "trace-desktop",
     productName: "Trace",
-    version: release,
+    desktopName: "trace-desktop.desktop",
+    version: desktopVersion,
     private: true,
     main: "desktop/main.js",
     description,
@@ -103,12 +108,15 @@ function stage(dir) {
 }
 
 async function main([mode, ...args]) {
-  if (!["start", "dist", "pack", "test"].includes(mode)) throw Error("Unknown desktop build mode.");
+  if (!["start", "dist", "pack", "test", "signed"].includes(mode)) throw Error("Unknown desktop build mode.");
   // macOS aliases /var to /private/var. npm 11 compares --prefix with
   // the physical cwd and can treat a symlinked staging path as a dependency.
+  const channel = mode === "signed" ? release.releaseConfig(process.platform, process.arch) : undefined;
+  if (channel && fs.existsSync(output) && fs.readdirSync(output).length)
+    throw Error("Use a fresh empty desktop/release directory. Keep earlier installers separate.");
   const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "trace-runtime-"));
   try {
-    const electron = stage(dir);
+    const electron = stage(dir, channel);
     if (mode === "start") {
       const cwd = process.env.INIT_CWD || root;
       // A source launch owns a temporary Electron runtime. Keep it alive
@@ -129,7 +137,7 @@ async function main([mode, ...args]) {
     const artifacts = await build({
       projectDir: dir,
       targets:
-        mode === "dist" || (mode === "test" && args.includes("--dist"))
+        mode === "dist" || mode === "signed" || (mode === "test" && args.includes("--dist"))
           ? platform.createTarget()
           : platform.createTarget("dir"),
       publish: "never",
@@ -141,7 +149,7 @@ async function main([mode, ...args]) {
         productName: "Trace",
         directories: { output },
         electronVersion: version,
-        electronDist: path.join(__dirname, "node_modules", "electron", "dist"),
+        electronDist: path.join(path.dirname(require.resolve("electron/package.json")), "dist"),
         npmRebuild: false,
         icon: path.join(root, "web", "logo.png"),
         files: [
@@ -156,17 +164,31 @@ async function main([mode, ...args]) {
         protocols: [{ name: "Trace", schemes: ["trace"] }],
         win: { target: ["nsis", "zip"] },
         mac: { category: "public.app-category.developer-tools", target: ["dmg", "zip"] },
+        // Override v26's desktop entry argument. A desktop shortcut must
+        // request the same Chromium isolation as a direct launch.
+        appImage: { executableArgs: [] },
         linux: {
+          syncDesktopName: true,
           category: "Development",
           target: ["AppImage", "deb"],
           // The npm author has no email. Debian requires a maintainer contact.
           maintainer: "Open Context Engine <hello@opencontextengine.com>",
         },
+        ...(channel ? release.releaseOptions(channel) : {}),
       },
     });
+    if (channel) await release.attest(channel, output, appOutDir, product.version);
     console.log("Trace", product.version, "built in", output);
     for (const file of artifacts) console.log(path.basename(file));
     if (mode === "test") {
+      if (process.platform === "linux" && args.includes("--dist")) {
+        const image = artifacts.find((file) => file.endsWith(".AppImage"));
+        if (!image) throw Error("Missing AppImage");
+        run(image, ["--appimage-extract", "trace-desktop.desktop"], dir);
+        const entry = fs.readFileSync(path.join(dir, "squashfs-root", "trace-desktop.desktop"), "utf8");
+        if (!/^Exec=AppRun %U$/m.test(entry) || !/^StartupWMClass=trace-desktop$/m.test(entry))
+          throw Error("AppImage launcher must use Trace window identity and keep sandboxing enabled.");
+      }
       const binary =
         process.platform === "win32"
           ? "Trace.exe"

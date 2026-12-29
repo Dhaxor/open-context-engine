@@ -2,6 +2,47 @@
   max-width: 892px;
   height: min(88dvh, 684px);
 }
+.market-section {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--edge);
+}
+.market-section button {
+  color: var(--ink2);
+  font-size: var(--type-body);
+  font-weight: 500;
+  background: transparent;
+  min-height: 40px;
+  cursor: pointer;
+  border: 0;
+  padding: var(--s1) var(--s3);
+  border-radius: var(--radius-sm);
+}
+.market-section button:hover {
+  background: var(--lift);
+  color: var(--ink);
+}
+.market-section button[aria-pressed="true"] {
+  color: var(--prompt);
+  background: var(--prompt-dim);
+}
+.skill-market pre {
+  background: var(--void);
+  padding: var(--s3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--edge);
+  font: var(--type-body) / 1.6 var(--type-sans);
+  white-space: pre-wrap;
+  margin: 0;
+}
+.skill-market .wb-path {
+  overflow-wrap: anywhere;
+}
+.skill-market section label input[type="checkbox"] {
+  flex: none;
+}
 .market {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);

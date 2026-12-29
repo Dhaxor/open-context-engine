@@ -7,17 +7,18 @@ const path = require("node:path");
 const { execFileSync, spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { randomUUID } = require("node:crypto");
-const model = "qwen3:0.6b";
+const model = process.env.TRACE_TEST_INSTALLED === "1" ? "qwen3:0.6b" : "qwen2.5-coder:7b";
 const base = "http://127.0.0.1:11434";
 function simulate() {
   let installed = false;
-  let loaded = false;
+  let loaded = false,
+    sampleRuns = 0;
   const fetch = global.fetch;
   const row = {
     name: model,
-    size: 523000000,
+    size: 4700000000,
     digest: "e".repeat(64),
-    details: { parameter_size: "0.6B", quantization_level: "Q4_K_M" },
+    details: { parameter_size: "7B", quantization_level: "Q4_K_M" },
   };
   global.fetch = async (url, opts) => {
     const dest = String(url);
@@ -29,7 +30,7 @@ function simulate() {
       return Response.json({ done: true });
     }
     if (dest.endsWith("/api/ps"))
-      return Response.json({ models: loaded ? [{ ...row, size: 1024000000, size_vram: 0 }] : [] });
+      return Response.json({ models: loaded ? [{ ...row, size: 5450000000, size_vram: 0 }] : [] });
     if (dest.endsWith("/api/show"))
       return Response.json({
         details: row.details,
@@ -42,7 +43,7 @@ function simulate() {
       return new Response(
         new ReadableStream({
           start(c) {
-            c.enqueue(encode({ status: "pulling", digest: "first", completed: 200000000, total: 523000000 }));
+            c.enqueue(encode({ status: "pulling", digest: "first", completed: 200000000, total: row.size }));
             const timer = setTimeout(() => {
               installed = true;
               c.enqueue(encode({ status: "success" }));
@@ -61,7 +62,35 @@ function simulate() {
       );
     }
     if (dest.endsWith("/v1/chat/completions")) {
-      assert.equal(JSON.parse(opts.body).temperature, 0);
+      const request = JSON.parse(opts.body);
+      assert.equal(request.temperature, 0);
+      const call = { name: "trace_probe", arguments: JSON.stringify({ value: 7 }) };
+      if (request.tools[0]?.function.name === "read-file") {
+        assert.equal(request.max_tokens, 512);
+        assert.deepEqual(
+          request.tools.map((t) => t.function.name),
+          ["read-file", "str-replace"],
+        );
+        assert(!JSON.stringify(request).includes("model-lab"));
+        const path = "example/settings.json";
+        if (request.messages.at(-1).role === "tool") {
+          assert.equal(request.messages.at(-1).tool_call_id, "probe");
+          assert.deepEqual(JSON.parse(request.messages.at(-1).content), { pageSize: 12, theme: "dark" });
+          call.name = "str-replace";
+          call.arguments = JSON.stringify({ path, old_str: "12", new_str: sampleRuns === 1 ? "25" : "24" });
+        } else {
+          sampleRuns++;
+          if (sampleRuns === 3) {
+            await new Promise((_, reject) => {
+              if (opts.signal.aborted) reject(Error("cancelled"));
+              else opts.signal.addEventListener("abort", () => reject(Error("cancelled")), { once: true });
+              setTimeout(() => reject(Error("test did not cancel")), 15000).unref();
+            });
+          }
+          call.name = "read-file";
+          call.arguments = JSON.stringify({ path });
+        }
+      }
       loaded = true;
       return new Response(
         "data: " +
@@ -73,7 +102,7 @@ function simulate() {
                     {
                       index: 0,
                       id: "probe",
-                      function: { name: "trace_probe", arguments: JSON.stringify({ value: 7 }) },
+                      function: call,
                     },
                   ],
                 },
@@ -186,8 +215,12 @@ async function exercise() {
     await page.getByText("Ollama connected", { exact: true }).waitFor();
     await page.getByLabel("Local model", { exact: true }).selectOption(model);
     if (!live) {
+      await page.getByText("Ollama setup default · 4.7 GB", { exact: true }).waitFor();
       await button("Review download").click();
       await shot("model-review");
+      await page.setViewportSize({ width: 320, height: 654 });
+      await shot("model-review-phone");
+      await page.setViewportSize({ width: 1366, height: 800 });
       await button("Confirm download").click();
       await page.getByText(/200 MB of/).waitFor();
       await shot("model-progress");
@@ -208,10 +241,30 @@ async function exercise() {
     if (!(await passed.isVisible()))
       throw Error(await page.locator(".model-room [role=alert]").first().textContent());
     await shot("local-model");
+    if (!live) {
+      await button("Try sample edit").click();
+      await page.getByText("Sample edit stopped", { exact: true }).waitFor();
+      assert.equal(await page.locator(".sample-result li[data-step=failed]").textContent(), "× Verify");
+      await shot("sample-needs-review");
+      await button("Try sample edit").click();
+      await page.getByText("Sample edit passed", { exact: true }).waitFor();
+      assert.equal(await page.locator(".sample-result li[data-step=passed]").count(), 3);
+      assert.match(await page.locator(".sample-result").innerText(), /100 tokens/);
+      assert(!fs.existsSync(path.join(cwd, "example")));
+      await shot("sample-passed");
+    }
     await page.setViewportSize({ width: 375, height: 812 });
     await shot("local-model-mobile");
     assert.equal(roster.selected, "trace");
     if (!live) {
+      const sending = page.waitForRequest(
+        (req) => req.url().includes("/api/workspace") && req.postDataJSON()?.sample === true,
+      );
+      await button("Try sample edit").click();
+      await sending;
+      await button("Stop test").click();
+      await button("Try sample edit").waitFor();
+      await page.locator(".model-room [role=alert]").waitFor({ state: "hidden" });
       const drawer = page.locator(".model-grades");
       await drawer.locator("summary").click();
       const choose = (modelDigest) =>
@@ -288,7 +341,7 @@ async function exercise() {
     const selector = page.locator('select[name="agent"]');
     await selector.selectOption("by:balanced");
     await page.getByLabel("Routing evidence").waitFor();
-    const consent = page.getByRole("checkbox", { name: /Share this session/ });
+    const consent = page.getByRole("checkbox", { name: /Approve sharing for this task/ });
     await consent.waitFor();
     assert(await button("Start task").isDisabled());
     await shot("model-routing");

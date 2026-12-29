@@ -76,6 +76,7 @@ export class VsCodeTransport implements TraceTransport {
     if (!m || typeof m !== "object" || !("kind" in m)) return;
     switch (m.kind) {
       case "trace":
+        if (m.envelope.presentation && m.envelope.seq===0 && m.envelope.event.type==="session") this.cursor=0;
         if (m.envelope.seq > this.cursor) this.cursor = m.envelope.seq;
         this.handlers.onEvent(m.envelope as TraceEnvelope);
         return;
@@ -124,7 +125,30 @@ export class VsCodeTransport implements TraceTransport {
   sessions() { return this.call<{ sessions: SessionRow[]; parallel: boolean }>("sessions"); }
   createSession(title: string) { return this.call<{ id: string; branch?: string; title: string }>("createSession", { title }); }
   reviewSession(id: string) { return this.call<any>("reviewSession", { id }); }
-  landSession(id: string) { return this.call("landSession", { id }); }
+  readonly editor=true;
+  chooseCheck = (command:string) => this.attempt<boolean>("chooseCheck",{command});
+  workspace(action:string,fields:Record<string,unknown>={},signal?:AbortSignal) {
+    if(signal?.aborted)return Promise.reject(signal.reason);
+    const lookup = this.nextId;
+    const abort=()=>{
+      const pending=this.pending.get(lookup);
+      if(pending){
+        this.pending.delete(lookup);
+        this.send({kind:"cancel-query",id:lookup});
+        pending.reject(signal?.reason);
+      }
+    };
+    const result=this.attempt<any>("workspace",{...fields,action,session:this.sessionId??undefined});
+    signal?.addEventListener("abort",abort,{once:true});
+    return result.finally(()=>signal?.removeEventListener("abort",abort));
+  }
+  verifySession(id:string,revision:string) { return this.call<any>("verifySession",{id,revision}); }
+  revertHunk(id:string,revision:string,index:number){return this.attempt<any>("revertHunk",{id,revision,index});}
+  task(control:string,id:string,fields: Record<string,unknown>={},notify=true){
+    const entry={...fields,control,id};
+    return notify?this.call<any>("task",entry):this.attempt<any>("task",entry);
+  }
+  landSession(id: string, revision?:string) { return this.call("landSession", { id,revision }); }
   closeSession(id: string, discardChanges = false) { return this.call("closeSession", { id, discardChanges }); }
   /** Lookups happen per keystroke: a failure is an empty menu, not a notice. */
   files(query: string) { return this.quiet<string[]>("files", { query }, []); }
@@ -141,7 +165,7 @@ export class VsCodeTransport implements TraceTransport {
 
   // ─── the editor around the agent ─────────────────────────────────────────
 
-  openFile(path: string, line = 0) { return this.call("openFile", { path, line }).catch(() => {}); }
+  openFile(path: string, line = 0, anchor?:{revision:string;column?:number}) { return this.call("openFile", { path, line, anchor }).catch(() => {}); }
   openEdit(id: string) { return this.call("openEdit", { id }).catch(() => {}); }
   openChanges(ids: string[], title: string) { return this.call("openChanges", { ids, title }).catch(() => {}); }
   undoEdit(id: string) { return this.call<{ status: "applied" | "undone" }>("undoEdit", { id }); }

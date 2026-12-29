@@ -9,7 +9,37 @@ import { privateLine, reviewPath } from "./review-file";
 export type PhoneConfig = CompanionConfig;
 export const phoneConfig = (port: unknown, origin?: unknown) => companionConfig("phone", port, origin);
 type SessionTarget = { project: number; session: string; trace: TraceSession; registry?: SessionRegistry };
-type Rights = { edits: boolean; answers: boolean };
+type Rights = { edits: boolean; answers: boolean; monitor?: boolean };
+// Only outcome counts leave the task journal. Keep task titles, check names,
+// logs, branch names, identities and repository paths out of status access.
+const stages = [
+  "queued",
+  "working",
+  "checking",
+  "repairing",
+  "paused",
+  "blocked",
+  "ready",
+  "cancelled",
+] as const;
+export type PhoneWork = {
+  stage: (typeof stages)[number];
+  passed: number;
+  failed: number;
+  needsReview: boolean;
+};
+export function progress(target: SessionTarget): PhoneWork | undefined {
+  const task = target.registry?.tasks?.list().find((t) => t.session === target.session && t.attached);
+  if (!task || !stages.includes(task.stage)) return;
+  const checks = task.stage === "ready" || task.stage === "blocked" ? (task.checks ?? []) : [];
+  return {
+    stage: task.stage,
+    passed: checks.filter((c) => c.passed === true).length,
+    failed: checks.filter((c) => c.passed === false).length,
+    needsReview: !!(task.awaitingCriteria || task.plan?.awaiting || task.conflict),
+  };
+}
+
 type Info = { project: number; session: string; ticket: string; until: number };
 export type PhonePanel =
   | { state: "off"; origin: string }
@@ -38,6 +68,7 @@ export type PhoneSnapshot =
       input: number;
       output: number;
       activity: string[];
+      work?: PhoneWork;
       answer?: string;
       edit?: Edit;
       desktop: boolean;
@@ -66,8 +97,8 @@ function inspect(trace: TraceSession, request: PendingApproval) {
       args.replace_all ||
       typeof before !== "string" ||
       !before.trim() ||
-      (after.length > 0 && !after.trim()) ||
       typeof after !== "string" ||
+      (after.length > 0 && !after.trim()) ||
       before.length + after.length > 6000 ||
       [before, after].some((v) => v.split("\n").some(privateLine)) ||
       !tools.gitPathAllowed(path)
@@ -184,7 +215,9 @@ export class PhoneAccess {
         p.project !== target.project ||
         ![5, 15, 60].includes(action.minutes) ||
         typeof action.answers !== "boolean" ||
-        typeof action.edits !== "boolean"
+        typeof action.edits !== "boolean" ||
+        (action.monitor !== undefined && typeof action.monitor !== "boolean") ||
+        (action.monitor && (action.edits || action.answers))
       )
         throw Error("Review the request from the original session.");
       this.panel = {
@@ -196,7 +229,9 @@ export class PhoneAccess {
         device: p.device,
         edits: action.edits,
         answers: action.answers,
+        ...(action.monitor ? { monitor: true } : {}),
       };
+      if (action.monitor) this.untilSeen = 0;
       this.record("Connected");
     }
     this.schedule();
@@ -310,7 +345,7 @@ export class PhoneAccess {
   read(key: string): PhoneSnapshot | undefined {
     const p = this.view();
     if (!this.key || key !== this.key || p.state === "off" || p.state === "inviting") return;
-    this.untilSeen = Date.now() + 25000;
+    this.untilSeen = p.state === "active" && p.monitor ? 0 : Date.now() + 25000;
     this.schedule();
     if (p.state === "pending") return { state: "pending", code: p.code, until: p.until };
     const session = this.target!.trace,
@@ -322,6 +357,8 @@ export class PhoneAccess {
       until: p.until,
       ...this.stats,
       activity: [...this.activity],
+      ...(p.monitor ? { monitor: true } : {}),
+      work: progress(this.target!),
       answers: p.answers,
       edits: p.edits,
       answer: p.answers ? this.answer : undefined,

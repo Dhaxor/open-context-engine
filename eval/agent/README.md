@@ -5,6 +5,100 @@ what the agent *does*. A prompt tweak, tool change, or provider swap can leave
 retrieval metrics untouched while quietly breaking the agent's ability to
 finish a job — this suite is the canary for that.
 
+## Studio, evidence and recovery
+
+[Inspect the Trace 6 runs](results/trace6/README.md), including the failed attempts.
+After building, run `node eval/agent/check-results.cjs` to recompute the saved comparison,
+validate context totals and inspect latency and recovery. Run
+`node eval/agent/check-results.cjs --pair /tmp/trace-pair-01` on your own
+paired output. Use `node eval/agent/check-results.cjs --trace-only /tmp/trace-trial`
+for a Trace-only run. The checker separates the metered initial requests from
+whole-task usage. It compares the selected task definitions, repair budget,
+timeout, run order, model digest, grades and measured usage. It reads JSON
+only and never executes commands from a report.
+
+From a source checkout, build the CLI and Studio once. The browser test
+uses Playwright 1.58.2, Chromium and axe-core 4.10.3. The CI job named
+**Studio outcomes and remote worker recovery** installs these in a separate
+directory. Choose new output filenames since the runners refuse to overwrite
+previous measurements.
+
+```sh
+npm run build
+TRACE_BENCH_JSON=context.json npm run bench:context
+TRACE_CONTEXT_VALIDATION=1 TRACE_BENCH_JSON=context-validation.json npm run bench:context
+TRACE_BENCH_JSON=studio.json npm run bench:studio
+TRACE_BENCH_JSON=reconnect.json node eval/agent/recovery.cjs
+TRACE_TEST_SESSION=1 node scripts/check-studio6.cjs
+```
+
+**Context.** [context.json](context.json) contains 16 development questions
+and eight additional cases. `TRACE_CONTEXT_VALIDATION=1` selects a separate
+[set of 16 questions](context-validation.json) about features such as
+multi-project search and preview navigation. Both sets informed tuning.
+Run [context.cjs](context.cjs) on a clean
+checkout. It copies top-level TypeScript sources and tests in `src/core`,
+`src/agent` and `src/trace` to a disposable directory, normalizes CRLF to LF
+and records a digest. Every method sees the same query and keyword-only index.
+The expected file, symbol and test are withheld from retrieval. The cases are
+public examples from this codebase, so expect tuning on this material.
+
+- `search` uses ordinary traced search with the agent's 24,000-character
+  tool limit and truncation behavior.
+- `searchAtBudget` requests the same search under a 6,400-character budget.
+- `compiled` requests the task plan with source excerpts enabled and a
+  1,600-estimated-token budget. The runner checks each cited file revision
+  and line range. The source opt-in is deliberate for the comparison.
+
+Each table cell shows whether the intended implementation (I), a symbol
+within its cited section (S) and its test (T) were included, then the
+estimated token count. A dash means missing. The reduction uses the ratio
+of summed prompt estimates. The estimator is the CLI's rounded-up UTF-16
+length divided by four. It excludes follow-up reads, answers and tool
+definitions. A mention of a test does not establish coverage or a passing
+result. Compare digests before comparing numbers across runs.
+
+**Studio.** [experience.cjs](experience.cjs) launches the built CLI against
+a scripted loopback model, submits an edit in a real browser, checks the
+resulting file and runs five assertions outside the checkout. Timing starts
+at CLI launch and includes index creation. The fixture already has a
+working endpoint. This isolates UI and harness overhead. Use the agent
+suite below for model quality.
+
+The runner cycles through all five modes once cold and 20 times warm. It
+times a DOM click through the animation frame following the first frame
+showing the active mode and its container. Source timing includes the document read
+and the first editable surface, including the native text area when available.
+Editor timing always waits for the full syntax editor to render. Frame intervals measure browser animation
+callbacks during switching. They do not measure a physical display.
+Report the viewport, browser, cold timings, percentiles and slow frames.
+Try a quiet machine and several fresh launches before comparing builds.
+CI enforces correctness, leaving hardware-dependent latency as a measurement.
+
+**Recovery.** One browser goes offline during a streamed answer longer
+than the exact event ring. Then 100 evenly distributed resume cursors
+reconnect to that same run over HTTP. Each replay must restore the turn
+contents, checkpoint hashes, cursor, phase, approval id and usage observed
+by an uninterrupted subscriber. A repeated model call fails the run.
+`TRACE_RECOVERY_TRIALS` accepts 2–500. These are cursor checks against one
+stream. They do not estimate reliability across independent outages.
+`TRACE_TEST_SESSION=1` separately tests another client switching the default
+session, an isolated worktree edit after reconnect, a concurrent close,
+and recovery of both a message and source changes without resubmission.
+
+**Repeated browser disconnects.** [recovery.cjs](recovery.cjs) launches ten
+fresh CLI processes, repositories and browsers by default. Each browser
+loses its connection ten times during a sequence of edits. A TCP relay
+on loopback interrupts the session before or after a file write. The
+host finishes the turn while disconnected. Every fourth response exceeds
+2,000 events. The test checks the resume cursor, transcript order, model
+request count, exact file bytes and unsent draft. It times restoration
+from the relay reopening until the browser shows the result and draft.
+An assertion failure stops the run and preserves the partial results.
+`TRACE_RECOVERY_SESSIONS` and `TRACE_RECOVERY_TURNS` each accept 1–20.
+This exercises browser reconnection to a running host. Process restarts,
+network latency and outages across independent users are outside this test.
+
 ## Running
 
 ```bash
@@ -130,7 +224,7 @@ local model on a private host. This example uses four CPU threads.
 ```sh
 llama-server --host 127.0.0.1 --port 8088 --model /absolute/path/model.gguf \
   --alias qwen3:1.7b --threads 4 --threads-batch 4 --ctx-size 12288 \
-  -np 1 -ngl 0 --jinja --reasoning off --no-webui
+  -np 1 -ngl 0 --jinja --reasoning off --no-ui --slots
 ```
 
 In another terminal, use the same OpenCode executable as above.

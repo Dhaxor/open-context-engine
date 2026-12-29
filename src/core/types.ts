@@ -63,7 +63,7 @@ export interface FreshnessReport {
   git: { indexed?: GitState; current: GitState; changed: boolean };
 }
 /** `none` = keyword-only (BM25) search, no embeddings at all. */
-export interface EmbeddingConfig { provider: "openai" | "voyage" | "ollama" | "local" | "none"; model: string; apiKey?: string; baseUrl?: string;
+export interface EmbeddingConfig { offline?: boolean; provider: "openai" | "voyage" | "ollama" | "local" | "none"; model: string; apiKey?: string; baseUrl?: string;
   /** Length of the model's vectors. 0 when unknown: `local` and `ollama` then
    *  take it from the first vector the model returns. */
   dimension: number; batchSize: number; }

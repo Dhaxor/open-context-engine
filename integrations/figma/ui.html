@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>Trace · Export frame</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+    body {
+      font: 13px/1.5 system-ui;
+      margin: 16px;
+      background: var(--figma-color-bg);
+      color: var(--figma-color-text);
+    }
+    h1 {
+      font-size: 16px;
+      margin: 0 0 12px;
+    }
+    img {
+      display: block;
+      width: 100%;
+      height: 180px;
+      object-fit: contain;
+      background: var(--figma-color-bg-secondary);
+    }
+    p {
+      margin: 8px 0 16px;
+      color: var(--figma-color-text-secondary);
+    }
+    button {
+      font: inherit;
+      min-height: 40px;
+      border-radius: 6px;
+      border: 0;
+      padding: 8px 12px;
+      background: var(--figma-color-bg-secondary);
+      color: inherit;
+      cursor: pointer;
+    }
+    button:hover {
+      background: var(--figma-color-bg-hover);
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    #save {
+      background: var(--figma-color-bg-brand);
+      color: var(--figma-color-text-onbrand);
+    }
+    #save:hover {
+      background: var(--figma-color-bg-brand-hover);
+    }
+    footer {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+  </style>
+  <body>
+    <h1>Send a frame to Trace</h1>
+    <img alt="Selected frame" id="preview" />
+    <p id="dimensions" role="status">Preparing preview…</p>
+    <p>
+      Save an image and visible layer measurements on this device. Attach the file in Studio to review what
+      your model will receive.
+    </p>
+    <footer><button id="close">Close</button><button disabled id="save">Save frame</button></footer>
+    <script>
+      const save = document.querySelector("#save");
+      document.querySelector("#close").onclick = () => parent.postMessage({ pluginMessage: "done" }, "*");
+      window.onmessage = (e) => {
+        if (e.source !== parent || e.data?.pluginMessage?.format !== "trace.frame/1") return;
+        const { bytes, ...frame } = e.data.pluginMessage;
+        const reader = new FileReader();
+        reader.onload = () => {
+          document.querySelector("#preview").src = reader.result;
+          document.querySelector("#dimensions").textContent =
+            frame.width + " × " + frame.height + " · " + frame.layers.length + " measured layers";
+          save.disabled = false;
+          save.onclick = () => {
+            const link = document.createElement("a");
+            const url = URL.createObjectURL(
+              new Blob([JSON.stringify({ ...frame, image: reader.result.split(",")[1] })], {
+                type: "application/json",
+              }),
+            );
+            link.href = url;
+            link.download = "design.trace-frame";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+          };
+        };
+        reader.readAsDataURL(new Blob([bytes], { type: "image/png" }));
+      };
+    </script>
+  </body>
+</html>

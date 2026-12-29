@@ -77,6 +77,12 @@ describe("TraceBridge", () => {
     let h: ReturnType<typeof harness>;
     beforeEach(() => { h = harness(); });
 
+    it("rejects editor-only operations from the sidebar",async()=>{
+        for (const method of ["workspace","task","chooseCheck","revertHunk"]){
+            expect(await h.rpc(method,{command:"npm test"})).toMatchObject({ok:false,error:expect.stringContaining("trusted")});
+        }
+    });
+
     it("replays the session from the start on subscribe, then streams live", async () => {
         await h.send({ kind: "subscribe", sessionId: null, since: 0 });
         const traces = h.posted.filter(m => m.kind === "trace").map(m => m.envelope.event.type);

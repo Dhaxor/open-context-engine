@@ -1,3 +1,4 @@
+import { SessionList } from "./session-list";
 import { ToolPrices } from "./spending";
 import { desktopChecks } from "../desktop/checks";
 import { IssuePicker, IssueReview, verifyIssues, type LinkedIssue } from "./issues";
@@ -6,25 +7,30 @@ import {ProfileLibrary,Recipients,SkillSummary} from "./profiles";
 import {checkBindings, type Profile, type InstalledProfile} from "../profile";
 import { WorkerReview } from "./worker-review";
 import {fromCapture} from "./references";
+import {VisualCompare, ElementSources, Sizes, type OpenSource} from "./visual";
 import {ServerCapture} from "./server-capture";
 import { describePreview, stepsOf } from "../preview-steps";
 import * as React from "react";
 import { Undo2, ArrowDownRight, ArrowUpLeft, BookMarked, Ticket, Check, ChevronsUpDown, FileCode2, Pencil, ListTree,
   PanelsTopLeft, Smartphone, Radio, Puzzle, Inbox, ChartNoAxesColumn, Bot, Layers3, Github, FolderGit2, GitBranch, History, Network, PanelLeftClose, Pause, Play, Plus, RotateCw,
-  Search, Square, Terminal, TestTubeDiagonal, X } from "lucide-react";
+  Search, Square, Terminal, TestTubeDiagonal, Workflow, X } from "lucide-react";
 import type { HubData } from "./desk";
 import type { LensHit } from "../language";
 import type { WorkspaceTools } from "../intelligence";
 import type { Task } from "../tasks";
+import type { AcceptanceRequest } from "../acceptance";
+import { CriteriaEditor, CriteriaButton, blankCriteria } from "./acceptance";
 import type { Impact, DocumentView, ChangeImpact } from "../intelligence";
 import type { SessionMeta } from "../../agent/session-store";
 import type { SessionSummary } from "./components";
 import type { EvidenceAnchor, TraceTransport } from "./transport";
-import { policies, routeTask, type Preference } from "../routing";
+import { categories, type MemoryControl } from "../task-kind";
+import { EvidencePlan, RiskPlan } from "./context-plan";
+import { policies, routeTask, routeSimilar, suggestRoute, engineKey, sameModel, type Preference } from "../routing";
 import { basename, modelUSD } from "../format";
 import { ProjectRules } from "./project-rules";
 
-export type Job = Task & { conflict?:import("../worker-resolution").ConflictNotice; slots?:number; ciRearm?: boolean; rollbackTicket?: string; restoreTree?: string; restore?: import("../rollback").RestoreFile[]; attached?: boolean; stopping?: string; waiting?: string };
+export type Job = Task & { awaitingCriteria?:boolean; conflict?:import("../worker-resolution").ConflictNotice; slots?:number; ciRearm?: boolean; rollbackTicket?: string; restoreTree?: string; restore?: import("../rollback").RestoreFile[]; attached?: boolean; stopping?: string; waiting?: string };
 type Client = TraceTransport;
 type Open = (file: string, line?: number) => void;
 const message = (e: unknown) => e instanceof Error ? e.message : "Operation failed";
@@ -41,7 +47,23 @@ export function Modal({ title, close, children, wide }: {
 }) {
   const ref = React.useRef<HTMLDialogElement>(null);
   // Close before React detaches the node so native focus restoration can run.
-  React.useLayoutEffect(() => { const el = ref.current!; el.showModal(); return () => el.close(); }, []);
+  React.useLayoutEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    // A narrower window can wrap earlier content and push the focused
+    // control behind the dialog footer, without generating a focus event.
+    const reveal = new ResizeObserver(() => {
+      const field = document.activeElement;
+      if (field instanceof HTMLElement && field.closest("dialog") === el && field.closest(".wb-form")) {
+        field.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    reveal.observe(el);
+    return () => {
+      reveal.disconnect();
+      el.close();
+    };
+  }, []);
   return <dialog className="wb-modal" data-wide={wide} aria-label={title} ref={ref}
     onCancel={e => { e.preventDefault(); close(); }}>
     <header><strong>{title}</strong><Icon label="Close" onClick={close}><X/></Icon></header>
@@ -104,9 +126,9 @@ export function WorktreeRecovery({ job, client, close, attached, refresh }: {
   </Modal>;
 }
 
-export function Navigator({ view, attention, projects, project, switchProject, sessions, jobs, select, create, close, collapse,
+export function Navigator({ automations, view, attention, projects, project, switchProject, sessions, jobs, select, create, close, collapse,
   recover, history, palette, go, board, git, github, plugins, observers, phone, children }: {
-  view: string; attention: number;
+  automations:boolean; view: string; attention: number;
   go: (action:string)=>void; board:boolean; git:boolean; github?:string; plugins:boolean; observers:boolean; phone?:boolean;
   projects: string[]; project: number; switchProject: (n: number) => void;
   sessions: SessionSummary[]; jobs: Job[]; select: (id: string) => void;
@@ -123,7 +145,17 @@ export function Navigator({ view, attention, projects, project, switchProject, s
       <select aria-label="Project" value={project} onChange={e => switchProject(+e.target.value)}>
         {projects.map((p,i) => <option key={p} value={i}>{projects.some(q => q !== p && basename(p) === basename(q)) ? (i+1)+" · "+basename(p)+" ("+p+")" : basename(p)}</option>)}
       </select><ChevronsUpDown/></label>
+    <button className="wb-launch" onClick={()=>go("task")}><Plus/>New task</button>
+    <button onClick={palette}><Search/> Commands <kbd>Ctrl K</kbd></button>
     <button aria-pressed={view==="inbox"} onClick={()=>go("inbox")}><Inbox/> Inbox {attention>0&&<kbd className="needs-attention">{attention}</kbd>}</button>
+    {automations&&<button onClick={()=>go("engineering")}><Workflow/> Automations</button>}
+    <SessionList key={project} sessions={sessions} jobs={jobs} select={select} create={create} close={close}/>
+    {jobs.some(t => !t.attached) && <div className="wb-label">Saved tasks</div>}
+    {jobs.filter(t => !t.attached).map(t => <div key={t.id} className="wb-session">
+      <button onClick={() => recover(t)}><RotateCw/><span>{t.title}<small data-issue={!!t.recoveryIssue}>{t.recoveryIssue?"Review worktree":"Reattach worktree"}</small></span></button>
+      <Icon label="Dismiss saved task" onClick={() => recover(t,true)}><X/></Icon>
+    </div>)}
+    <div className="wb-label">Workspace</div>
     <button onClick={()=>go("agents")}><Bot/> Agent hub</button>
     {phone && <button onClick={()=>go("phone")}><Smartphone/> Phone access</button>}
     {observers && <button onClick={()=>go("observer")}><Radio/> SDK access</button>}
@@ -133,25 +165,9 @@ export function Navigator({ view, attention, projects, project, switchProject, s
     <button aria-pressed={view==="reports"} onClick={()=>go("reports")}><ChartNoAxesColumn/> Task reports</button>
     {git && <button onClick={()=>go("git")}><GitBranch/> Source control</button>}
     {github && <button onClick={()=>go("github")}><Github/> GitHub</button>}
-    <button onClick={palette}><Search/> Commands <kbd>Ctrl K</kbd></button>
     <button onClick={history}><History/> History</button>
-    <div className="wb-label">Sessions {create && <Icon label="New parallel session" onClick={create}><Plus/></Icon>}</div>
-    {sessions.map((s,i) => {
-      const task = jobs.find(t => t.session === s.id);
-      return <div className="wb-session" key={s.id} data-selected={s.active}>
-        <button disabled={s.status !== "ready"} title={s.error || s.title} onClick={() => select(s.id)}>
-          <GitBranch/><span>{s.title || s.branch || "Workspace"}<small data-approval={s.needsApproval}>{s.needsApproval ? "Needs approval" : task?.stage ?? (s.running ? "working" : s.branch && s.branch !== s.title ? s.branch : i === 0 ? "Primary checkout" : s.status)}
-            {s.changedFiles > 0 && " · " + s.changedFiles + " changed"}</small></span>
-        </button>
-        {i > 0 && <Icon label={"Close " + s.title} disabled={s.running || busy(task)} onClick={() => close(s.id)}><X/></Icon>}
-      </div>;
-    })}
-    {jobs.some(t => !t.attached) && <div className="wb-label">Saved tasks</div>}
-    {jobs.filter(t => !t.attached).map(t => <div key={t.id} className="wb-session">
-      <button onClick={() => recover(t)}><RotateCw/><span>{t.title}<small data-issue={!!t.recoveryIssue}>{t.recoveryIssue?"Review worktree":"Reattach worktree"}</small></span></button>
-      <Icon label="Dismiss saved task" onClick={() => recover(t,true)}><X/></Icon>
-    </div>)}
     {children}
+    <button className="wb-settings" onClick={()=>go("setup")}><PanelsTopLeft/>Setup</button>
   </aside>;
 }
 
@@ -180,16 +196,29 @@ export function HistoryDialog({ client, close, imports, initial="" }: { imports?
 }
 
 let loading: Promise<typeof import("./editor")> | undefined;
-function loadEditor() {
+export function loadEditor() {
   return loading ??= new Promise<typeof import("./editor")>((resolve, reject) => {
     const style = document.createElement("link");
     style.rel = "stylesheet";
     style.href = "/editor.css";
     const script = document.createElement("script");
     script.src = "/editor.js";
-    script.onload = () => resolve((window as any).TraceEditor);
-    script.onerror = () => { loading = undefined; reject(Error("Could not load the editor.")); };
-    document.head.append(style, script);
+    let stopped=false;
+    const failed = () => {
+      if(stopped)return;
+      stopped=true;
+      loading = undefined;
+      style.remove(); script.remove();
+      reject(Error("Could not load the editor."));
+    };
+    let styled=false, scripted=false;
+    const ready=()=>{if(!stopped && styled && scripted)resolve((window as any).TraceEditor);};
+    style.onload=()=>{styled=true;ready();};
+    script.onload=()=>{scripted=true;ready();};
+    script.onerror=style.onerror=failed;
+    // Let Build paint its controls before the first Monaco parse and layout.
+    if(document.hidden)document.head.append(style,script);
+    else requestAnimationFrame(()=>requestAnimationFrame(()=>document.head.append(style,script)));
   });
 }
 
@@ -220,7 +249,7 @@ export function EditorDialog({ client, file, line, anchor, close, saved }: {
     if (!doc || saving) return;
     wait(true);
     try {
-      const next = await client.workspace!("save", { file, revision: doc.revision, text: source.current!.text() });
+      const next = await client.workspace!("save", { file, revision: doc.revision, text: source.current!.text() },undefined,false);
       set(next);
       fail(next.warning || "");
       saved();
@@ -295,6 +324,8 @@ function ImpactMap({ client, file, cite, insert, focus }: {
   const [state, remember] = React.useState<ReturnType<WorkspaceTools["decisions"]>>();
   const [replacing, replace] = React.useState<string>();
   const [noteError, noteFailed] = React.useState("");
+  const initialControl:MemoryControl={category:"architecture",confidence:"confirmed",approved:true};
+  const [control,setControl]=React.useState(initialControl);
   const [revision, refresh] = React.useReducer((n:number)=>n+1,0);
   const [text, edit] = React.useState("");
   const [error, fail] = React.useState("");
@@ -316,8 +347,8 @@ function ImpactMap({ client, file, cite, insert, focus }: {
     wait(true);
     noteFailed("");
     try {
-      remember(await client.workspace!("note", { file, text, remove, replace:replacing, version:state.version }));
-      if (!remove) { edit(""); replace(undefined); }
+      remember(await client.workspace!("note", { file, text, remove, replace:replacing, version:state.version, control }));
+      if (!remove) { edit(""); replace(undefined);setControl(initialControl); }
     } catch (e) { noteFailed(message(e)); } finally { wait(false); }
   }
   return <div className="wb-map">
@@ -357,8 +388,9 @@ function ImpactMap({ client, file, cite, insert, focus }: {
       {noteError && <div role="alert">{noteError}</div>}
       {!state && !noteError && <small>Reading decisions…</small>}
       {state?.notes.map(n => <div className="wb-file" key={n.id}>
-        <span>{n.text}<small>{state.revision===n.revision?"Current":"Outdated"} · {n.revision.slice(0,8)}</small></span>
-        <Icon label="Edit note" disabled={saving || !!text || !!replacing} onClick={()=>{edit(n.text);replace(n.id);}}><Pencil/></Icon>
+        <span>{n.text}<small>{state.revision===n.revision?"Current":"Outdated"} · {n.revision.slice(0,8)}</small>
+        <small>{n.control?categories[n.control.category]+" · "+n.control.confidence:"Project note"} · {n.control?.approved===false?"Private":"Approved"}</small></span>
+        <Icon label="Edit note" disabled={saving || !!text || !!replacing} onClick={()=>{edit(n.text);replace(n.id);setControl(n.control??initialControl);}}><Pencil/></Icon>
         <Icon label="Delete note" disabled={saving || !!replacing} onClick={() => void change(n.id)}><X/></Icon>
       </div>)}
       {!!state?.suggestions.length && !state.notes.some(n=>n.text===state.suggestions.join(" ") && n.revision===state.revision) &&
@@ -367,28 +399,39 @@ function ImpactMap({ client, file, cite, insert, focus }: {
           <button className="btn" disabled={saving || !!replacing || !!text} onClick={()=>edit(state.suggestions.join(" "))}>Use as draft</button>
         </details>}
       <textarea value={text} maxLength={1600} placeholder="Remember a decision about this file…" aria-label="Project note" onChange={e => edit(e.target.value)}/>
+      <div className="memory-rules">
+        <select aria-label="Memory type" value={control.category} onChange={e=>setControl({...control,category:e.target.value as MemoryControl["category"]})}>
+          {Object.entries(categories).map(([key,name])=><option key={key} value={key}>{name}</option>)}
+        </select>
+        <select aria-label="Memory confidence" value={control.confidence} onChange={e=>setControl({...control,confidence:e.target.value as MemoryControl["confidence"]})}>
+          <option value="observed">Observed · tentative</option><option value="confirmed">Confirmed by me</option>
+        </select>
+        <label><input type="checkbox" checked={control.approved} onChange={e=>setControl({...control,approved:e.target.checked})}/>Allow in task prompts</label>
+      </div>
       <small>Tasks use notes only while the matching file is unchanged.</small>
       {replacing && <small>Review the current file first. Saving attaches this decision to its latest loaded revision.</small>}
       <button className="btn" disabled={!text.trim() || saving || !state} onClick={() => void change()}>{replacing?"Update note":"Save note"}</button>
-      {replacing && <button className="btn" disabled={saving} onClick={()=>{replace(undefined);edit("");}}>Cancel edit</button>}
+      {replacing && <button className="btn" disabled={saving} onClick={()=>{replace(undefined);edit("");setControl(initialControl);}}>Cancel edit</button>}
     </>}
   </div>;
 }
 
-function TaskScope({ client, goal }: { client: Client; goal: string }) {
+function TaskScope({ client, goal, includeSource }: { client: Client; goal: string; includeSource:boolean }) {
   const [scope, set] = React.useState<ChangeImpact & ReturnType<WorkspaceTools["forecast"]>>();
   React.useEffect(() => {
     let live = true;
     set(undefined);
     const timer = setTimeout(() => {
-      client.workspace!("scope", { goal }).then(result => { if (live) set(result); }).catch(() => {});
+      client.workspace!("scope", { goal, includeSource }).then(result => { if (live) set(result); }).catch(() => {});
     }, 350);
     return () => { live = false; clearTimeout(timer); };
-  }, [client, goal]);
+  }, [client, goal, includeSource]);
   if (!scope?.files.length) return null;
   return <details className="wb-scope">
-    <summary><Network/> Likely scope · {scope.files.length} {scope.files.length === 1 ? "file" : "files"} · {scope.tests.length} candidate {scope.tests.length === 1 ? "test" : "tests"}</summary>
+    <summary><Network/> Likely scope · {scope.files.length} {scope.files.length === 1 ? "file" : "files"} · {scope.tests.length} candidate {scope.tests.length === 1 ? "test" : "tests"}{scope.context?" · ~"+scope.context.estimated.toLocaleString()+" evidence tokens":""}</summary>
     <small>From this checkout’s index. The task can edit other files.</small>
+    {scope.context&&<EvidencePlan summary={scope.context}/>}
+    {scope.prediction&&<RiskPlan prediction={scope.prediction}/>}
     {scope.files.filter(file => !scope.tests.some(t => t.path === file)).map(file => <div key={file}>{file}</div>)}
     {scope.memory.map(n=><small key={n.id}>Decision · {n.text}</small>)}
     {scope.likely.map(p=><small key={p}>Connected · {p}</small>)}
@@ -425,19 +468,26 @@ function DesktopCheck({ choose, refresh }: { choose: (command:string)=>Promise<b
   </section>;
 }
 
-export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeScheduled, client, jobs, commands, initial, start, close, parallel, isolated, hub, prepare }: {
+export function TaskDialog({ spoken, checkMode, checkCleanup, refresh, workers, resumeScheduled, client, jobs, commands, initial, start, close, parallel, isolated, hub, prepare }: {
   client: Client;
   refresh: () => Promise<void>; jobs: Job[]; commands: string[]; initial: string; close: () => void; parallel: boolean; isolated: boolean;
   checkCleanup?:ReturnType<typeof import("../../agent/command-runner").checkCleanup>;
+  spoken?: import("../voice").SpokenTask;
   checkMode:import("../verification").CheckMode; workers:number; hub?:HubData; prepare?:string; resumeScheduled:boolean;
-  start: (goal: string, limit: number, budget: number, requires: string[], reviewer?:string, maxUSD?:number, scheduledAt?:number, agent?:string, durable?:boolean, repeat?:Job['repeat'], planning?:Job['planning'], profile?:import('../profile').ProfileRef) => Promise<void>;
+  start: (goal: string, limit: number, budget: number, requires: string[], reviewer?:string, maxUSD?:number, scheduledAt?:number, agent?:string, durable?:boolean, repeat?:Job['repeat'], planning?:Job['planning'], profile?:import('../profile').ProfileRef, acceptance?:AcceptanceRequest, compareWith?:string, includeSource?:boolean) => Promise<void>;
 }) {
   const [goal, edit] = React.useState(initial);
   const [waiting, wait] = React.useState(false);
   const [error, fail] = React.useState("");
   const [schedule, scheduleFor] = React.useState("");
   const [interval, repeatEvery] = React.useState(0);
-  const [mode,setMode]=React.useState("direct");
+  const [mode,setMode]=React.useState(spoken?.plan?"plan":"direct");
+  const [criteria,setCriteria]=React.useState<typeof blankCriteria>(()=>spoken
+    ? {criteria:spoken.criteria.map(label=>({kind:"review",label})),baseline:false}
+    : blankCriteria);
+  const [includeSource,shareSource]=React.useState(false);
+  const [consent,approveCriteria]=React.useState("");
+  const [other,compareWith]=React.useState("");
   const [width,setWidth]=React.useState(1);
   const [reviewPlan,requireReview]=React.useState(true);
   const [profile,applyProfile]=React.useState<InstalledProfile>();
@@ -477,18 +527,36 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
     }).catch(()=>{if(live)historyFailed(true);});
     return ()=>{live=false;};
   },[client]);
+  const [includeExternal, allowExternal]=React.useState(false);
+  const [judge, setJudge]=React.useState("");
   const agents=hub?.engines.filter(e=>e.enabled && e.available)??[];
   const policy=route.startsWith("by:") ? route.slice(3) as Preference : undefined;
-  const winner=policy && history ? routeTask(agents, history, policy) : undefined;
+  const advisory=route==="fit";
+  const routed=!!policy||route==="similar"||advisory;
+  const match=advisory?suggestRoute(agents,history??[],goal,{current:hub?.selected,includeExternal:includeExternal&&!hub?.zeroCost}):undefined;
+  const winner=advisory?match:route==="similar"&&history?routeSimilar(agents,history,goal):policy && history ? routeTask(agents, history, policy) : undefined;
   const selected=winner?.id ?? (route.startsWith("use:") ? route.slice(4) : hub?.selected);
   const engine=agents.find(e=>e.id===selected);
-  const consentKey = winner && winner.id !== hub?.selected && engine ? JSON.stringify([route,hub?.selected,engine.id,engine.digest,engine.label]) : "";
+  const alternatives=agents.filter(e=>!engine||!sameModel(e,engine));
+  const reviewers=alternatives.filter(e=>e.id!=="trace"&&
+    !agents.some(a=>(mode==="plan"&&Object.values(team).includes(a.id)||mode==="compare"&&other===a.id)&&sameModel(a,e)));
+  const reviewer=reviewers.some(e=>e.id===judge)?judge:"";
+  React.useEffect(()=>{assign({});setJudge("");},[selected]);
+  const active=profile?.body;
+  const primary=active ? agents.find(e=>e.id===active.agent) : engine;
+  const locked=!!active;
+  const comparing=!locked && mode==="compare";
+  const otherEngine=alternatives.find(e=>e.id===other);
+  const crew=active ? active.planning : mode==="plan" ? team : undefined;
+  const recipients=[primary?.id,crew?.tests,crew?.docs,active?active.reviewer:reviewer,otherEngine&&comparing?otherEngine.id:undefined];
+  const outside=agents.filter(e=>recipients.includes(e.id)&&e.id!==hub?.selected&&!hub?.zeroCost&&!e.local);
+  const confirmRecipients=agents.filter(e=>outside.includes(e)||(!active&&winner?.id===e.id&&e.id!==hub?.selected));
+  const consentKey = confirmRecipients.length ? JSON.stringify([route,hub?.selected,recipients,confirmRecipients.map(engineKey),profile?.version,includeSource,goal,mode,schedule]) : "";
   const pendingSwitch=!!consentKey && approvedRoute!==consentKey;
-  const reviewers=agents.filter(e=>e.id!=="trace"&&e.id!==selected && (mode!=="plan" || !Object.values(team).includes(e.id)));
-  React.useEffect(()=>{assign({});},[selected]);
   const candidates = jobs.filter(t => t.stage !== "cancelled" && t.stage !== "ready");
   const setup=():Profile=>{
-    if((hub&&!engine) || (policy&&!winner) || pendingSwitch)throw Error("Choose and confirm a task agent first.");
+    // Saving a local profile does not dispatch work. Submission checks sharing approval separately.
+    if((hub&&!engine) || (routed&&!winner))throw Error("Choose a task agent first.");
     const data=new FormData(form.current!);
     return {
       format:"trace.profile/1", name:"", agent:engine?.id??"trace",
@@ -498,15 +566,16 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
       planning:mode==="plan"?{review:reviewPlan,width:width>1?width:undefined,tests:team.tests||undefined,docs:team.docs||undefined}:undefined
     };
   };
-  const active=profile?.body;
-  const primary=active ? agents.find(e=>e.id===active.agent) : engine;
-  const invalidRoute=!active && (pendingSwitch || (!!policy&&!winner) || (!!route&&!engine));
-  const locked=!!active;
+  const invalidRoute=pendingSwitch || (!!hub&&!primary) || (!active && routed&&!winner);
+  const planKey=JSON.stringify([criteria,goal,commands,recipients,selected,mode,other,profile?.version,includeSource]);
+  const needsConsent=criteria.criteria.length>0 || criteria.baseline;
+  const pairBlocked=comparing && (!otherEngine?.priced || !engine?.priced || (!hub?.zeroCost && !daily?.perCall) || workers<2);
+  const unapproved=(needsConsent && (planKey!==consent || !!interval)) || pairBlocked;
   const reviewed=active?!!active.planning:mode==="plan"&&reviewPlan;
   return <><Modal title="Run a task" close={() => { if (!waiting) close(); }}>
     <form className="wb-form" ref={form} id={formId} onSubmit={async e => {
       e.preventDefault();
-      if (waiting || checksBlocked || invalidRoute || !parallel || !commands.length) return;
+      if (waiting || checksBlocked || invalidRoute || unapproved || !parallel || !commands.length) return;
       const data = new FormData(e.currentTarget);
       wait(true);
       try {
@@ -525,15 +594,16 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
           if(controller.signal.aborted)return;
         }
         const settings=active??setup();
-        await start(goal.trim(),settings.limit,settings.budget,data.getAll("after").map(String),settings.reviewer,settings.maxUSD,at,settings.agent,data.get("durable")==="on",
+        await start(goal.trim(),settings.limit,settings.budget,data.getAll("after").map(String),settings.reviewer,comparing&&hub?.zeroCost?0:settings.maxUSD,at,settings.agent,data.get("durable")==="on",
           interval ? { hours: interval, remaining: Number(data.get("remaining")) } : undefined,
-          settings.planning,profile?{id:profile.id,version:profile.version}:undefined);
+          settings.planning,profile?{id:profile.id,version:profile.version}:undefined,
+          needsConsent?{...criteria,commands,approved:true}:undefined,comparing?other:undefined,includeSource);
         close();
       } catch (err) { fail(message(err)); wait(false); }
     }}>
       <label>Goal and plan<textarea required autoFocus readOnly={waiting} rows={5} maxLength={12000} value={goal} onChange={e => edit(e.target.value)} placeholder="What should change, and what should stay the same?"/></label>
-      {parallel && !commands.length && window.traceDesktop?.chooseCheck &&
-        <DesktopCheck choose={window.traceDesktop.chooseCheck} refresh={refresh}/>}
+      {parallel && !commands.length && (client.chooseCheck??window.traceDesktop?.chooseCheck) &&
+        <DesktopCheck choose={(client.chooseCheck??window.traceDesktop?.chooseCheck)!} refresh={refresh}/>}
       {links.length>0&&<section aria-label="Linked issues" className="issue-links">
         <small>Rechecked on submission{schedule?", not at the scheduled time":""}. Edited quotes stay in the draft when unlinked.</small>
         {links.map(l=>{
@@ -549,7 +619,12 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
           </div>;
         })}
       </section>}
-      {goal.trim() && <TaskScope client={client} goal={goal}/>}
+      {goal.trim() && <TaskScope client={client} goal={goal} includeSource={includeSource}/>}
+      <label className="desk-dependency"><input type="checkbox" checked={includeSource} onChange={e=>shareSource(e.target.checked)}/>Include short indexed source excerpts in task prompts</label>
+      {!!commands.length && <CriteriaEditor draft={criteria} commands={commands}
+        disabled={waiting} change={next=>{setCriteria(next);approveCriteria("");}} consent={consent===planKey}
+        approve={on=>approveCriteria(on?planKey:"")}/>}
+      {needsConsent && !!interval && <small role="alert">Turn off repeated checks to review criteria on a single run.</small>}
       <div className="profile-trigger">
         <button className="wb-path" type="button" disabled={waiting} onClick={()=>importIssue(true)}><Ticket/>Import issue</button>
         {hub&&client.workspace&&<button className="wb-path" type="button" disabled={waiting} onClick={()=>openLibrary(true)}><BookMarked/>Profiles and skills</button>}
@@ -562,19 +637,32 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
         <small>Each stage receives its selected skills and references. Later steps may see earlier messages and tool output. {active.reviewer?"The reviewer receives the goal and diff.":""}</small>
       </section>}
       <fieldset className="profile-fields" hidden={locked} disabled={locked}>
-      {agents.length>1 && <label>Task agent<select name="agent" value={route} onChange={e=>{approveRoute("");changeRoute(e.target.value)}}>
+      {(agents.length>1 || (agents.length>0&&!agents.some(e=>e.id===hub?.selected))) && <label>Task agent<select name="agent" value={route} onChange={e=>{approveRoute("");changeRoute(e.target.value)}}>
         <option value="">Current · {agents.find(e=>e.id===hub?.selected)?.label}</option>
+        <option value="fit">Recommend by task and capabilities</option>
+        <option value="similar">Learn from similar verified tasks</option>
         <optgroup label="Route from 30 days of project history">{Object.entries(policies).map(([value,name])=>
           <option key={value} value={"by:"+value}>{name}</option>)}</optgroup>
         <optgroup label="Choose an agent">{agents.map(e=><option key={e.id} value={"use:"+e.id}>{e.label} · {e.protocol}</option>)}</optgroup>
       </select>
-      {policy && <small>{winner ? engine?.label+" · "+winner.reason :
+      {(policy||route==="similar") && <small>{winner ? engine?.label+" · "+winner.reason :
         historyError ? "History unavailable. Choose an agent manually." :
         !history ? "Reading project history…" :
         "Need two eligible agents with at least three finished tasks and two ready results each. Choose an agent manually."}</small>}
       {selected && selected!==hub?.selected && <small>Starting hands this session and its tool output to {engine?.label}.</small>}
       </label>}
-      {winner && <section className="route-compare" aria-label="Routing evidence">
+      {advisory && <section className="route-advice" aria-label="Task recommendation">
+        <div role="status">
+          <strong>{engine&&match?engine.label+" · "+match.basis:"No match yet"}</strong>
+          <small>{match ? match.reason : !goal.trim() ? "Describe your goal to compare eligible agents." :
+            "Try another local model in Agent hub, or choose an agent manually. Reviews need a different model."}</small>
+        </div>
+        {!hub?.zeroCost&&<label className="desk-dependency"><input type="checkbox" checked={includeExternal}
+          onChange={e=>{allowExternal(e.target.checked);approveRoute("");}}/>Consider hosted and external agents</label>}
+        <small>{match?.basis==="Capability match"?"Comparable verified runs are limited. ":""}
+          Recommendations use project history and available model details. No prompt has been sent.</small>
+      </section>}
+      {winner && winner.comparison.length>0 && <section className="route-compare" aria-label="Routing evidence">
         <small>Median time and spend on ready tasks · last 30 days</small>
         {winner.comparison.map(row=><div key={row.id} data-best={row.id===winner.id}>
           <span><strong>{row.label}</strong><small>{row.protocol} · {row.ready}/{row.runs} ready</small></span>
@@ -582,12 +670,20 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
           <button type="button" className="btn" aria-label={"Pin "+row.label} onClick={()=>{approveRoute("");changeRoute("use:"+row.id)}}>Pin</button>
         </div>)}
         {policy==="balanced"&&<small>Time and cost are relative to the slowest and highest-priced eligible medians. Missing measurements are excluded.</small>}
-        {consentKey&&<label className="desk-dependency"><input type="checkbox" checked={!pendingSwitch} onChange={e=>approveRoute(e.target.checked?consentKey:"")}/>Share this session with {engine?.label} for this task</label>}
       </section>}
-      <label>Execution<select name="planning" value={mode} onChange={e=>setMode(e.target.value)}>
+      <label>Execution<select name="planning" value={mode} onChange={e=>{setMode(e.target.value);if(e.target.value==="compare"){scheduleFor("");repeatEvery(0);}}}>
         <option value="direct">Direct task</option>
         <option value="plan">Plan and coordinate agents</option>
+        <option value="compare">Compare two solutions</option>
       </select></label>
+      {comparing && <section className="plan-options">
+        <label>Second agent<select name="compare" value={otherEngine?.id??""} required onChange={e=>compareWith(e.target.value)}>
+          <option value="" disabled>Choose another agent</option>
+          {alternatives.map(a=><option key={a.id} value={a.id}>{a.label} · {a.protocol}</option>)}
+        </select></label>
+        <small>Both agents receive the same goal and run the same checks on separate worktrees. Token and spend thresholds split equally. You choose the patch to land.</small>
+        {pairBlocked&&<small role="status">Choose two priced agents. Start Trace with --workers 2, --rates, --daily-usd and --reserve-usd for metered comparisons.</small>}
+      </section>}
       {mode==="plan" && <div className="plan-options">
         <small>{engine?.label??"Trace"} will use the goal and indexed evidence to plan up to six steps. Planning counts toward the task budget.</small>
         {workers>1 ? <label>Independent steps
@@ -616,12 +712,13 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
       {daily && <small>Daily task spend · {modelUSD(daily.spent)} of ${daily.limit}{daily.perCall ? " · "+modelUSD(daily.held??0)+" reserved ($"+daily.perCall+(daily.overrides?.length ? " default · "+daily.overrides.length+(daily.overrides.length===1?" override)":" overrides)") : " per request)") : ""} · resets 00:00 UTC{daily.unknown ? " · missing usage" : ""}</small>}
       <fieldset className="profile-fields" hidden={locked} disabled={locked}>
       <div className="wb-fields"><label>Repair attempts<input name="limit" type="number" min="0" max="5" required defaultValue="2"/></label>
-        <label>Token threshold<input name="budget" type="number" min="1000" max="500000" required defaultValue="50000"/></label></div>
-      {engine?.priced&&<label>Task spend threshold in USD (optional)<input name="price" type="number" min="0.001" step="0.001"/>
+        <label>{comparing?"Combined token threshold":"Token threshold"}<input name="budget" type="number" min={comparing?"2000":"1000"} max="500000" required defaultValue="50000"/></label></div>
+      {hub?.zeroCost&&<small>Zero-cost mode · local inference only</small>}
+      {engine?.priced&&!hub?.zeroCost&&<label>{comparing?"Combined spend threshold in USD":"Task spend threshold in USD (optional)"}<input name="price" required={comparing} type="number" min="0.001" step="0.001"/>
         <small>Includes all model responses and priced tool calls. MCP tools need an explicit rate. A model response can exceed this limit.</small></label>}
       </fieldset>
       {!(active ? active.planning : mode==="plan") && <small>On a clean checkout, one repair can retry a turn that only inspected files or used no tools. Set repairs to zero to stop immediately.</small>}
-      <label>Start after (optional)<input type="datetime-local" name="schedule" value={schedule} onChange={e=>{scheduleFor(e.target.value);fail("");}}/>
+      {!comparing&&<><label>Start after (optional)<input type="datetime-local" name="schedule" value={schedule} onChange={e=>{scheduleFor(e.target.value);fail("");}}/>
         <small>{schedule ? "Earliest start · "+new Date(schedule).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"long"})+"." + (resumeScheduled ? "" : " Keep the server running. Restarted tasks need confirmation.") : "Leave blank to queue now. Uses local time."}</small></label>
       <div className="wb-fields">
         <label>After checks pass<select name="interval" value={interval} onChange={e=>repeatEvery(Number(e.target.value))}>
@@ -640,16 +737,21 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
       </div>}
       {!!candidates.length && <fieldset><legend>Wait for checks on these tasks</legend>
         {candidates.map(t => <label className="desk-dependency" key={t.id}><input type="checkbox" name="after" value={t.id}/>{t.title}</label>)}
-        <small>Orders work without merging branches.</small></fieldset>}
+        <small>Orders work without merging branches.</small></fieldset>}</>}
       <fieldset className="profile-fields" hidden={locked} disabled={locked}>
-      {!!reviewers.length && <label>Independent reviewer<select key={selected} name="reviewer"><option value="">Human review only</option>
+      {!!reviewers.length && <label>Independent reviewer<select key={selected} name="reviewer" value={reviewer} onChange={e=>{setJudge(e.target.value);approveRoute("");}}><option value="">Human review only</option>
         {reviewers.map(e=><option key={e.id} value={e.id}>{e.label}</option>)}</select>
         <small>Shares the goal and diff after checks pass. The review is advisory.</small></label>}
       </fieldset>
+      {consentKey&&<section className="route-advice" aria-label="Agent sharing">
+        <strong>{confirmRecipients.map(e=>e.label).join(" · ")}</strong>
+        <small>Assigned agents can receive the goal, code and tool results. Reviewers receive the goal and diff.{outside.length?" External services may charge for these requests.":""}</small>
+        <label className="desk-dependency"><input type="checkbox" required checked={!pendingSwitch} onChange={e=>approveRoute(e.target.checked?consentKey:"")}/>Approve sharing for this task</label>
+      </section>}
       {prepare&&<small>First run executes <code>{prepare}</code> in this checkout.</small>}
-      <small>{isolated ? "Uses this isolated branch." : "Creates a separate Git worktree."} Runs while the server is open. Approval prompts may pause progress. Token totals are checked after each model response. ~ indicates estimated usage.</small>
+      <small>{comparing?"Creates two fresh Git worktrees.":isolated ? "Uses this isolated branch." : "Creates a separate Git worktree."} Runs while the server is open. Approval prompts may pause progress. Token totals are checked after each model response. ~ indicates estimated usage.</small>
       {!parallel ? "Open a Git project with parallel sessions enabled." : !commands.length ?
-        window.traceDesktop?.chooseCheck ? null : <p>Start Trace with a trusted check, for example <code>oce trace --check "npm test"</code>.</p> :
+        (client.chooseCheck??window.traceDesktop?.chooseCheck) ? null : <p>Start Trace with a trusted check, for example <code>oce trace --check "npm test"</code>.</p> :
         <><section className="check-boundary" data-blocked={checksBlocked} aria-label="Verification environment">
           <div><strong>Checks run on the worktree</strong><span>{execution[0]}</span></div>
           <code>{["git diff --check", ...commands].join("\n")}</code>
@@ -661,8 +763,8 @@ export function TaskDialog({ checkMode, checkCleanup, refresh, workers, resumeSc
     </form>
     <footer className="task-submit">
       {error || checksBlocked ? <span role="alert">{error || execution[0]}</span> :
-        <span title={primary?.label}>{primary?.label ?? "Trace"}<small>{checkCount} required {checkCount===1?"check":"checks"} + Git</small></span>}
-      <button className="wb-primary" type="submit" form={formId} disabled={!goal.trim() || waiting || checksBlocked || invalidRoute || !parallel || !commands.length}><Play/>{waiting ? "Starting…" : schedule ? "Schedule task" : reviewed ? "Create plan" : "Start task"}</button>
+        <span title={primary?.label}>{pendingSwitch?"Review agent sharing":primary?.label ?? (hub?"Choose agent":"Trace")}<small>{checkCount} required {checkCount===1?"check":"checks"} + Git</small></span>}
+      <button className="wb-primary" type="submit" form={formId} disabled={!goal.trim() || waiting || checksBlocked || invalidRoute || unapproved || !parallel || !commands.length}><Play/>{waiting ? "Starting…" : comparing ? "Start both" : schedule ? "Schedule task" : reviewed ? "Create plan" : "Start task"}</button>
     </footer>
   </Modal>
   {reviewing && <IssueReview client={client} prior={reviewing} goal={goal} close={()=>reviewIssue(undefined)} replace={(next,updated)=>{
@@ -784,29 +886,31 @@ export function TaskStrip({ job, control, restore, client }: { client:Client; jo
   return <section className="wb-task">
     <div><details><summary><b>{job.stage}</b> · {job.stage==="queued" && job.scheduledAt && job.scheduledAt>Date.now() ? (job.monitoring ? "Next check · " : "Scheduled · ")+new Date(job.scheduledAt).toLocaleString() : job.waiting??job.detail}</summary>
       <small>{job.goal}</small>
+      {job.contextPlan&&<EvidencePlan summary={job.contextPlan}/>}
       {job.profile&&<small>Profile · {job.profile.name} · {job.profile.version.slice(0,8)}{job.profile.skills.length?" · "+job.profile.skills.join(", "):""}</small>}
       {job.repeat && job.stage!=="cancelled" && <small>Follow-up checks · {job.repeat.remaining} left · every {job.repeat.hours===1?"hour":job.repeat.hours+" hours"}</small>}
       {job.durable && job.stage==="queued" && <small>Restart recovery enabled · pause to turn off</small>}
       {job.ci && <small>CI · {job.ci.repo}#{job.ci.number} · {job.ci.head.slice(0,8)} · local review only</small>}
       {job.repairHint && <small>Used approved repair · {job.repairHint.slice(0,8)}</small>}
       {!!job.repeated?.length&&<small>Previously repaired failure · {job.repeated.join(", ")}</small>}
-      {job.assessment&&<pre>{job.reviewer} · Advisory review{"\n"}{job.assessment}</pre>}
+      {job.assessment&&<pre>{job.reportKind ? "Read-only report" : job.reviewer+" · Advisory review"}{"\n"}{job.assessment}</pre>}
       {!!job.sources?.length && <small>Related files · {job.sources.join(", ")}</small>}
       {job.log.map((l,i) => <small key={i}>{new Date(l.time).toLocaleTimeString()} · {l.stage} · {l.detail}</small>)}
       {job.ciRearm && ["paused","blocked"].includes(job.stage) && <small>Open GitHub and review the PR again to authorize a new repair.</small>}
-      {!job.ci && !job.monitoring && !job.plan?.awaiting && ["paused","blocked"].includes(job.stage) && <>
+      {!job.reportKind && !job.ci && !job.acceptance && !job.pair && !job.monitoring && !job.plan?.awaiting && ["paused","blocked"].includes(job.stage) && <>
         <textarea aria-label="Revise task" value={goal} onChange={e => edit(e.target.value)}/>
         <button className="btn" disabled={!goal.trim()} onClick={() => control("resume",goal)}>Resume with edits</button></>}
     </details><small>Repairs {job.retries}/{job.limit} · {job.estimated?"~":""}{job.tokens.toLocaleString()}/{job.budget.toLocaleString()} tokens</small></div>
+    {job.acceptance && <CriteriaButton key={job.id+job.revision} job={job} client={client}/>}
     {job.conflict ? <WorkerReview key={job.conflict.ticket} client={client} job={job}/> : job.plan && <PlanButton key={job.plan.ticket} job={job} control={control}/>}
     {job.stopping ? "Stopping…" : busy(job) ? <>
-      <Icon label="Pause task" onClick={() => control("pause")}><Pause/></Icon>
+      {!job.reportKind&&<Icon label="Pause task" onClick={() => control("pause")}><Pause/></Icon>}
       <Icon label="Cancel task" onClick={() => control("cancel")}><Square/></Icon>
     </> : <>
-      {!job.ciRearm && !job.plan?.awaiting && ["paused","blocked"].includes(job.stage) && <Icon label="Resume task" onClick={() => control("resume")}><Play/></Icon>}
+      {!job.reportKind && !job.ciRearm && !job.awaitingCriteria && !job.plan?.awaiting && ["paused","blocked"].includes(job.stage) && <Icon label="Resume task" onClick={() => control("resume")}><Play/></Icon>}
       {job.stage === "ready" && <Check className="ok"/>}
       <RollbackButton key={job.rollbackTicket ?? job.revision} job={job} restore={restore}/>
-      <Icon label="Dismiss task" onClick={() => control("dismiss")}><X/></Icon>
+      {!job.acceptance && <Icon label="Dismiss task" onClick={() => control("dismiss")}><X/></Icon>}
     </>}
   </section>;
 }
@@ -851,7 +955,8 @@ export function Console({ client, disabled, close }: { client: Client; disabled:
 }
 
 type Viewport="desktop"|"tablet"|"mobile";
-export function Preview({ attach, close, address, staticEntry, serverEntry, client, inspect, annotate, baselines,session }: {
+export function Preview({ openSource, attach, close, address, staticEntry, serverEntry, client, inspect, annotate, baselines,session }: {
+  openSource:OpenSource;
   client: Client;
   attach: (files:File[])=>void;
   serverEntry?: string;
@@ -872,10 +977,29 @@ export function Preview({ attach, close, address, staticEntry, serverEntry, clie
   const key=JSON.stringify([session,address,staticEntry,serverEntry,capture?.snapshot && stepsOf(capture.snapshot),capture?.width]);
   const baseline=baselines.get(key);
   const overlay=comparing&&baseline&&baseline!==capture?baseline:null;
+  const [gallery,images]=React.useState<import("../browser").Inspection[]>([]);
+  const [target,point]=React.useState(0);
+  React.useEffect(()=>{point(0)},[capture]);
+  const alive=React.useRef(true);
+  React.useEffect(()=>()=>{alive.current=false},[]);
+  async function responsive(){
+    wait(true);fail("");images([]);
+    try{
+      const sizes:import("../browser").Inspection[]=[];
+      for(const size of ["desktop","tablet","mobile"] as const){
+        if(!alive.current)return;
+        const next=await inspect(size,click.trim());
+        if(sizes.length&&sizes[0].snapshot?.tree!==next.snapshot?.tree) throw Error("The checkout changed during capture. Try again.");
+        sizes.push(next);
+      }
+      images(sizes);setCapture(sizes[0]);compare(false);
+    }catch(e){fail(e instanceof Error?e.message:"Cannot capture responsive previews.")}
+    finally{wait(false)}
+  }
   async function snapshot(viewport:Viewport) {
     wait(true);
     fail("");
-    try { setCapture(await inspect(viewport,click.trim()));compare(false); }
+    try { setCapture(await inspect(viewport,click.trim()));images([]);compare(false); }
     catch(e) { fail(e instanceof Error?e.message:"Cannot capture app."); }
     finally { wait(false); }
   }
@@ -904,8 +1028,10 @@ export function Preview({ attach, close, address, staticEntry, serverEntry, clie
     {error && <span role="alert">{error}</span>}
     {(address||staticEntry) && <div className="desk-capture">
       {(["desktop","tablet","mobile"] as const).map(v=><button key={v} className="btn" disabled={pending} onClick={()=>snapshot(v)}>Inspect {v}</button>)}
+      <button type="button" className="btn" disabled={pending} onClick={responsive}>All sizes</button>
       <small role="status">{pending?"Capturing…":staticEntry?(capture?.snapshot?"Tree "+capture.snapshot.tree.slice(0,8):"Selected checkout · offline"):"Inspection source · "+address} {capture&&" · "+capture.width+"×"+capture.height}</small>
     </div>}
+    {capture&&<Sizes images={gallery} current={capture} open={image=>{setCapture(image);compare(false)}}/>}
     {capture&&<div className="capture-review">
      <div>
      <button className="btn" disabled={pending} onClick={()=>{
@@ -921,6 +1047,8 @@ export function Preview({ attach, close, address, staticEntry, serverEntry, clie
        <small>{baseline?"Inspect this size again after editing to compare.":"Select an outlined element to draft an edit. Captures are independent of Git verification."}</small>}
      {overlay&&<label>Before {overlay.snapshot?.tree.slice(0,8)??new Date(overlay.capturedAt).toLocaleTimeString()}<input aria-label="Compare before and after" type="range" min={0} max={100} value={split} onChange={e=>move(+e.target.value)}/>After {capture.snapshot?.tree.slice(0,8)??new Date(capture.capturedAt).toLocaleTimeString()}</label>}
      </div>
+     {baseline&&baseline!==capture&&<VisualCompare before={baseline} after={capture}/>}
+     <ElementSources key={capture.capturedAt} active={target} select={point} image={capture} client={client} open={openSource} annotate={annotate}/>
      <details><summary>Console · {capture.console.length} warnings and errors</summary>
        {capture.console.length===0&&<small>No console warnings or errors captured.</small>}
        {capture.console.map((log,i)=><code key={i}>{log.type} · {log.text}</code>)}</details>
@@ -932,7 +1060,7 @@ export function Preview({ attach, close, address, staticEntry, serverEntry, clie
       <div style={{maxWidth:capture.width}}>
         <img alt="App snapshot" src={"data:image/jpeg;base64,"+capture.image}/>
         {overlay?<><img alt="Before changes" className="before-image" src={"data:image/jpeg;base64,"+overlay.image} style={{clipPath:"inset(0 "+(100-split)+"% 0 0)"}}/>
-          <span className="split-line" style={{left:split+"%"}}/></>:capture.targets.map((target,i)=><button key={i} title={target.description} aria-label={"Annotate "+target.description}
+          <span className="split-line" style={{left:split+"%"}}/></>:capture.targets.map((target,i)=><button key={i} onFocus={()=>point(i)} title={target.description} aria-label={"Annotate "+target.description}
           onClick={()=>annotate((capture.snapshot?describePreview(capture.snapshot):"")+capture.width+"×"+capture.height+" · "+target.description+"\nSelector: "+target.selector)}
           style={{left:100*target.left/capture.width+"%",top:100*target.top/capture.height+"%",
             width:100*target.width/capture.width+"%",height:100*target.height/capture.height+"%"}}/>)}

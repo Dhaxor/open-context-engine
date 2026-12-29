@@ -170,6 +170,25 @@ async function check() {
     await button("Local preview").click();
     await page.getByLabel("Click before capture").fill("Refresh totals");
     await page.getByLabel("Wait for visible text").fill("Complete");
+    const keep=page.getByLabel("Keep server running for 30 minutes");
+    await keep.check();
+    await button("Review launch").click();
+    await button("Run and capture").click();
+    await button("Stop server").waitFor();
+    const activeCopy=copies();
+    assert.equal(activeCopy.length,1);
+    await button("Review launch").click();
+    await button("Capture again").click();
+    await page.locator(".server-result").filter({hasText:"Server running"}).waitFor();
+    assert.deepEqual(copies(),activeCopy);
+    await page.setViewportSize({width:375,height:812});
+    await shot("sequence-running-mobile");
+    await button("Stop server").click();
+    await page.locator(".server-result").filter({hasText:"Server stopped"}).waitFor();
+    assert.equal(copies().length,0);
+    await page.setViewportSize({width:1366,height:840});
+    await button("Edit capture").click();
+    assert.equal(await keep.isChecked(),false);
     const review = async () => {
       await button("Review launch").click();
       await button("Run and capture").waitFor();

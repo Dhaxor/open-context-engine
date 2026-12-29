@@ -3,12 +3,14 @@ import * as path from "node:path";
 import { z } from "zod";
 import { writeLocal } from "./intelligence";
 import type { Task } from "./tasks";
+import { taskKinds, taskKind } from "./task-kind";
 
 // A report is historical evidence, never authorization to merge or run code.
 // No prompts, reviewer responses, output or executable command lines on disk.
 const count = z.number().int().nonnegative();
 const attempt = z.object({
   revision: z.string().max(256),
+  suite: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   at: count,
   passed: z.boolean(),
   files: count,
@@ -18,6 +20,10 @@ export type Attempt = z.infer<typeof attempt>;
 const schema = z.object({
   id: z.string().uuid(),
   agent: z.string().max(192),
+  category: z.enum(taskKinds).optional(),
+  reportOnly:z.literal(true).optional(),
+  exceptions: count.optional(),
+  evidence: z.object({tokens:count, budget:count, sources:count, stale:count}).optional(),
   profile: z.object({
     id: z.string().uuid(),
     name: z.string().min(1).max(64),
@@ -83,6 +89,11 @@ export class ReportStore {
     const report = schema.safeParse({
       id: t.id,
       agent: t.agent ?? "trace",
+      category: taskKind(t.goal ?? ""),
+      reportOnly:t.reportKind?true:undefined,
+      exceptions: t.acceptance?.result?.proofs.filter(p=>p.state==="exception").length,
+      evidence: t.contextPlan && {tokens:t.contextPlan.estimated, budget:t.contextPlan.budget,
+        sources:t.contextPlan.sources.length, stale:t.contextPlan.stale},
       engineKey: t.engineKey,
       profile: t.profile,
       // Keep planned work distinct from direct runs in performance routing.

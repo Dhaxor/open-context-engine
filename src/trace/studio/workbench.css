@@ -71,6 +71,7 @@
 .wb-filter, .wb-map, .wb-form { gap: var(--s3); padding: var(--s4); overflow-y: auto; }
 .wb-list { overflow-y: auto; }
 .wb-path { overflow-wrap: anywhere; flex-shrink: 0; }
+.wb-form { scroll-padding-block: var(--s2); }
 .wb-map > *, .wb-form > * { flex: none; }
 .wb-map .wb-root { background: var(--prompt-dim); color: var(--prompt); }
 .wb-map .wb-label { margin: 0; padding: 0 var(--s3); }
@@ -93,6 +94,7 @@
 .checkout-help + footer { border-top:1px solid var(--edge); flex-wrap:wrap; }
 .checkout-help + footer button { min-height:40px; padding-inline:var(--s3); }
 .wb-session small[data-issue=true] { color:var(--warn); }
+.wb-modal > footer :is(.btn,.wb-primary) { min-height:40px; }
 .wb-modal::backdrop { background: var(--void); opacity: .78; }
 .wb-modal[data-wide=true] { width: 92vw; height: 88dvh; }
 .wb-modal :is(.wb-form input,.wb-form textarea,.wb-form select,.wb-preview input) { background: var(--void); margin-top: var(--s1); }
@@ -155,6 +157,11 @@
 @media (max-width: 600px) { .review-head { flex-wrap: wrap; } }
 .wb-scope { border-block: 1px solid var(--edge); padding-block: var(--s1); overflow-wrap: anywhere; }
 .wb-scope summary { display: flex; align-items: center; gap: var(--s2); color: var(--prompt); min-height: 40px; cursor: pointer; }
-.wb-scope summary::after { content: "+"; margin-left: auto; }
-.wb-scope[open] summary::after { content: "−"; }
-.wb-scope div { padding: var(--s1); font: var(--type-small) var(--type-mono); }
+.wb-scope > summary::after { content: "+"; margin-left: auto; }
+.wb-scope[open] > summary::after { content: "−"; }
+.wb-scope > div { padding: var(--s1); font: var(--type-small) var(--type-mono); }
+
+.route-advice { display:grid; gap:var(--s2); padding:var(--s3); border-left:2px solid var(--prompt); background:var(--lift); border-radius:var(--radius-sm); min-width:0; overflow-wrap:anywhere; }
+.route-advice > div { display:grid; gap:var(--s1); }
+.route-advice > strong, .route-advice strong { color:var(--ink); font-size:var(--type-mid); font-weight:500; }
+.route-advice[aria-label="Agent sharing"] { border-color:var(--warn); }

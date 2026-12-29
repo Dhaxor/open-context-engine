@@ -7,7 +7,7 @@ import { initial, normalize, readLayout, type Scheme, type Preset, type Preferen
 
 declare global {
   interface Window {
-    traceDesktop?: { version: number; chooseCheck?: (command: string) => Promise<boolean>; layout?: { read():string|null; save(raw:string):Promise<boolean> } };
+    traceDesktop?: { version: number; drafts?: (dirty:boolean) => void; chooseCheck?: (command: string) => Promise<boolean>; alerts?: { read():string|null; save(raw:string):Promise<boolean> }; layout?: { read():string|null; save(raw:string):Promise<boolean> } };
   }
 }
 

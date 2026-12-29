@@ -14,7 +14,9 @@
 
 ---
 
-Open Context Engine (OCE) is a **local-first, high-performance retrieval engine** that indexes your entire codebase, embeds it into vectors, and serves it up to LLMs via semantic search, keyword search, and the Model Context Protocol (MCP). No cloud required: indexing and search run on your machine, and your code leaves it only if you choose a cloud model.
+Open Context Engine (OCE) indexes a repository and finds relevant code through keyword search, semantic search and the Model Context Protocol (MCP). **Trace** uses that index to plan, edit and verify changes.
+
+Indexing and search can run entirely on your machine. Hosted embeddings and models receive the code selected for their requests. External agents, remote workers and sharing tools can also send data outside the checkout. See [local inference and offline mode](TRACE-6.md#models-accounts-and-privacy) before choosing a provider.
 
 Whether you're building a coding assistant, automating PR reviews, or just want to ask natural-language questions about your own code—OCE gives your AI **ground truth**.
 
@@ -79,6 +81,16 @@ strongest code retrieval takes a Voyage key: `oce setup --embeddings voyage --gl
 
 ### 3. Open Trace
 
+On the development branch, see the [Trace 6 guide](TRACE-6.md) for Studio,
+Autopilot, Intelligence and the full verification matrix. To try this branch
+without replacing a global install, build it and run `node dist/cli/index.js trace`
+from this checkout. Launch in a trusted repository. To limit inference to a
+trusted local endpoint, add `--zero-cost`. Use `oce setup --zero-cost` to persist
+that choice or `oce setup --allow-paid` to remove it. Reopen running clients
+after changing the setting. Default local-only keyword search keeps your
+existing vector index in place. With that policy saved, `oce status` shows
+the separate keyword database and the original directory.
+
 ```bash
 oce trace      # the workspace, in your browser
 oce            # the same thing, in your terminal
@@ -128,6 +140,13 @@ launch. Useful flags: `--port`, `--no-open`, `--headless` (API only),
 
 ### Studio workspace
 
+Use **Focus** for the next decision, **Build** for editing and preview,
+**Review** for checks and the diff, **Explore** for the dependency graph and
+**Fleet** for work across projects. Use Alt+1 through Alt+5 or the mode selector.
+The execution timeline links the goal, evidence, work, checks and result.
+Replay a turn without running it again. From an eligible checkpoint, review
+the proposed branch and optionally carry over recorded agent edits.
+
 Open related projects in one browser workspace. Repeat `--project` for up to
 five additional trusted directories. Each project has its own sessions, index
 and task queue. The same check commands apply to every project you open.
@@ -145,8 +164,12 @@ oce trace --project ../api --watch --auto-edit --check "npm test"
   You can move the inspector or command console to a second window.
 - With a command or file suggestion open, use the arrow keys to move,
   Tab to accept, Shift+Tab to focus the list and Escape to dismiss it.
-- **Dictate a message** previews speech in supported browsers. Check the
-  speech processing setting before recording. Review the draft before sending.
+- **Dictate a message** can draft a task with criteria, a project search or
+  a message. Review the transcript and destination. Check speech processing
+  before recording. Local-only mode requires on-device speech support.
+- **Device sync** transfers selected layouts, profiles and approved memories
+  using an encrypted file. Review each difference on the receiving device.
+  Keep the passphrase separately. See [sync and alerts](TRACE-6.md#alerts-collaboration-and-device-sync).
 - **History** searches conversation titles in the current checkout. Opening a
   conversation copies its messages into a new conversation. Files stay put
   and the old conversation's checkpoints cannot rewind the new one.
@@ -183,11 +206,19 @@ oce trace --project ../api --watch --auto-edit --check "npm test"
   the commands, Git tree and steps before you approve. A failed step
   stops the sequence. Only matching sequences share a comparison baseline.
   Trace runs them in a temporary copy as your user, with access to your
-  machine and network. Keep secrets out of commands and source files.
+  machine and network. Review **Keep server running for 30 minutes** to reuse
+  the same snapshot. Choose **Stop server** to discard the running copy.
+  Keep secrets out of commands and source files.
   Console output and network paths may contain sensitive data. Captures
   are independent of Git verification.
 
 #### Send reference files
+
+Attach screenshots or use the [Figma export plugin](integrations/figma/README.md)
+for an authorized frame. Inspect the image, proposed instructions and
+destination before sending. For local applications, use **All sizes** for
+responsive inspection or [visual baselines](TRACE-6.md#visual-development)
+for repeatable screenshot comparisons.
 
 In Studio, use the paperclip, drop files on the composer, paste a screenshot,
 or choose **Attach capture** from Local preview. Review the model, endpoint,
@@ -220,9 +251,13 @@ oce trace -p ollama --hub codex,claude,opencode,gemini,ollama --workers 2 --chec
 oce trace --agent codex --acp /absolute/path/to/agent --check "npm test"
 ```
 
+- Launch with `--accounts` for **Agent hub → Accounts**. Connect a configured
+  provider, review where the conversation will go, then choose **Use**. You
+  can also discover a loopback API model. See [model access and
+  privacy](TRACE-6.md#models-accounts-and-privacy).
 - Codex and Claude Code run non-interactively. OpenCode, Gemini CLI and
   `--acp` use Agent Client Protocol over stdio. Sign in to each program
-  separately. **Local models** connects to Ollama at `127.0.0.1:11434`. The native Trace
+  separately. **Local models** defaults to Ollama on `127.0.0.1:11434`. The native Trace
   provider remains available. With an external `--agent` it defaults to
   Ollama unless you supply `-p`.
 - Handoff sends the new assistant the system prompt and conversation,
@@ -249,8 +284,8 @@ oce trace -p ollama --hub ollama       # inspect and use installed models
 oce trace -p ollama --manage-models    # also allow reviewed downloads and memory release
 ```
 
-1. Open **Agent hub → Local models**. The hub always uses the loopback
-   address above, independently of the native provider's base URL.
+1. Open **Agent hub → Local models**. The hub requires a loopback
+   address and can use the configured local Ollama endpoint.
    Choose an installed tag to see its capabilities and loaded memory.
 2. With management enabled, you can also choose a Qwen3 model from the
    catalog, review its size and confirm a download from the Ollama registry.
@@ -259,8 +294,10 @@ oce trace -p ollama --manage-models    # also allow reviewed downloads and memor
    use varies with context length and concurrent work. Closing the dialog
    leaves the transfer running. Reopen it to check progress or cancel.
 3. **Test model** requests a sample tool call and shows the elapsed time.
-   It sends no project content and executes no tool. A successful sample
-   checks the tool interface only. **Use model** switches this session and
+   **Try sample edit** asks the model to read a built-in file and propose
+   an exact change. Trace verifies the result in memory. These checks send
+   no project content and execute no tools. A successful sample covers one
+   example. **Use model** switches this session and
    shares its conversation and tool output on the next turn. To set the
    native Trace model at launch, use `-p ollama --llm-model qwen3:4b`.
 4. **Unload → Release memory** lets Ollama free memory while keeping the
@@ -464,6 +501,13 @@ keep their own process handling. These checks do not manage processes
 started separately by an external service, editor terminal or other agent.
 
 ### Run an autonomous task
+
+Open **Run task** to review success criteria, choose a baseline, or require a
+new regression test to fail against the original code and pass on the patch.
+Start with `--workers 2` and at least one trusted `--check` to compare two
+eligible models on the same Git commit. Choose a result after reviewing the
+evidence. [Autopilot](TRACE-6.md#autopilot-and-intelligence) also supports
+event-driven engineering rules and [background workers](TRACE-6.md#workers-and-environments).
 
 1. Launch Trace at a trusted Git repository with at least one `--check` command.
    Use `--auto-edit` to let the agent change files without prompting for each
@@ -726,8 +770,11 @@ oce trace --gitlab-issues 278964 --check "npm test"
 Use read access and keep credentials out of project files and prompts.
 Live sources require authenticated Studio on loopback with one Git project and
 worktrees enabled. Anyone with full Studio access can read these sources.
-Use a separate launch for each account. Trace reads issues on demand and
-never posts to the tracker.
+Use a separate launch for each account. Import is read-only. An enabled
+engineering rule can also poll its connected source. To draft and post a
+reviewed issue comment, enable `--issue-comments` with the appropriate
+tracker permissions. Verify the destination and text before confirming.
+See [events and tracker updates](TRACE-6.md#events-and-tracker-updates).
 
 In **Run task → Import issue**, select a source. Trace requests the 30 most
 recently updated open issues, subject to a 1 MiB response limit. Search filters
@@ -787,6 +834,9 @@ skill names after profile removal. Automatic task routing excludes
 profile-assisted runs from its single-agent comparison.
 
 #### Compare two agent runs
+
+[Trace 6 measurements](eval/agent/results/trace6/README.md) include importable
+reports, tool access, failures, context estimates and Studio timings.
 
 Save two `oce eval-agent --json` reports and open **Task reports → Compare
 benchmarks**. Choose the same model and task suite. Studio pairs the tasks
@@ -1055,6 +1105,8 @@ pulling in new source text. Starting a new room creates a separate discussion.
 
 ### Follow a session from your phone
 
+Use a browser or the [native Android and iOS companions](mobile/README.md). The native apps can request private background alerts with a separate progress-only grant in Studio.
+
 Phone access is off by default. Use a trusted private connection to a
 **separate loopback port**. Never forward the Studio port or share its URL.
 
@@ -1086,8 +1138,10 @@ Studio host, omit `--phone-origin` and use the phone's `127.0.0.1:4871`.
 
 One phone can connect to one session at a time. Use **Phone connected →
 Revoke phone** in Studio or **Disconnect** on the phone. Access also ends
-on reset, mode change, rewind, session removal or 25 seconds without a
-phone update. Keep the tab visible. After expiry or reload, pair again.
+on reset, mode change, rewind or session removal. Normal connections expire
+after 25 seconds without a phone update. Keep the tab visible. A separate
+progress-only grant lets the phone reconnect until expiry and blocks both
+model responses and edit approvals. After expiry or reload, pair again.
 
 ### Share live metrics with a local tool
 
@@ -1200,15 +1254,15 @@ you can also ask for with `oce --classic`.
 
 ### As a desktop app
 
-`desktop/` wraps Trace in an Electron shell that adds desktop notifications
-(only when an approval is waiting, a turn finishes in the background, or
-something fails), an application menu and `trace://` deep links. From the
+`desktop/` wraps Trace in an Electron shell with private desktop alerts,
+an application menu and `trace://` deep links. Configure interruption
+preferences, quiet hours and reminders in **Inbox → Alerts**. From the
 repository root, run `npm ci`, `npm --prefix desktop ci --ignore-scripts`,
 `node desktop/node_modules/electron/install.js`, `npm run build` and
 `npm run desktop`. Select a trusted Git project. In **Run
 task**, choose a verification command and review it before starting a task.
 See [desktop setup and packaging](desktop/README.md) for requirements,
-custom checks and the portable build.
+custom checks, portable builds, signed installer workflows and verified updates.
 
 ### The classic REPL
 

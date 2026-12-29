@@ -27,6 +27,7 @@ export class TraceBridge implements vscode.Disposable {
     private unsubscribe: (() => void) | null = null;
     private disposables: vscode.Disposable[] = [];
     private stateTimer: ReturnType<typeof setTimeout> | null = null;
+    private queries=new Map<number,AbortController>();
     private loaded = false;
     private pendingCompose: { text: string; send: boolean } | null = null;
     private pendingOpen: HostSheet | null = null;
@@ -78,6 +79,8 @@ export class TraceBridge implements vscode.Disposable {
     dispose(): void {
         this.unsubscribe?.();
         this.unsubscribe = null;
+        for(const controller of this.queries.values())controller.abort();
+        this.queries.clear();
         if (this.stateTimer) clearTimeout(this.stateTimer);
         for (const d of this.disposables) d.dispose();
         this.disposables = [];
@@ -119,9 +122,14 @@ export class TraceBridge implements vscode.Disposable {
                 this.viewing = msg.sessionId;
                 await this.attach(msg.since);
                 return;
+            case "cancel-query": this.queries.get(msg.id)?.abort(); return;
             case "rpc": {
                 try {
-                    const value = await this.call(msg.method, msg.params ?? {});
+                    if(["shell","mention","compact","rewind","context"].includes(msg.method)){
+                        const current=await this.viewed();
+                        if((await this.host.ready()).busy?.(current))throw Error("Wait for the current task or checks.");
+                    }
+                    const value = await this.call(msg.method, msg.params ?? {},msg.id);
                     this.post({ kind: "rpc-result", id: msg.id, ok: true, value: value ?? null });
                 } catch (err: any) {
                     this.post({ kind: "rpc-result", id: msg.id, ok: false, error: String(err?.message ?? err) });
@@ -158,7 +166,7 @@ export class TraceBridge implements vscode.Disposable {
         this.post({ kind: "sessions", ...this.host.sessions() });
         this.attachedId = session.meta().id;
         this.host.noteViewing?.(this.attachedId);
-        this.unsubscribe = session.subscribe(envelope => this.post({ kind: "trace", envelope }), since > 0 ? since : undefined);
+        this.unsubscribe = session.subscribe(envelope => this.post({ kind: "trace", envelope }), since > 0 ? since : undefined, true);
         this.post({ kind: "connection", connected: true });
         await this.pushState();
     }
@@ -172,16 +180,60 @@ export class TraceBridge implements vscode.Disposable {
 
     // ─── rpc ─────────────────────────────────────────────────────────────────
 
-    private async call(method: string, p: Params): Promise<unknown> {
+    private async call(method: string, p: Params, requestId:number): Promise<unknown> {
         const str = (key: string) => String(p[key] ?? "");
         switch (method) {
             // The TraceTransport surface — what Studio and the sidebar share.
-            case "sessions": await this.host.ready().catch(() => {}); return this.host.sessions();
+            case "sessions": {
+                const registry=await this.host.ready().catch(()=>null);
+                const base=this.host.sessions();
+                if(this.surface!=="studio"||!registry||!this.host.studio)return base;
+                return {...base,...await this.host.studio.roster(registry)};
+            }
+            case "workspace":
+            case "task":
+            case "chooseCheck":
+            case "verifySession":
+            case "revertHunk": {
+                const registry=await this.host.ready();
+                const studio=this.host.studio;
+                if(!studio || (this.surface!=="studio" && method!=="verifySession"))
+                    throw Error("Open Studio in a trusted VS Code workspace.");
+                studio.assertAccess();
+                if(method==="chooseCheck")return studio.chooseCheck(p.command);
+                if(method==="verifySession"){
+                    studio.assertSaved(registry);
+                    const result=await registry.verify(str("id"),str("revision"));
+                    if("error" in result)throw Error(result.error);
+                    return result;
+                }
+                if(method==="revertHunk"){
+                    studio.assertSaved(registry);
+                    return registry.revertHunk(str("id"),str("revision"),Number(p.index));
+                }
+                if(method==="task"){
+                    const control=str("control");
+                    if (!["cancel","pause"].includes(control)) studio.assertSaved(registry);
+                    // A settings change may have invalidated a freshly opened worktree.
+                    if(control==="start")await this.host.sessionForTurn(str("id"));
+                    return registry.task(control,str("id"),p);
+                }
+                const viewed=await this.viewed();
+                if(p.session!==undefined&&p.session!==viewed.meta().id) throw Error("The selected session changed.");
+                if(p.action==="resume"){
+                    if(!registry.list()[0]||registry.list()[0].id!==viewed.meta().id)throw Error("Resume history from the main checkout.");
+                    await this.host.resume(str("id"));return {ok:true};
+                }
+                const controller=new AbortController();
+                this.queries.set(requestId,controller);
+                try{return await studio.workspace(registry,viewed,p,controller.signal);}
+                finally{this.queries.delete(requestId);}
+            }
             case "createSession": {
                 const registry = await this.host.ready();
                 const entry = await registry.create(str("title") || "Untitled session");
                 if (entry.status === "failed") throw new Error(entry.error ?? "The session could not start.");
-                return { id: entry.id, branch: entry.branch, title: entry.title };
+                return { id: entry.id, branch: entry.branch, title: entry.title, status: entry.status };
             }
             case "reviewSession": {
                 const result = await (await this.host.ready()).review(str("id"));
@@ -189,7 +241,9 @@ export class TraceBridge implements vscode.Disposable {
                 return result;
             }
             case "landSession": {
-                const result = await (await this.host.ready()).land(str("id"));
+                const registry=await this.host.ready();
+                this.host.studio?.assertSaved(registry);
+                const result=await registry.land(str("id"),{revision:str("revision")});
                 if (!result.ok) throw new Error(result.error ?? "Could not land the session.");
                 return result;
             }
@@ -245,7 +299,19 @@ export class TraceBridge implements vscode.Disposable {
             }
 
             // The editor around the agent.
-            case "openFile": return this.openFile(str("path"), Number(p.line ?? 0));
+            case "openFile": {
+                const file=str("path");
+                if(this.surface==="studio"&&this.host.studio){
+                    this.host.studio.assertAccess();
+                    const session=await this.viewed();
+                    const relative=path.isAbsolute(file)?path.relative(session.meta().workspace,file):file;
+                    const anchor=p.anchor as {revision?:string;column?:number}|undefined;
+                    const document=session.workspaceTools!.document(relative.split(path.sep).join("/"));
+                    if(anchor&&anchor.revision!==document.revision)throw Error("Evidence changed. Refresh before opening.");
+                    return this.openFile(relative,Number(p.line??0),anchor?.column,session.meta().workspace,!!anchor);
+                }
+                return this.openFile(file, Number(p.line ?? 0));
+            }
             case "openEdit": return this.review.openDiff(str("id"));
             case "openChanges": return this.review.openChanges((p.ids as string[] | undefined) ?? [], str("title") || "Agent changes");
             case "undoEdit": await this.review.undo(str("id")); return { status: this.review.get(str("id"))?.status ?? "applied" };
@@ -282,14 +348,15 @@ export class TraceBridge implements vscode.Disposable {
         }
     }
 
-    private async openFile(relPath: string, line: number): Promise<void> {
+    private async openFile(relPath: string, line: number, column=1, workspace?:string, evidence=false): Promise<void> {
         if (!relPath) return;
-        const root = this.host.workspaceOf(this.viewing) ?? ContextService.getInstance().getIndexWorkspaceRoot();
+        const root = workspace ?? this.host.workspaceOf(this.viewing) ?? ContextService.getInstance().getIndexWorkspaceRoot();
         const uri = vscode.Uri.file(path.isAbsolute(relPath) ? relPath : path.resolve(root, relPath));
         const doc = await vscode.workspace.openTextDocument(uri);
+        if(evidence&&doc.isDirty)throw Error("This file has unsaved changes. Save it and refresh the evidence.");
         const editor = await vscode.window.showTextDocument(doc, { preview: true, viewColumn: this.surface === "studio" ? vscode.ViewColumn.Beside : undefined });
         if (line > 0) {
-            const pos = new vscode.Position(Math.max(0, line - 1), 0);
+            const pos = new vscode.Position(Math.max(0, line - 1), Math.max(0,column-1));
             editor.selection = new vscode.Selection(pos, pos);
             editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
         }

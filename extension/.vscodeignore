@@ -5,6 +5,15 @@ build.js
 tsconfig*.json
 vitest.config.ts
 *.map
+# Reusing a development checkout must never ship stale bundles or source maps.
+dist/**
+!dist/extension.js
+!dist/agent.js
+!dist/agent.css
+!dist/settings-webview.js
+!dist/settings-webview.css
+!dist/trace-studio.js
+!dist/trace-studio.css
 node_modules/.package-lock.json
 node_modules/.cache/**
 node_modules/.bin/**
@@ -90,7 +99,9 @@ node_modules/tree-sitter-wasms/out/*.wasm
 !node_modules/sqlite-vec-*/**
 !node_modules/web-tree-sitter/**
 !node_modules/chokidar/**
-!node_modules/openai/**
+# The OpenAI SDK is bundled in dist/extension.js. Keep its license.
+node_modules/openai/**
+!node_modules/openai/LICENSE
 # tree-sitter-wasms deliberately has NO broad negation — vsce negations are
 # not order-sensitive (a `!pkg/**` would re-include every grammar and defeat
 # the *.wasm prune above). Only package.json + the 14 grammar negations ship.

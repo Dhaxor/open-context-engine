@@ -109,6 +109,7 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
   }
 
   async embed(texts: string[]): Promise<number[][]> {
+    if(savedInference())requireLocalEmbeddings("openai",this.model);
     const client = this.getClient();
     const out: number[][] = [];
     // text-embedding-3 rejects inputs over 8192 tokens (~32k chars); the
@@ -155,8 +156,10 @@ export function isAuthError(err: unknown): boolean {
   return /HTTP 40[13]\b/.test(msg) || /API[_ ]?KEY is required/i.test(msg);
 }
 
+import { requireLocalEmbeddings, savedInference } from "./inference-policy";
 async function postJSON(url: string, headers: Record<string, string>, body: unknown): Promise<any> {
   const resp = await fetch(url, {
+    redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -183,6 +186,7 @@ export class VoyageEmbeddingProvider implements EmbeddingProvider {
   }
 
   async embed(texts: string[], inputType: EmbeddingInputType = "document"): Promise<number[][]> {
+    if(savedInference())requireLocalEmbeddings("voyage",this.model);
     if (!this.apiKey) throw new Error("VOYAGE_API_KEY is required. Set it via environment variable or config.");
     const out: number[][] = [];
     for (const batch of chunkTextsByBatchBudget(texts, this.batchSize, VOYAGE_MAX_BATCH_CHARS)) {
@@ -217,6 +221,7 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   }
 
   async embed(texts: string[], inputType: EmbeddingInputType = "document"): Promise<number[][]> {
+    if(savedInference())requireLocalEmbeddings("ollama",this.model,this.baseUrl);
     // An index run can wait for Ollama to restart. A search has its keyword
     // results ready, so it should not wait for a server that is not running.
     const retries = inputType === "query" ? { ...DEFAULT_RETRY, giveUp: isRefused } : DEFAULT_RETRY;
@@ -351,11 +356,13 @@ export function localModelCacheDir(): string {
  */
 export class LocalEmbeddingProvider implements EmbeddingProvider {
   private pipePromise: Promise<any> | null = null;
+  private offline:boolean;
   private model: string;
   private dimension: number;
   private batchSize: number;
 
   constructor(config: EmbeddingConfig) {
+    this.offline = !!config.offline || !!savedInference();
     this.model = config.model || "Xenova/all-MiniLM-L6-v2";
     this.dimension = config.dimension ?? 384;
     this.batchSize = config.batchSize || 16;
@@ -368,7 +375,7 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
         if (transformers.env) transformers.env.cacheDir = localModelCacheDir();
         // q8 quantization: ~4x smaller download, near-identical retrieval quality.
         try {
-          return await transformers.pipeline("feature-extraction", this.model, { dtype: "q8" });
+          return await transformers.pipeline("feature-extraction", this.model, { dtype: "q8", ...(this.offline ? {local_files_only:true} : {}) });
         } catch (err) {
           const msg = String((err as any)?.message ?? err);
           if (/\b401\b|unauthorized|gated|access/i.test(msg)) {

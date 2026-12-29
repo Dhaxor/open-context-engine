@@ -1,0 +1,130 @@
+[
+  {
+    "id": "watch",
+    "group": "validation",
+    "prompt": "How does the file watcher batch saves when I keep typing?",
+    "implementation": "src/core/file-watcher.ts",
+    "symbol": "FileWatcher",
+    "test": "src/core/file-watcher.test.ts"
+  },
+  {
+    "id": "fresh",
+    "group": "validation",
+    "prompt": "Where do we compare Git state to decide if a stored index is stale?",
+    "implementation": "src/core/freshness.ts",
+    "symbol": "compareFreshness",
+    "test": "src/core/freshness.test.ts"
+  },
+  {
+    "id": "audit",
+    "group": "validation",
+    "prompt": "Export an audit report without revealing raw prompts or personal file paths.",
+    "implementation": "src/core/audit-report.ts",
+    "symbol": "exportAudit",
+    "test": "src/core/audit-report.test.ts"
+  },
+  {
+    "id": "chunks",
+    "group": "validation",
+    "prompt": "Where is the worker pool size for parallel chunking decided?",
+    "implementation": "src/core/chunk-pool.ts",
+    "symbol": "defaultPoolSize",
+    "test": "src/core/chunk-pool.test.ts"
+  },
+  {
+    "id": "expand",
+    "group": "validation",
+    "prompt": "Which code expands a search query with related terms before matching?",
+    "implementation": "src/core/query-expander.ts",
+    "symbol": "expandQuery",
+    "test": "src/core/query-expander.test.ts"
+  },
+  {
+    "id": "multi",
+    "group": "validation",
+    "prompt": "How do we search across multiple indexed projects in the same workspace?",
+    "implementation": "src/core/multi-context.ts",
+    "symbol": "MultiContext",
+    "test": "src/core/multi-context.test.ts"
+  },
+  {
+    "id": "instructions",
+    "group": "validation",
+    "prompt": "Where does the agent read project instructions from disk and cap their length?",
+    "implementation": "src/agent/project-instructions.ts",
+    "symbol": "readProjectInstructions",
+    "test": "src/agent/project-instructions.test.ts"
+  },
+  {
+    "id": "tools",
+    "group": "validation",
+    "prompt": "How are tools from different MCP servers given unique names?",
+    "implementation": "src/agent/mcp-client.ts",
+    "symbol": "mcpToolName",
+    "test": "src/agent/mcp-client.test.ts"
+  },
+  {
+    "id": "edits",
+    "group": "validation",
+    "prompt": "Where do edits get written to the filesystem outside the editor?",
+    "implementation": "src/agent/edit-tools.ts",
+    "symbol": "FsEditApplier",
+    "test": "src/agent/edit-tools.test.ts"
+  },
+  {
+    "id": "supervise",
+    "group": "validation",
+    "prompt": "Can this system supervise verification commands during a restart?",
+    "implementation": "src/agent/check-supervisor.ts",
+    "symbol": "canSuperviseChecks",
+    "test": "src/agent/check-supervisor.test.ts"
+  },
+  {
+    "id": "speech",
+    "group": "validation",
+    "prompt": "How do spoken instructions turn into a draft before I send it?",
+    "implementation": "src/trace/voice.ts",
+    "symbol": "voicePreview",
+    "test": "src/trace/voice.test.ts"
+  },
+  {
+    "id": "component",
+    "group": "validation",
+    "prompt": "How does selecting an element in a preview find likely source components?",
+    "implementation": "src/trace/visual-source.ts",
+    "symbol": "sourcesForTarget",
+    "test": "src/trace/visual-source.test.ts"
+  },
+  {
+    "id": "account",
+    "group": "validation",
+    "prompt": "Where are connected accounts scoped to a project?",
+    "implementation": "src/trace/accounts.ts",
+    "symbol": "ProjectAccounts",
+    "test": "src/trace/accounts.test.ts"
+  },
+  {
+    "id": "machine",
+    "group": "validation",
+    "prompt": "Which environment differences could stop a remote worker from running a task?",
+    "implementation": "src/trace/environment.ts",
+    "symbol": "environmentDiff",
+    "test": "src/trace/environment.test.ts"
+  },
+  {
+    "id": "sample",
+    "group": "validation",
+    "prompt": "How do we test whether a local model can read and replace text in a sample file?",
+    "implementation": "src/trace/model-readiness.ts",
+    "symbol": "probeSampleEdit",
+    "test": "src/trace/model-readiness.test.ts"
+  },
+  {
+    "id": "alerts",
+    "group": "validation",
+    "prompt": "Why are notifications silenced at night?",
+    "implementation": "src/trace/alerts.ts",
+    "symbol": "silent",
+    "test": "src/trace/alerts.test.ts"
+  }
+]

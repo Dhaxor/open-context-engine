@@ -56,18 +56,24 @@ if (!rule) {
 
 const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "oce-verify-"));
 try {
-  // VSIX is a zip; use the bundled `unzip` on *nix, and PowerShell's
-  // Expand-Archive on Windows runners. Expand-Archive (PS 5.1) refuses any
-  // file extension other than .zip, so stage a .zip-named copy first.
   if (process.platform === "win32") {
-    const zipCopy = path.join(stagingDir, "_vsix_copy.zip");
-    fs.copyFileSync(vsixPath, zipCopy);
-    execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath "${zipCopy}" -DestinationPath "${stagingDir}" -Force`], { stdio: "inherit" });
+    // PowerShell 5 can inherit an incompatible Archive module from pwsh.
+    // Use the .NET ZIP reader directly and keep paths out of the script.
+    execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+      "[System.IO.Compression.ZipFile]::ExtractToDirectory($env:OCE_VSIX_ZIP, $env:OCE_VSIX_STAGE)",
+    ].join("\n")], {
+      stdio: "inherit",
+      env: { ...process.env, OCE_VSIX_ZIP: path.resolve(vsixPath), OCE_VSIX_STAGE: stagingDir },
+    });
   } else {
     execFileSync("unzip", ["-q", "-o", vsixPath, "-d", stagingDir]);
   }
 
   const extensionRoot = path.join(stagingDir, "extension");
+  if (!fs.existsSync(path.join(extensionRoot, "package.json")))
+    throw Error("VSIX extraction did not produce extension/package.json.");
   const expectedBins = [];
   const sqliteVecPkgName = `sqlite-vec-${targetOs === "win32" ? "windows" : targetOs}-${targetArch}`;
   const vecSuffix = targetOs === "win32" ? "dll" : targetOs === "darwin" ? "dylib" : "so";
@@ -85,6 +91,24 @@ try {
   });
 
   let failed = false;
+  const distDir = path.join(extensionRoot, "dist");
+  const bundles = [
+    "agent.css", "agent.js", "extension.js", "settings-webview.css", "settings-webview.js",
+    "trace-studio.css", "trace-studio.js",
+  ];
+  const actual = fs.existsSync(distDir) ? fs.readdirSync(distDir).sort() : [];
+  if (
+    JSON.stringify(actual) !== JSON.stringify(bundles) ||
+    bundles.some((file) => {
+      const entry = fs.lstatSync(path.join(distDir, file));
+      return !entry.isFile() || !entry.size;
+    })
+  ) {
+    console.error("FAIL  expected seven current webview and extension outputs, found:", actual);
+    failed = true;
+  } else {
+    console.log("OK    extension host and three webviews, no stale bundles or maps.");
+  }
 
   // Exactly this target's prebuild: the package carries all eight platforms,
   // and scripts/package-vsix.mjs keeps only one. The C++ sources, the SQLite
@@ -179,14 +203,34 @@ try {
     }
   }
 
+  const sdkDir = path.join(nmDir, "openai");
+  const sdkFiles = fs.existsSync(sdkDir) ? fs.readdirSync(sdkDir) : [];
+  if (sdkFiles.length !== 1 || sdkFiles[0] !== "LICENSE" || !fs.statSync(path.join(sdkDir, "LICENSE")).size) {
+    console.error("FAIL  the bundled OpenAI client must ship only its license in node_modules/openai.");
+    failed = true;
+  } else {
+    console.log("OK    bundled OpenAI client license retained without a second SDK tree.");
+  }
+
   // 3) Runtime require check: every pure-JS external dist/extension.js loads
   //    must be fully loadable from the extracted tree — this walks transitive
   //    deps for real, so an over-aggressive exclusion fails HERE, not on a
   //    user's machine.
   const req = createRequire(path.join(extensionRoot, "noop.js"));
-  for (const mod of ["chokidar", "minimatch", "ignore", "openai", "web-tree-sitter"]) {
+  const root = fs.realpathSync(nmDir);
+  const insidePackage = (file) => {
+    const rel = path.relative(root, fs.realpathSync(file));
+    return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
+  };
+  for (const mod of ["chokidar", "minimatch", "ignore", "web-tree-sitter"]) {
     try {
+      // A temp directory may live inside a checkout. Do not let its
+      // dependencies or NODE_PATH hide a missing runtime file in the VSIX.
+      if (!insidePackage(req.resolve(mod))) throw Error("Resolved outside the extracted package.");
+      const loaded = new Set(Object.keys(req.cache));
       req(mod);
+      if (Object.keys(req.cache).some((file) => !loaded.has(file) && !insidePackage(file)))
+        throw Error("Dependency resolved outside the extracted package.");
       console.log(`OK    runtime require: ${mod}`);
     } catch (err) {
       console.error(`FAIL  runtime require: ${mod} — ${err.message}`);
@@ -200,6 +244,15 @@ try {
   //    platform, which every CI leg is; the release workflow repeats it under
   //    Electron for desktop VS Code.
   const hostTarget = `${process.platform}-${process.arch}`;
+  for (const mod of ["better-sqlite3", "sqlite-vec"]) {
+    try {
+      if (!insidePackage(req.resolve(mod))) throw Error("Resolved outside the extracted package.");
+      console.log(`OK    runtime resolve: ${mod}`);
+    } catch (err) {
+      console.error(`FAIL  runtime resolve: ${mod} — ${err.message}`);
+      failed = true;
+    }
+  }
   if (hostTarget === target) {
     const smoke = path.join(path.dirname(fileURLToPath(import.meta.url)), "smoke-native.cjs");
     try {
@@ -208,15 +261,6 @@ try {
       failed = true; // smoke-native.cjs printed the FAIL line
     }
   } else {
-    for (const mod of ["better-sqlite3", "sqlite-vec"]) {
-      try {
-        req.resolve(mod);
-        console.log(`OK    runtime resolve: ${mod}`);
-      } catch (err) {
-        console.error(`FAIL  runtime resolve: ${mod} — ${err.message}`);
-        failed = true;
-      }
-    }
     console.log(`SKIP  native smoke: this host is ${hostTarget}, the VSIX is ${target}.`);
   }
 

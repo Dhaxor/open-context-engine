@@ -1,0 +1,223 @@
+{
+  "runtime": "llama.cpp",
+  "build": "b13368-7b923e60a",
+  "context": 12288,
+  "digest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "settings": {
+    "temperature": 0,
+    "max_tokens": 512,
+    "reasoning_effort": "none"
+  },
+  "timeoutMs": 180000,
+  "repairs": 0,
+  "runs": [
+    {
+      "task": "fix-failing-test",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1135,
+          "output": 93
+        },
+        {
+          "input": 1244,
+          "output": 63
+        },
+        {
+          "input": 1734,
+          "output": 133
+        },
+        {
+          "input": 1888,
+          "output": 116
+        }
+      ],
+      "idleWaitMs": 258,
+      "measured": 6406,
+      "consistent": true
+    },
+    {
+      "task": "create-module",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1168,
+          "output": 205
+        },
+        {
+          "input": 1394,
+          "output": 41
+        }
+      ],
+      "idleWaitMs": 255,
+      "measured": 2808,
+      "consistent": true
+    },
+    {
+      "task": "rename-symbol",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1130,
+          "output": 113
+        },
+        {
+          "input": 1452,
+          "output": 216
+        },
+        {
+          "input": 1730,
+          "output": 90
+        }
+      ],
+      "idleWaitMs": 253,
+      "measured": 4731,
+      "consistent": true
+    },
+    {
+      "task": "delete-dead-code",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1123,
+          "output": 66
+        },
+        {
+          "input": 1266,
+          "output": 32
+        },
+        {
+          "input": 1363,
+          "output": 55
+        },
+        {
+          "input": 1493,
+          "output": 72
+        },
+        {
+          "input": 1586,
+          "output": 60
+        },
+        {
+          "input": 1781,
+          "output": 90
+        }
+      ],
+      "idleWaitMs": 253,
+      "measured": 8987,
+      "consistent": true
+    },
+    {
+      "task": "add-endpoint",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1151,
+          "output": 47
+        },
+        {
+          "input": 1497,
+          "output": 58
+        },
+        {
+          "input": 1576,
+          "output": 62
+        },
+        {
+          "input": 1659,
+          "output": 89
+        },
+        {
+          "input": 1769,
+          "output": 125
+        },
+        {
+          "input": 1915,
+          "output": 228
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 253,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "test-driven-feature",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1214,
+          "output": 32
+        },
+        {
+          "input": 1804,
+          "output": 32
+        },
+        {
+          "input": 2394,
+          "output": 23
+        },
+        {
+          "input": 2474,
+          "output": 32
+        },
+        {
+          "input": 3064,
+          "output": 24
+        },
+        {
+          "input": 3243,
+          "output": 32
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 506,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "cross-file-dependency",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1159,
+          "output": 160
+        },
+        {
+          "input": 1378,
+          "output": 67
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 505,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "precision-edit",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1192,
+          "output": 40
+        },
+        {
+          "input": 1809,
+          "output": 62
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 760,
+      "measured": null,
+      "consistent": false
+    }
+  ]
+}

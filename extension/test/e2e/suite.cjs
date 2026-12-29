@@ -26,6 +26,9 @@ async function within(what, promise, ms = 60_000) {
 
 exports.run = async function run() {
   const root = process.env.OCE_E2E_WORKSPACE;
+  for(const slot of JSON.parse(process.env.OCE_E2E_EMPTY_GIT||"[]")){
+    if(/^GIT_CONFIG_VALUE_\d+$/.test(slot)&&process.env[slot]===undefined)process.env[slot]="";
+  }
   const steps = [];
   const step = (name, fn) => steps.push({ name, fn });
 
@@ -44,6 +47,41 @@ exports.run = async function run() {
   step("the sidebar webview boots under its CSP and greets the host", async () => {
     await vscode.commands.executeCommand("workbench.view.extension.openContext");
     await within("the agent webview's ready message", handles.agentView.whenLoaded, 30_000);
+  });
+
+  step("editor Studio loads under CSP, follows the active index and verifies an isolated Git change", async()=>{
+    const registry=await handles.traceHost.ready();
+    const studio=handles.traceHost.studio;
+    assert.ok(studio,"A trusted workspace exposes the Studio tab");
+    const panel=await vscode.commands.executeCommand("openContext.openTrace");
+    assert.ok(panel?.whenLoaded,"Studio tab created");
+    await within("Studio ready under CSP",panel.whenLoaded,45_000);
+    const primary=await handles.traceHost.sessionForTurn(null);
+    const ask=(action,fields={})=>studio.workspace(registry,primary,{action,...fields},new AbortController().signal);
+    await waitFor("indexed source",async()=>(await ask("paths")).includes("src/orders.ts"));
+    const [lookup]=await ask("lookup",{query:"orderTotal"});
+    assert.ok(lookup.hits.some(row=>row.path==="src/orders.ts"),"Studio lookup uses the workspace index");
+    const roster=await studio.roster(registry);
+    assert.equal(roster.projects.length,1);
+    assert.deepEqual(roster.commands,[]);
+    assert.ok(handles.traceHost.sessions().parallel,"Git must detect the test repository");
+    const entry=await registry.create("Test revision evidence");
+    assert.equal(entry.status,"ready",entry.error);
+    assert.ok(entry.workspace!==root&&entry.branch);
+    const file=path.join(entry.workspace,"src/orders.ts");
+    const before=fs.readFileSync(file,"utf8");
+    fs.writeFileSync(file,before+"// change\n");
+    const review=await registry.review(entry.id);
+    assert.ok(review.revision,review.error);
+    const verified=await registry.verify(entry.id,review.revision);
+    assert.ok(verified.passed&&!verified.stale,verified.error);
+    fs.writeFileSync(file,before);
+    const stale=await registry.verify(entry.id,review.revision);
+    assert.ok(stale.error||stale.stale);
+    assert.equal(fs.readFileSync(path.join(root,"src/orders.ts"),"utf8"),before);
+    const closed=await registry.close(entry.id,{discardChanges:true});
+    assert.ok(closed.ok,closed.error);
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
   });
 
   step("a turn creates a file through VS Code's edit path", async () => {
@@ -103,8 +141,21 @@ exports.run = async function run() {
     const saved = fs.readFileSync(file, "utf8");
     assert.match(saved, /^one\r?\ntwo\r?\n$/);
     assert.equal(events.filter(e => e.type === "edit").at(-1).edit.newContents, saved);
+    const before = events.length;
     await session.rewind(first.hash);
-    assert.equal(fs.existsSync(file), false, "rewind removed exactly the file created by the agent");
+    const result = events.slice(before).find(e => e.type === "rewound");
+    assert.ok(result, "native editor rewind reported its result");
+    if (process.env.OCE_E2E_EXPECT_TRASH_REFUSAL === "1") {
+      // Opt in only on a disposable mount with no Trash support. A failed
+      // editor edit must never fall through to an unconditional unlink.
+      assert.equal(result.filesRestored, 0);
+      assert.equal(fs.readFileSync(file, "utf8"), saved);
+      assert.ok(events.slice(before).some(e => e.type === "notice" && e.level === "warn" &&
+        e.message.includes("lines.txt") && e.message.includes("could not remove")));
+    } else {
+      assert.equal(result.filesRestored, 1);
+      assert.equal(fs.existsSync(file), false, "rewind removed exactly the file created by the agent");
+    }
   });
 
   const attention = [];

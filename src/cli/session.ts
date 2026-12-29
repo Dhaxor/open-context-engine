@@ -11,6 +11,8 @@
  * `fatal`), so this module holds wiring and no CLI policy.
  */
 
+import { keywordIndexFor } from "../core/keyword-index";
+import { inferenceFor, localServer, requireLocalEmbeddings } from "../core/inference-policy";
 import { OpenContext } from "../core/context";
 import { OpenContextConfig } from "../core/types";
 import type { ContextAgent, LLMProvider } from "../agent/agent";
@@ -80,6 +82,16 @@ export interface BuiltSession {
 export async function buildSession(input: BuildSessionInput): Promise<BuiltSession> {
   const { opts, diag, interactive, fatal } = input;
   const traced = !!input.traced;
+  const local = inferenceFor(opts);
+  if (local) {
+    opts.provider=local.provider;
+    opts.llmModel=local.model;
+    opts.llmBaseUrl=local.address;
+    opts.embeddingProvider=local.embedding;
+    opts.mcp=false;
+    opts.zeroCost=true;
+    diag.progress("Zero-cost mode · local inference only · external agents, shell tools and MCP disabled.\n");
+  }
 
   // LLM settings resolve flags → config file → defaults. The LLM provider is
   // DISTINCT from the embedding provider: `-p anthropic` must not leak into the
@@ -130,8 +142,19 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
     }
   }
 
-  const config = input.resolveConfig({ ...opts, provider: opts.embeddingProvider, model: opts.embeddingModel, apiKey: undefined });
-  const ctx = await OpenContext.create(config);
+  const config = input.resolveConfig({ ...opts, provider: opts.embeddingProvider, model: opts.embeddingModel, apiKey: undefined,
+    ...(local ? {baseUrl:local.embedding==="ollama"?localServer:undefined}: {}) });
+  if (local) {
+    requireLocalEmbeddings(config.embedding.provider, config.embedding.model, config.embedding.baseUrl);
+    if (config.embedding.provider==="none") config.keywordOnly="fallback";
+    config.embedding.offline=true;
+    config.reranker={provider:"none"};
+  }
+  const active = local ? keywordIndexFor(config) : config;
+  if (active.storePath !== config.storePath) {
+    diag.progress("Using a separate keyword index. The original vector index is preserved.\n");
+  }
+  const ctx = await OpenContext.create(active);
   const degraded = keywordOnlyWarning(ctx.getStatus());
   if (degraded) diag.progress(`${degraded}\n`);
 
@@ -139,7 +162,7 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
   if (opts.index !== false) {
     const { liveIndex } = await import("../core/live-index");
     diag.progress("Indexing workspace...\n");
-    const { result, watcher: w } = await liveIndex(ctx, config, {
+    const { result, watcher: w } = await liveIndex(ctx, active, {
       watch: !!opts.watch,
       onProgress: (s, c, t) => t > 0 && diag.progress(`\r[${s}] ${c}/${t}   `),
       onReindex: (r) => { if (r.failed?.length) diag.warn(`[watch] ⚠ ${r.failed.length} file(s) failed to embed (will retry on next index): ${r.failedReason ?? ""}`); },
@@ -224,7 +247,8 @@ export async function buildSession(input: BuildSessionInput): Promise<BuiltSessi
       // tools stay opt-in via the explicit flags.
       mode: opts.fullAuto ? "full-auto" : opts.autoEdit ? "auto-edit" : interactive ? "suggest" : "full-auto",
       includeEdits: interactive ? true : !!opts.allowEdits,
-      shell: interactive ? true : !!opts.allowShell,
+      shell: local ? false : interactive ? true : !!opts.allowShell,
+      ...(local ? { webSearch: false as const } : {}),
       plan: opts.plan !== false,
       delegate: opts.delegate !== false,
       env: opts.env !== false,

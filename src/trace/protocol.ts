@@ -261,6 +261,14 @@ export function isEvent<T extends TraceEventType>(e: TraceEvent, type: T): e is 
  * the fix for the class of bug where a dropped connection silently loses turns.
  */
 export interface TraceEnvelope {
+  /** Renderer-only sequence-zero snapshot replacing an expired cursor. The
+   * observer SDK always uses the exact ring and never sees these frames. */
+  presentation?: "complete" | "partial";
+  /** HTTP Studio address on the first snapshot. Worktree registry ids can
+   * differ from the saved conversation id on the event. */
+  routeSession?: string;
+  /** Reconstructed from saved messages. The transport time is not an event time. */
+  replayed?: true;
   seq: number;
   ts: string;
   sessionId: string;

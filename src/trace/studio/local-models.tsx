@@ -1,15 +1,51 @@
 import * as React from "react";
 import { ArrowLeft, Cpu, Download, RotateCw } from "lucide-react";
 import type { LocalSnapshot, ModelTransfer, modelInfo } from "../local-models";
+import type { SampleEdit } from "../model-readiness";
 import type { TraceTransport } from "./transport";
 import type { HubData } from "./desk";
 import { ModelGrades } from "./benchmarks";
+import { modelSize as size } from "../format";
 import { Icon, Modal } from "./workbench";
 
 type Job = ReturnType<ModelTransfer["status"]>;
-type Snapshot = LocalSnapshot & { hub: HubData; transfer: Job };
-const size = (bytes: number) =>
-  bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+type Snapshot = LocalSnapshot & { hub: HubData; transfer: Job; desktopReview?: boolean };
+
+function timing(value: { ms: number; tokens?: number }) {
+  const elapsed = value.ms < 1000 ? value.ms + " ms" : (value.ms / 1000).toFixed(1) + "s";
+  return elapsed + (value.tokens === undefined ? "" : " · " + value.tokens + " tokens");
+}
+
+const sampleOutcome = {
+  read: "The model did not request the sample file. Try a model with tool support.",
+  replace: "The model read the file but did not propose one valid replacement. Try a stronger coding model.",
+  verify: "The edit missed the target or changed other text. Review this model’s changes manually.",
+  passed: "Only pageSize changed from 12 to 24. Run a task suite to measure broader reliability.",
+};
+
+function SampleResult({ value }: { value: SampleEdit }) {
+  const steps = ["read", "replace", "verify"] as const;
+  const at = steps.findIndex((s) => s === value.sample);
+  return (
+    <div className="sample-result" role="status">
+      <div className="model-line">
+        <strong>{at === -1 ? "Sample edit passed" : "Sample edit stopped"}</strong>
+        <code>{timing(value)}</code>
+      </div>
+      <ol aria-label="Sample edit steps">
+        {steps.map((s, i) => {
+          const state = at === -1 || i < at ? "passed" : i === at ? "failed" : "skipped";
+          return (
+            <li key={s} data-step={state} aria-label={s + " " + state}>
+              {state === "passed" ? "✓" : state === "failed" ? "×" : "·"} {s[0].toUpperCase() + s.slice(1)}
+            </li>
+          );
+        })}
+      </ol>
+      <small>{sampleOutcome[value.sample]}</small>
+    </div>
+  );
+}
 
 export function LocalModels({
   client,
@@ -34,6 +70,8 @@ export function LocalModels({
   const [info, describe] = React.useState<Awaited<ReturnType<typeof modelInfo>>>();
   const [tested, mark] = React.useState("");
   const [measurement, measure] = React.useState<{ ms: number; tokens?: number }>();
+  const [sample, score] = React.useState<SampleEdit>();
+  const probe = React.useRef<AbortController | null>(null);
   const [retry, retryPoll] = React.useReducer((n) => n + 1, 0);
   const [lost, disconnect] = React.useState(false);
   const alive = React.useRef(false);
@@ -49,6 +87,7 @@ export function LocalModels({
     confirm(false);
     disconnect(false);
     mark("");
+    score(undefined);
     describe(undefined);
     client.workspace!("localModels", {}, c.signal)
       .then((value: Snapshot) => {
@@ -56,13 +95,23 @@ export function LocalModels({
         set(value.hub);
         load(value);
         track(value.transfer);
+        const configured = value.hub.engines.find(
+          (engine) => engine.id === value.hub.selected && engine.provider === "ollama",
+        )?.label;
         pick((prev) =>
           [...value.models, ...value.choices].some((m) => m.name === prev)
             ? prev
             : value.transfer?.state === "running"
               ? value.transfer.name
-              : (value.models.find((m) => m.loaded)?.name ??
+              : (value.models.find(
+                  (m) =>
+                    value.hub.selected === "trace" &&
+                    m.name === value.hub.firstModel?.model &&
+                    m.digest === value.hub.firstModel.digest,
+                )?.name ??
+                value.models.find((m) => m.loaded)?.name ??
                 value.models[0]?.name ??
+                value.choices.find((m) => m.fits && m.name === configured)?.name ??
                 value.recommended ??
                 value.choices[0].name),
         );
@@ -75,6 +124,8 @@ export function LocalModels({
       });
     return () => {
       alive.current = false;
+      probe.current?.abort();
+      probe.current = null;
       c.abort();
     };
   }, [client, set, version]);
@@ -84,13 +135,16 @@ export function LocalModels({
     describe(undefined);
     client.workspace!("modelInfo", { name }, c.signal)
       .then((result) => {
-        if (!c.signal.aborted) describe(result);
+        if (!c.signal.aborted) {
+          describe(result);
+          if (result.hub) set(result.hub);
+        }
       })
       .catch(() => {
         if (!c.signal.aborted) fail("Model details unavailable. Refresh the inventory before use.");
       });
     return () => c.abort();
-  }, [installed, client, name]);
+  }, [installed, client, name, set]);
   React.useEffect(() => {
     if (!running) return;
     const c = new AbortController();
@@ -116,27 +170,36 @@ export function LocalModels({
       window.clearTimeout(timer);
     };
   }, [client, running, job?.id, retry]);
-  async function act(action: "start" | "cancel" | "probe" | "handoff" | "unload") {
+  async function act(action: "start" | "cancel" | "probe" | "edit" | "handoff" | "unload") {
+    const request = action === "probe" || action === "edit" ? new AbortController() : null;
+    if (request) probe.current = request;
     wait(action);
     fail("");
     confirm(false);
     try {
       if (action === "start" || action === "cancel") {
+        const native = action === "start" && data?.desktopReview;
         const result = await client.workspace!("modelTransfer", {
-          control: action,
+          control: native ? "review" : action,
           id: job?.id,
           name,
-          approved: action === "start",
+          approved: action === "start" && !native,
         });
         if (alive.current) {
           track(result);
           disconnect(false);
           retryPoll();
         }
-      } else if (action === "probe") {
-        mark("");
-        const updated = await client.workspace!("modelProbe", { name, digest: installed?.digest });
-        if (!alive.current) return;
+      } else if (request) {
+        const editing = action === "edit";
+        if (editing) score(undefined);
+        else mark("");
+        const updated = await client.workspace!(
+          "modelProbe",
+          { name, digest: installed?.digest, ...(editing ? { sample: true, approved: true } : {}) },
+          request.signal,
+        );
+        if (request.signal.aborted || !alive.current) return;
         if (
           !updated.online ||
           !updated.models.some(
@@ -146,8 +209,11 @@ export function LocalModels({
           throw Error("Model changed during the test. Refresh the list.");
         load(updated);
         set(updated.hub);
-        measure(updated.probe);
-        mark(name);
+        if (editing) score(updated.probe);
+        else {
+          measure(updated.probe);
+          mark(name);
+        }
       } else if (action === "unload") {
         await client.workspace!("modelUnload", { name, digest: installed?.digest, approved: true });
         if (alive.current) refresh();
@@ -158,9 +224,12 @@ export function LocalModels({
         close();
       }
     } catch (e) {
-      if (alive.current) fail((e as Error).message);
+      if (alive.current && !request?.signal.aborted) fail((e as Error).message);
     } finally {
-      if (alive.current) wait("");
+      if (alive.current && (!request || probe.current === request)) {
+        probe.current = null;
+        wait("");
+      }
     }
   }
   return (
@@ -187,6 +256,15 @@ export function LocalModels({
         {error && <span role="alert">{error}</span>}
         {data && choice && (
           <>
+            <small>
+              {choice.gpu
+                ? choice.gpu.device +
+                  " · " +
+                  size(choice.gpu.required) +
+                  " estimated for GPU · " +
+                  (choice.gpu.fits ? "likely fits" : "CPU offload likely")
+                : "GPU memory unknown · recommendations use available RAM"}
+            </small>
             <label>
               Model on this host
               <select
@@ -198,6 +276,7 @@ export function LocalModels({
                   pick(e.target.value);
                   describe(undefined);
                   mark("");
+                  score(undefined);
                   fail("");
                   confirm(false);
                 }}
@@ -217,8 +296,12 @@ export function LocalModels({
                     .filter((c) => !data.models.some((m) => m.name === c.name))
                     .map((row) => (
                       <option key={row.name} value={row.name}>
-                        {row.name} · {size(row.size)}
-                        {row.name === data.recommended ? " · suggested" : ""}
+                        {row.name} ({size(row.size)})
+                        {row.name === data.setupModel
+                          ? " default"
+                          : row.name === data.recommended
+                            ? " suggested"
+                            : ""}
                       </option>
                     ))}
                 </optgroup>
@@ -285,7 +368,7 @@ export function LocalModels({
                 <h2>{data.enabled ? "Start Ollama on the Trace host" : "Enable model discovery"}</h2>
                 <small>
                   {data.enabled
-                    ? "Install Ollama for this operating system, run the command below, then refresh. Trace checks 127.0.0.1:11434."
+                    ? "Install Ollama for this operating system, run the command below, then refresh. Trace checks the configured loopback address."
                     : "Launch Studio with the local hub. Add --manage-models to review downloads here."}
                 </small>
                 <code>{data.enabled ? "ollama serve" : "oce trace -p ollama --hub ollama"}</code>
@@ -316,27 +399,44 @@ export function LocalModels({
                   </small>
                 )}
                 {tested === name && measurement ? (
-                  <code role="status">
-                    Tool call verified · {measurement.ms < 1000 ? measurement.ms+" ms" : (measurement.ms / 1000).toFixed(1)+"s"}
-                    {measurement.tokens !== undefined ? " · " + measurement.tokens + " tokens" : ""}
-                  </code>
+                  <code role="status">Tool call verified · {timing(measurement)}</code>
                 ) : (
                   <small>
-                    Test requests a sample tool call without sending project content or executing a tool.
+                    Test model checks one tool call. Try sample edit checks a replacement in a built-in file.
                   </small>
                 )}
+                <small>Up to two local requests. No project content or disk edits.</small>
+                <div className="model-line">
+                  <div className="sample-actions">
+                    <button
+                      className="btn"
+                      disabled={!!pending || disabled || !info?.chat || !info.tools}
+                      onClick={() => act("probe")}
+                    >
+                      {pending === "probe" ? "Testing…" : "Test model"}
+                    </button>
+                    {installed.digest && (
+                      <button
+                        className="btn"
+                        disabled={!!pending || disabled || !info?.chat || !info.tools}
+                        onClick={() => act("edit")}
+                      >
+                        {pending === "edit" ? "Checking edit…" : "Try sample edit"}
+                      </button>
+                    )}
+                  </div>
+                  {(pending === "edit" || pending === "probe") && (
+                    <button className="btn" onClick={() => probe.current?.abort()}>
+                      Stop test
+                    </button>
+                  )}
+                </div>
+                {sample && <SampleResult value={sample} />}
                 {installed.digest && (
                   <ModelGrades key={name + ":" + installed.digest} name={name} digest={installed.digest} />
                 )}
                 <small>Switching shares the conversation and tool output on your next turn.</small>
                 <div className="model-line">
-                  <button
-                    className="btn"
-                    disabled={!!pending || disabled || !info?.chat || !info.tools}
-                    onClick={() => act("probe")}
-                  >
-                    {pending === "probe" ? "Testing…" : "Test model"}
-                  </button>
                   {data.managed && !!installed.loaded && !!installed.digest && !review && (
                     <button className="btn" disabled={!!pending || disabled} onClick={() => confirm(true)}>
                       Unload
@@ -377,14 +477,18 @@ export function LocalModels({
               !running && (
                 <section className="model-guidance">
                   <strong>
-                    {choice.name === data.recommended ? "Suggested for available RAM" : "Download size"} ·{" "}
-                    {size(choice.size)}
+                    {choice.name === data.setupModel
+                      ? "Ollama setup default"
+                      : choice.name === data.recommended
+                        ? "Suggested for this host"
+                        : "Download size"}{" "}
+                    · {size(choice.size)}
                   </strong>
                   <small>
-                    Ollama stores weights on the server. Check available disk space first. The suggestion uses
-                    size only. It does not measure code quality.
+                    Check disk space on the Ollama host. Suggestions use available memory. Try a sample edit
+                    after download to check coding ability.
                   </small>
-                  {!data.managed ? (
+                  {!data.managed && !data.desktopReview ? (
                     <code>ollama pull {choice.name}</code>
                   ) : review ? (
                     <>
@@ -402,7 +506,11 @@ export function LocalModels({
                       </div>
                     </>
                   ) : (
-                    <button className="wb-primary" disabled={!!pending} onClick={() => confirm(true)}>
+                    <button
+                      className="wb-primary"
+                      disabled={!!pending}
+                      onClick={() => (data.desktopReview ? act("start") : confirm(true))}
+                    >
                       <Download />
                       Review download
                     </button>

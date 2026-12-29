@@ -34,8 +34,20 @@ export type Block =
     done?: { ok: boolean; chars: number; ms: number };
   };
 
+export interface TurnMark {
+  at: number;
+  after: number;
+  kind:"decision"|"repair"|"action";
+  title:string;
+  detail:string;
+  failed?:true;
+}
 export interface Turn {
   turn: number;
+  began?: number;
+  recorded?: number[];
+  marks?: TurnMark[];
+  replayed?: true;
   prompt: string;
   blocks: Block[];
   stats?: RunStats;
@@ -111,13 +123,61 @@ export function reduce(state: ViewState, action: ViewAction): ViewState {
   }
 
   const { envelope } = action;
+  if(envelope.seq===0&&envelope.presentation&&envelope.event.type==="session"){
+    const next={...initialState,connected:state.connected,meta:envelope.event.meta,cursor:0};
+    return envelope.presentation==="partial"
+      ? pushNotice(next,localNoticeId--,"warn","Partial history. Studio could only restore recent activity. Review the checkout before repeating any work.")
+      : next;
+  }
   // Replay can overlap what we already applied; events are idempotent by seq,
   // so dropping the duplicates is simpler and safer than deduping downstream.
   if (envelope.seq <= state.cursor) return state;
   const next = envelope.agentId
     ? applyNested(state, envelope.event, envelope.agentId)
     : applyEvent(state, envelope.event, envelope.seq);
-  return { ...next, cursor: envelope.seq };
+  const stamped=envelope.agentId ? next : recordMoment(state,next,envelope);
+  return { ...stamped, cursor: envelope.seq };
+}
+
+// Keep the chronological index separate from the transcript. A plan or a
+// permission decision must never become another executable tool call. Keep
+// neither command arguments nor a second copy of the approval's raw diff.
+function recordMoment(old:ViewState,next:ViewState,{event,ts,replayed}:TraceEnvelope) {
+  const turn=next.turns.at(-1);
+  if (!turn) return next;
+  if (event.type==="turn_start")return mapLastTurn(next,t=>replayed?{...t,replayed:true}:{...t,began:Date.parse(ts)});
+  if (replayed) return next;
+  if (turn.blocks.length>(old.turns.at(-1)?.blocks.length??0)) {
+    return mapLastTurn(next,t=>({...t,recorded:[...(t.recorded??[]),Date.parse(ts)]}));
+  }
+  if (turn.checkpoint || turn.replayed) return next;
+  let mark:Omit<TurnMark,"at"|"after">;
+  switch(event.type) {
+    case "plan":
+      mark={kind:"decision", title:"Plan updated", detail:event.steps.map(s=>s.status.replace("_"," ")+" · "+s.step).join("\n")||"Plan cleared"};
+      break;
+    case "approval_request":
+      mark={kind:"decision",title:"Approval requested · "+event.request.kind,detail:"Risk "+event.request.risk.toFixed(2)+
+        (event.request.callers!==undefined?" · "+event.request.callers+" indexed callers":"")};
+      break;
+    case "approval_resolved":
+      if(old.approval?.id!==event.id) return next;
+      mark={kind:"decision",title:({allow:"Allowed once",always:"Allowed for session",deny:"Denied"})[event.decision],detail:"Approval for "+old.approval.kind+" · risk "+old.approval.risk.toFixed(2)};
+      break;
+    case "model":
+      mark={kind:"decision",title:"Model selected",detail:event.tier.provider+" · "+event.tier.model};
+      break;
+    case "retry":
+      mark={kind:"repair",title:"Retry "+event.attempt,detail:event.reason+" · "+event.delayMs+" ms delay"};
+      break;
+    case "notice":
+      if(event.level!=="error")return next;
+      mark={kind:"action",title:"Error",detail:event.message,failed:true};
+      break;
+    default:return next;
+  }
+  const item={...mark,at:Date.parse(ts),after:turn.blocks.length,detail:mark.detail.slice(0,4096)};
+  return mapLastTurn(next,t=>({...t,marks:[...(t.marks??[]).slice(-127),item]}));
 }
 
 /**

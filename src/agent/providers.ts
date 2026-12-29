@@ -17,15 +17,17 @@ function genId(): string {
   return "call_" + Math.random().toString(36).slice(2, 12);
 }
 
+import { checkInferenceCall } from "../core/inference-policy";
 export class OpenAICaller implements LLMCaller {
   private readonly inputBase = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
   referenceEndpoint(){return this.baseUrl || this.inputBase;}
   constructor(private model: string, private apiKey: string, private baseUrl?: string, private maxTokens: number = 4096, private temperature?:number) {}
 
   async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
+    checkInferenceCall("compatible",this.model,this.baseUrl);
     const { default: OpenAI } = await import("openai");
     // ContextAgent owns retries. Each attempt must go through the task's reservation hook.
-    const client = new OpenAI({ apiKey: this.apiKey, baseURL: references ? this.referenceEndpoint() : this.baseUrl, maxRetries: 0, ...(references || this.baseUrl === "http://127.0.0.1:11434/v1" ?{logLevel:"off" as const,fetchOptions:{redirect:"error" as const}}:{}) });
+    const client = new OpenAI({ apiKey: this.apiKey, baseURL: references ? this.referenceEndpoint() : this.baseUrl, maxRetries: 0, ...(references || /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):/.test(this.baseUrl??"") ?{logLevel:"off" as const,fetchOptions:{redirect:"error" as const}}:{}) });
     const toolDefs = tools.map(t => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters as any } }));
     const oaiMessages: any[] = [{ role: "system", content: system }];
     for (const m of messages) {
@@ -80,6 +82,7 @@ export class AnthropicCaller implements LLMCaller {
   constructor(private model: string, private apiKey: string, private baseUrl: string = "https://api.anthropic.com", private maxTokens: number = 4096) {}
 
   async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
+    checkInferenceCall("anthropic",this.model);
     const anthropicMessages: any[] = [];
     for (const m of messages) {
       if (m.role === "user") anthropicMessages.push({ role: "user", content: references && m===messages.at(-1)?referenceParts("anthropic",m.content,references):m.content });
@@ -185,6 +188,7 @@ export class GoogleCaller implements LLMCaller {
   constructor(private model: string, private apiKey: string, private baseUrl: string = "https://generativelanguage.googleapis.com", private maxTokens: number = 4096) {}
 
   async call(messages: AgentMessage[], tools: ToolDefinition[], system: string, onStream?: (e: StreamEvent) => void, signal?: AbortSignal, references?: ReferenceFile[]): Promise<LLMResponse> {
+    checkInferenceCall("google",this.model);
     // Tool results must carry the function NAME (Gemini keys on it, not ids).
     const idToName = new Map<string, string>();
     const contents: any[] = [];

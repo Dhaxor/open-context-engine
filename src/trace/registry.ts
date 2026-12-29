@@ -11,14 +11,22 @@
  * per id and deduplicated: two clicks on "new session" produce one session.
  */
 
+import { randomUUID } from "node:crypto";
+import { reservePair, type CompareRequest } from "./solutions";
+import { approveCriteria, type AcceptanceRequest } from "./acceptance";
+import {requireEnvironment,type EnvironmentRecord} from "./environment";
+import { eventSources } from "./engineering-sources";
+import type { EngineeringAction } from "./engineering";
+import type { IssueFeeds } from "./issue-feeds";
 import { RoutineError, type Routine, type RoutineAction, type RoutineContext } from "./routines";
-import { engineKey } from "./routing";
+import { engineKey, sameModel } from "./routing";
 import { FileFilter } from "../core/file-filter";
 import {excerpts,type ReviewAction} from "./review-book";
 import { WorktreeRecoveryError } from "./recovery-issue";
 import { TaskWriter, fingerprint } from "./scheduler";
 import { hunkAt } from "./hunks";
 import { readImports } from "./transcript-book";
+import { skillCatalog, readSkills, type SkillMarket } from "./skill-market";
 import { readProfiles } from "./profile-book";
 import type { ProfileRef, ProfileUse } from "./profile";
 import { readRepairs } from "./repair-memory";
@@ -34,6 +42,7 @@ import { runBatch } from "./parallel";
 import { TaskQueue, type TaskHost } from "./tasks";
 import { verifyChanges, type CheckConfig, type Verification } from "./verification";
 import { TraceSession } from "./session";
+import { checkpointChanges, describeChanges, replayChanges } from "./checkpoint-branch";
 import { Worktree, WorktreeManager, branchNameFor } from "./worktree";
 
 export type SessionStatus = "starting" | "ready" | "failed" | "closed";
@@ -61,6 +70,8 @@ export interface SessionEntry {
 
 /** What a client sees. The TraceSession itself never crosses the wire. */
 export interface SessionSummary {
+  primary?: boolean;
+  activityAt?: string;
   id: string;
   title: string;
   status: SessionStatus;
@@ -71,6 +82,7 @@ export interface SessionSummary {
   changedFiles: number;
   running: boolean;
   needsApproval?: boolean;
+  attention?: ReturnType<TraceSession["attentionStamp"]>;
   turn: number;
   active: boolean;
 }
@@ -89,6 +101,8 @@ export interface SessionRegistryOptions {
   /** Hard cap; each session holds an index open. Default 6. */
   maxSessions?: number;
   verification?: CheckConfig;
+  environment?:EnvironmentRecord;
+  validatePolicy?:()=>void;
   taskDir?: string;
   pluginCatalog?: string;
   workers?: number;
@@ -160,6 +174,7 @@ export class SessionRegistry {
         },
         launch:(r,guard,finish)=>this.issueRoutine(r,guard,finish),
       },recoverRoutines);
+      if(recoverRoutines)this.openEngineering(true);
     } catch (error) {
       writer.close();
       throw error;
@@ -265,10 +280,13 @@ export class SessionRegistry {
   private worker(entry: SessionEntry): TaskHost {
     return {
       session: entry.session!,
+      commands: this.opts.verification?.commands,
       preflight: async signal => {
         // Probe commands also need a verified working directory.
         await this.opts.worktrees!.assertLinked(entry.workspace, entry.branch!);
         signal.throwIfAborted();
+        this.opts.validatePolicy?.();
+        if(this.opts.environment)requireEnvironment(entry.workspace,this.opts.environment);
         return probeChecks(entry.workspace, this.checkPolicy(entry), signal);
       },
       parallel: this.opts.worktrees ? batch=>runBatch({
@@ -311,6 +329,30 @@ export class SessionRegistry {
               throw Error("Setup failed. Check the trusted preparation command in this checkout.");
           }
         : undefined,
+      replayTest:async (criterion, revision,signal)=>{
+        const tools=entry.session?.workspaceTools;
+        const command=this.opts.verification?.commands[criterion.check];
+        if(!command||!tools?.gitPathAllowed(criterion.path)||!this.opts.worktrees)
+          throw Error("Regression test is outside the allowed task scope.");
+        const policy=this.checkPolicy(entry);
+        this.opts.validatePolicy?.();
+        requireChecks(policy);
+        await this.opts.worktrees.assertLinked(entry.workspace,entry.branch!);
+        return this.opts.worktrees.withRegressionTest(entry.workspace,revision,criterion.path,signal,async dir=>{
+          this.opts.validatePolicy?.();
+          if(this.opts.environment)requireEnvironment(dir,this.opts.environment);
+          await probeChecks(dir,policy,signal);
+          if(this.opts.prepare && !(await runCheck(dir,this.opts.prepare,policy,signal)).passed)
+            throw Error("Could not prepare the original checkout for test replay.");
+        },async(dir,blob)=>{
+          this.opts.validatePolicy?.();
+          const test=await runCheck(dir,command,policy,signal);
+          if(test.exitCode===undefined||test.exitCode===null)
+            throw Error("Test replay did not finish. A blocked or interrupted check cannot prove a failure.");
+          return {file:criterion.path,blob,exit:test.exitCode,duration:test.duration,
+            matched:!test.passed&&test.exitCode>0&&test.output.includes(criterion.symptom)&&!test.output.includes(criterion.witness)};
+        });
+      },
       assess: async (agent, goal, revision, signal, meter) => {
         const snapshot = await this.opts.worktrees!.inspectChanges(entry.workspace, false);
         if (snapshot.revision !== revision || snapshot.files.some(isKeyishPath))
@@ -330,6 +372,7 @@ export class SessionRegistry {
         );
       },
       review: async () => this.opts.worktrees!.inspectChanges(entry.workspace, !!entry.ci),
+      existingEdits: (original, candidate) => this.opts.worktrees!.existingEdits(entry.workspace, original, candidate),
       verify: async (revision, signal) => {
         const result = await this.verify(entry.id, revision, true, signal);
         if ("error" in result) throw Error(result.error);
@@ -625,11 +668,49 @@ export class SessionRegistry {
     return this.writer!.routines.manage(change);
   }
 
-  private async issueRoutine(r:Routine,guard:()=>void,finish:(passed:boolean)=>void){
+  githubComments(){
+    const main=[...this.entries.values()].find(e=>e.primary);
+    return main ? this.opts.github?.commentChannel(main.workspace) : undefined;
+  }
+  private eventFeeds?: IssueFeeds;
+  connectEventFeeds(feeds: IssueFeeds | undefined) {
+    this.eventFeeds = feeds;
+  }
+  private openEngineering(recover: boolean) {
+    const primary = () => [...this.entries.values()].find(e=>e.primary);
+    const context = () => {
+      const ctx=this.routineContext();
+      const localOnly=!!primary()?.session?.hub?.zeroCost;
+      return {...ctx,localOnly,binding:fingerprint([ctx.binding,localOnly,primary()?.workspace])};
+    };
+    this.writer!.engineering.open({
+      sources:()=>eventSources(this.opts.github,primary()?.workspace??"",this.eventFeeds,()=>this.tasks.history.list().reports,file=>primary()?.session?.workspaceTools?.gitPathAllowed(file)??false),
+      context:async()=>{
+        const base=(await this.opts.worktrees!.list()).find(t=>t.main);
+        const ctx=context();
+        if(!base?.head||ctx.branch!==base.branch)throw Error("Open the primary branch at the reviewed revision.");
+        return {...ctx,head:base.head};
+      },
+      binding:()=>context().binding,
+      available:()=>{
+        if(this.landing||primary()?.checking||this.entries.size>=(this.opts.maxSessions??DEFAULT_MAX))
+          throw Error("Wait for the current operation or close an idle session.");
+        this.tasks.spending?.check();
+      },
+      launch:(run,head,guard,finish,report)=>this.issueRoutine(run,guard,finish,head,report),
+    },recover);
+  }
+  engineering(change?:EngineeringAction){
+    if(!this.opts.taskDir||!this.opts.worktrees)throw Error("Event rules require a Git project with parallel sessions.");
+    this.claimQueue();
+    this.openEngineering(false);
+    return this.writer!.engineering.manage(change);
+  }
+  private async issueRoutine(r:Routine,guard:()=>void,finish:(passed:boolean)=>void,requiredHead?:string,report?:import("./engineering").AdvisoryRun){
     const trees=this.opts.worktrees!;
     const main=[...this.entries.values()].find(e=>e.primary)!;
     const target=(await trees.list()).find(w=>w.main);
-    if(!target?.head || target.branch!==r.branch || await trees.currentBranch()!==r.branch)
+    if(!target?.head || (requiredHead && target.head!==requiredHead) || target.branch!==r.branch || await trees.currentBranch()!==r.branch)
       throw new RoutineError("The target branch changed. Restore the reviewed branch before continuing.");
     const head=target.head;
     const check=()=>{
@@ -659,7 +740,7 @@ export class SessionRegistry {
           throw new RoutineError("The branch, agent or launch settings changed. Review this worktree.");
       };
       await validate();
-      host.routine={beforeStart:validate,finish};
+      host.routine={beforeStart:validate,finish,report};
       const {budget,limit,maxUSD,goal}=r.spec;
       this.tasks.enqueue(host,{session:entry.id,workspace:entry.workspace,branch:entry.branch,title,
         agent:"trace",budget,limit,maxUSD,goal,routine:{id:r.id,number:r.used,total:r.spec.runs,base:head}});
@@ -686,6 +767,16 @@ export class SessionRegistry {
       for (const entry of this.entries.values()) entry.verification = undefined;
     }
     return { ...this.pluginSet(), ...catalog(this.opts.pluginCatalog) };
+  }
+
+  skills(change?: unknown): SkillMarket {
+    const dir = this.opts.taskDir;
+    if (!dir) throw Error("Project skills unavailable.");
+    if (change !== undefined) {
+      this.claimQueue();
+      this.writer!.skills.change(change, this.opts.pluginCatalog);
+    }
+    return { ...(this.writer?.skills.list() ?? readSkills(dir)), ...skillCatalog(this.opts.pluginCatalog) };
   }
 
   profiles(session: TraceSession, change?: { op: string; body?: unknown; bindings?: unknown; ref?: ProfileRef }) {
@@ -733,6 +824,102 @@ export class SessionRegistry {
     };
   }
 
+  private comparing = false;
+
+  // Open both worktrees on one commit. Neither worker can begin until both
+  // sessions, commands, model identities, and initial holds have been checked.
+  private async compare(input?: CompareRequest) {
+    const trees = this.opts.worktrees;
+    const commands = this.opts.verification?.commands;
+    const primary = [...this.entries.values()].find(e => e.primary);
+    const hub = primary?.session?.hub;
+    if (!primary?.branch || !trees || !commands?.length || !hub || this.tasks.capacity < 2)
+      throw Error("Comparisons require a Git branch, approved checks and at least two workers.");
+    if (this.comparing || this.entries.size + 2 > (this.opts.maxSessions ?? DEFAULT_MAX))
+      throw Error("Make room for two new solution sessions.");
+    if (!input || input.approved !== true || typeof input.goal !== "string" || !input.goal.trim() ||
+        input.goal.length > 12000 || !Array.isArray(input.agents) || input.agents.length !== 2 ||
+        input.agents[0] === input.agents[1] || !input.agents.every(a=>typeof a === "string" && a.length > 0) ||
+        fingerprint(input.commands ?? null) !== fingerprint(commands) ||
+        !Number.isSafeInteger(input.limit) || input.limit < 0 || input.limit > 5 ||
+        !Number.isSafeInteger(input.budget) || input.budget < 2000 || input.budget > 1000000)
+      throw Error("Review two distinct agents, a goal, checks and combined budget.");
+    const { agents, goal, limit, budget, maxUSD, reviewer } = input;
+    if (reviewer !== undefined && (typeof reviewer !== "string" || agents.includes(reviewer) || !hub.caller(reviewer)))
+      throw Error("Choose an independent reviewer for both solutions.");
+    const criteria = input.acceptance === undefined ? undefined : approveCriteria(input.acceptance, commands);
+    const identity = (id:string, current:typeof hub) => {
+      const row = current.list().engines.find(e => e.id === id && e.available && e.enabled);
+      if (!row || !current.priced(id)) throw Error("Enable both agents and set --rates before comparing.");
+      return engineKey(row);
+    };
+    const models = agents.map(a => identity(a, hub));
+    const available=hub.list().engines;
+    const alternatives=agents.map(id=>available.find(e=>e.id===id)!);
+    const judge=reviewer && available.find(e=>e.id===reviewer);
+    if(sameModel(alternatives[0],alternatives[1]) || (judge && alternatives.some(e=>sameModel(e,judge))))
+      throw Error("Choose distinct models for both solutions and the reviewer.");
+    const spending = this.tasks.spending;
+    const reviewCost = () => {
+      if (reviewer) identity(reviewer,hub);
+      if (hub.zeroCost && maxUSD!==0) throw Error("Use a combined zero limit in local-only mode.");
+      reservePair(maxUSD, agents.map(id => hub.zeroCost ? 0 : spending?.amountFor(hub.billingKey(id))), spending?.status());
+    };
+    reviewCost();
+    const entries:SessionEntry[]=[];
+    const pairId = randomUUID();
+    const guard = () => {
+      if (this.landing || primary.checking || this.entries.get(primary.id) !== primary || primary.session?.isRunning() ||
+          fingerprint(input.commands) !== fingerprint(this.opts.verification?.commands))
+        throw Error("Primary session or checks changed during comparison setup.");
+    };
+    this.comparing = true;
+    try {
+      guard();
+      const target = (await trees.list()).find(w=>w.main);
+      if (!target?.head || target.branch !== primary.branch) throw Error("Open the project branch before comparing.");
+      const head = target.head;
+      for (const side of ["A","B"] as const) {
+        guard();
+        const entry = await this.startSession("s"+(++this.counter)+"-"+Date.now().toString(36),
+          "Solution "+side+" · "+goal.slice(0,56), undefined, {pin:{head},guard,routine:true});
+        entries.push(entry);
+        if (!entry.session || !entry.branch || entry.session.meta().mode === "full-auto" || !entry.session.hub)
+          throw Error("Could not open an isolated solution. Check the session and shell approval mode.");
+        const index = entries.length-1;
+        if (identity(agents[index], entry.session.hub) !== models[index] ||
+            (reviewer && identity(reviewer,entry.session.hub) !== identity(reviewer,hub)))
+          throw Error("The selected model changed during setup.");
+      }
+      for (const entry of entries) {
+        const snapshot = await trees.inspectChanges(entry.workspace, false);
+        if (snapshot.files.length || snapshot.behind || snapshot.revision.split(":")[0] !== head ||
+            snapshot.revision.split(":")[2] !== head) throw Error("Comparison requires two clean checkouts of the same base.");
+        await this.worker(entry).checkBranch!();
+      }
+      guard();
+      reviewCost();
+      try {
+        entries.forEach((entry,i) => {
+          this.tasks.enqueue(this.worker(entry), {
+            session:entry.id, workspace:entry.workspace, title:entry.title, branch:entry.branch!, goal, limit,
+            budget: Math.floor(budget/2), maxUSD:hub.zeroCost?undefined:maxUSD/2, reviewer, agent:agents[i],
+            acceptance:criteria && structuredClone(criteria), includeSource:input.includeSource===true?true:undefined,
+            pair:{id:pairId,side:i===0?"A":"B",head,checksId:fingerprint(commands),local:hub.zeroCost?true:undefined}
+          });
+        });
+      } catch (error) {
+        // Enqueue wakes workers in a microtask. Roll back synchronously.
+        for (const entry of entries) this.tasks.forget(entry.id);
+        throw error;
+      }
+    } finally {
+      this.comparing = false;
+      for (const entry of entries) entry.checking=false;
+      this.changed();
+    }
+  }
+
   async task(
     action: string,
     id: string,
@@ -750,6 +937,11 @@ export class SessionRegistry {
       repeat?: import("./tasks").Task["repeat"];
       planning?: import("./task-plan").Planning;
       planTicket?: string;
+      acceptance?: AcceptanceRequest;
+      comparison?: CompareRequest;
+      includeSource?: boolean;
+      criteriaRevision?: string;
+      decisions?: unknown;
       rollbackRevision?: string;
       rollbackTicket?: string;
       profile?: ProfileRef;
@@ -761,7 +953,9 @@ export class SessionRegistry {
       throw Error("Tasks are unavailable.");
     if (this.landing) throw Error("Wait for landing.");
     this.claimQueue();
-    if (action === "start") {
+    if (action === "compare") {
+      await this.compare(params.comparison);
+    } else if (action === "start") {
       if (params.durable && (!this.opts.resumeScheduled || !params.scheduledAt))
         throw Error("Enable --resume-scheduled and choose a start time.");
       const entry = this.entries.get(id);
@@ -785,7 +979,10 @@ export class SessionRegistry {
         profile={id,version,name:body.name,skills:body.skills.map(s=>s.name)};
       }
       const agent = params.agent || hub?.selected || "trace";
-      if (params.reviewer && (params.reviewer === agent || !hub?.caller(params.reviewer)))
+      const roster=params.reviewer ? hub?.list?.().engines : undefined;
+      const judge=roster?.find(e=>e.id===params.reviewer);
+      if (params.reviewer && (params.reviewer === agent || !hub?.caller(params.reviewer) ||
+          (judge && roster?.some(e=>[agent,params.planning?.docs,params.planning?.tests].includes(e.id)&&sameModel(e,judge)))))
         throw Error("Choose another enabled agent as reviewer.");
       if (!hub && agent !== "trace") throw Error("Agent unavailable.");
       requireChecks(this.checkPolicy(entry));
@@ -820,6 +1017,8 @@ export class SessionRegistry {
         repeat: params.repeat,
         profile,
         planning: params.planning,
+        includeSource:params.includeSource===true?true:undefined,
+        acceptance: params.acceptance === undefined ? undefined : approveCriteria(params.acceptance, this.opts.verification.commands),
         branch: entry.branch,
         goal: String(params.goal ?? ""),
         limit: params.limit ?? 2,
@@ -831,6 +1030,18 @@ export class SessionRegistry {
         reviewer: params.reviewer,
       });
       entry.verification = undefined;
+    } else if (action === "criteria") {
+      const task = this.tasks.get(id);
+      const entry = task && this.entries.get(task.session);
+      const revision = params.criteriaRevision;
+      if (!revision || !entry?.session || entry.checking || entry.session.isRunning())
+        throw Error("Review an idle task with passing checks.");
+      entry.checking = true;
+      try {
+        await this.tasks.decide(id, revision, params.decisions, () =>
+          entry.verification?.revision === revision && entry.verification.passed &&
+          !entry.verification.stale && !entry.session?.isRunning() && !this.landing);
+      } finally { entry.checking = false; }
     } else if (action === "resolve-conflict") {
       const task=this.tasks.get(id);
       const session = task && this.entries.get(task.session)?.session;
@@ -960,12 +1171,15 @@ export class SessionRegistry {
       status: e.status,
       workspace: e.workspace,
       branch: e.branch,
+      ...(e.primary?{primary:true}:{}),
       ...(e.existingBranch ? { existingBranch: true } : {}),
       error: e.error,
       createdAt: e.createdAt,
       changedFiles: e.changedFiles?.length ?? 0,
+      activityAt: e.session?.activityAt?.(),
       running: e.session?.isRunning() ?? false,
       ...(e.session?.getPhase?.() === "awaiting-approval" ? { needsApproval: true } : {}),
+      attention: e.session?.attentionStamp?.(),
       turn: e.session?.meta().turn ?? 0,
       active: e.id === this.activeId,
     }));
@@ -992,6 +1206,62 @@ export class SessionRegistry {
       return await promise;
     } finally {
       this.pending.delete(id);
+    }
+  }
+
+  /** The new branch always starts on the exact Git commit the user reviewed.
+   * Only copy recorded, reviewed agent edits into the isolated checkout. */
+  async checkpointAction(source: TraceSession, action: "diff"|"preview"|"branch", to: string, from?: string, revision?: string, withEdits = false) {
+    const entry = [...this.entries.values()].find((item) => item.session === source);
+    const tools = source.workspaceTools;
+    const trees = this.opts.worktrees;
+    if (!entry || !tools || this.busy(source) || source.isRunning() || source.editing)
+      throw Error("Select an idle session.");
+    const records = source.exportTrace().checkpoints;
+    const canInclude = (file: string) => tools.gitPathAllowed(file);
+    if (action === "diff")
+      return describeChanges(checkpointChanges(records,to,canInclude,from),to,from);
+    if (!trees || !tools.gitAllowed() || !entry.branch || entry.ci)
+      throw Error("Branching requires an editable local Git checkout.");
+    const cursor = source.cursor();
+    const guard = () => {
+      if (source.cursor() !== cursor || this.busy(source) || source.isRunning() || source.editing ||
+          this.entries.get(entry.id)?.session !== source) throw Error("The session changed. Review the checkpoint again.");
+    };
+    const base = async () => (await trees.list()).find(t=>t.branch===entry.branch && (entry.primary ? t.main : t.path===entry.workspace))?.head;
+    const head = await base();
+    if (!head) throw Error("Restore this checkout to its original branch.");
+    const messages = source.messagesThrough(to);
+    const changes = withEdits ? checkpointChanges(records,to,canInclude) : [];
+    const preview = describeChanges(changes,to);
+    const stamp = fingerprint([entry.id,head,to,withEdits,changes,messages]);
+    guard();
+    if (action === "preview") return {...preview, head, turn:records.find(r=>r.hash===to)!.turn, revision:stamp};
+    if (action !== "branch" || stamp!==revision) throw Error("This branch preview has expired.");
+    const target = await this.startSession("s"+(++this.counter)+"-"+Date.now().toString(36), "From "+to.slice(0,8),undefined,{pin:{head},guard,routine:true});
+    try {
+      const session=target.session;
+      if(!session || !target.branch || target.status!=="ready") throw Error(target.error || "Could not create an isolated worktree.");
+      await trees.assertLinked(target.workspace,target.branch);
+      const permitted = () => session.workspaceTools?.gitAllowed() &&
+        changes.every(f => session.workspaceTools!.gitPathAllowed(f.path));
+      if (!permitted()) throw Error("The checkout policy changed. Review the checkpoint again.");
+      const eols=await trees.checkoutCRLF(target.workspace,head,
+        changes.filter(f=>f.before?.includes("\n") && !f.before.includes("\r")).map(f=>f.path));
+      const roots=await trees.list();
+      const checkout=roots.find(w=>w.path===target.workspace && w.branch===target.branch);
+      if(checkout?.head!==head || (await base())!==head || session.turnCount() || !permitted()) throw Error("The checkout or its policy changed. Review again.");
+      guard();
+      replayChanges(target.workspace, changes, eols);
+      await session.seedBranch(messages,changes.map(f=>f.path),to);
+      return {id:target.id,branch:target.branch,files:changes.length};
+    } catch(error) {
+      target.status="failed";
+      target.error=error instanceof Error ? error.message : "Branch creation failed.";
+      throw error;
+    } finally {
+      target.checking=false;
+      this.changed();
     }
   }
 
@@ -1232,6 +1502,8 @@ export class SessionRegistry {
     if (entry.existingBranch)
       return { ok: false, error: "Use your existing branch’s normal merge workflow." };
     if (this.tasks.busy(id)) return { ok: false, error: "Wait for the task to finish." };
+    if (!this.tasks.criteriaReady(id, opts.revision))
+      return { ok: false, error: "Review acceptance criteria on this revision before landing." };
     if (
       this.opts.verification &&
       (entry.primary ||
@@ -1290,6 +1562,7 @@ export class SessionRegistry {
   }
 
   async closeAll(): Promise<void> {
+    this.writer?.engineering.stop();
     await this.writer?.routines.stop();
     await this.monitor?.close();
     await Promise.all([this.tasks.shutdown(), this.stopManualChecks()]);

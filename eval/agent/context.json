@@ -1,0 +1,194 @@
+[
+  {
+    "id": "ranking",
+    "group": "development",
+    "prompt": "Investigate how HybridRetriever combines keyword and vector rankings.",
+    "implementation": "src/core/retriever.ts",
+    "symbol": "HybridRetriever",
+    "test": "src/core/retriever.test.ts"
+  },
+  {
+    "id": "fallback",
+    "group": "development",
+    "prompt": "Prevent keyword fallback from wiping a vector index when the key is missing.",
+    "implementation": "src/core/sqlite-store.ts",
+    "symbol": "KeywordFallbackRefusedError",
+    "test": "src/core/sqlite-store.test.ts"
+  },
+  {
+    "id": "artifacts",
+    "group": "development",
+    "prompt": "Test how installArtifact handles an embedding model mismatch before replacing the database.",
+    "implementation": "src/core/index-artifact.ts",
+    "symbol": "installArtifact",
+    "test": "src/core/index-artifact.test.ts"
+  },
+  {
+    "id": "packing",
+    "group": "development",
+    "prompt": "Improve search context packing to merge overlapping lines within a file budget.",
+    "implementation": "src/core/context-packer.ts",
+    "symbol": "packSearchResults",
+    "test": "src/core/context-packer.test.ts"
+  },
+  {
+    "id": "recency",
+    "group": "development",
+    "prompt": "Review the recency boost for files changed recently in Git.",
+    "implementation": "src/core/git-recency.ts",
+    "symbol": "applyRecencyBoost",
+    "test": "src/core/git-recency.test.ts"
+  },
+  {
+    "id": "local",
+    "group": "development",
+    "prompt": "Explain how local inference blocks a hosted model in zero cost mode.",
+    "implementation": "src/core/inference-policy.ts",
+    "symbol": "checkInferenceCall",
+    "test": "src/core/inference-policy.test.ts"
+  },
+  {
+    "id": "history",
+    "group": "development",
+    "prompt": "Fix history compaction losing a tool result after the last large message.",
+    "implementation": "src/agent/utils.ts",
+    "symbol": "compactHistory",
+    "test": "src/agent/utils.test.ts"
+  },
+  {
+    "id": "save",
+    "group": "development",
+    "prompt": "Review how SessionStore saves conversations atomically.",
+    "implementation": "src/agent/session-store.ts",
+    "symbol": "SessionStore",
+    "test": "src/agent/session-store.test.ts"
+  },
+  {
+    "id": "ledger",
+    "group": "development",
+    "prompt": "Keep pinned retrieval evidence while evicting a noisy code chunk.",
+    "implementation": "src/trace/ledger.ts",
+    "symbol": "ContextLedger",
+    "test": "src/trace/ledger.test.ts"
+  },
+  {
+    "id": "composer",
+    "group": "development",
+    "prompt": "Fix @file mention completion when the cursor is inside a path.",
+    "implementation": "src/trace/composer.ts",
+    "symbol": "activeToken",
+    "test": "src/trace/composer.test.ts"
+  },
+  {
+    "id": "rollback",
+    "group": "development",
+    "prompt": "Test checkpoint rewind after a file has been manually edited.",
+    "implementation": "src/trace/checkpoints.ts",
+    "symbol": "rewindTo",
+    "test": "src/trace/checkpoints.test.ts"
+  },
+  {
+    "id": "phones",
+    "group": "development",
+    "prompt": "Review the phone approval flow when a pairing expires.",
+    "implementation": "src/trace/phone.ts",
+    "symbol": "PhoneAccess",
+    "test": "src/trace/phone.test.ts"
+  },
+  {
+    "id": "criteria",
+    "group": "development",
+    "prompt": "Distinguish existing check failures from new regressions in acceptance criteria.",
+    "implementation": "src/trace/acceptance.ts",
+    "symbol": "scoreCriteria",
+    "test": "src/trace/acceptance.test.ts"
+  },
+  {
+    "id": "solutions",
+    "group": "development",
+    "prompt": "Compare two competing implementations including tests, cost and changed files.",
+    "implementation": "src/trace/solutions.ts",
+    "symbol": "compareSolutions",
+    "test": "src/trace/solutions.test.ts"
+  },
+  {
+    "id": "spend",
+    "group": "development",
+    "prompt": "Test whether concurrent tasks can exceed a daily spending limit.",
+    "implementation": "src/trace/spend.ts",
+    "symbol": "DailySpend",
+    "test": "src/trace/spend.test.ts"
+  },
+  {
+    "id": "routing",
+    "group": "development",
+    "prompt": "Explain how the recommended model uses similar verified tasks for routing.",
+    "implementation": "src/trace/routing.ts",
+    "symbol": "routeSimilar",
+    "test": "src/trace/routing.test.ts"
+  },
+  {
+    "id": "policies",
+    "group": "additional",
+    "prompt": "Prevent a child policy from weakening inherited edit restrictions.",
+    "implementation": "src/core/policy.ts",
+    "symbol": "mergePolicies",
+    "test": "src/core/policy.test.ts"
+  },
+  {
+    "id": "skip",
+    "group": "additional",
+    "prompt": "Why are files ignored even when I add them to a directory for indexing?",
+    "implementation": "src/core/file-filter.ts",
+    "symbol": "FileFilter",
+    "test": "src/core/file-filter.test.ts"
+  },
+  {
+    "id": "cache",
+    "group": "additional",
+    "prompt": "Test embedding cache reuse for identical content across two branches.",
+    "implementation": "src/core/embed-cache.ts",
+    "symbol": "EmbedCache",
+    "test": "src/core/embed-cache.test.ts"
+  },
+  {
+    "id": "references",
+    "group": "additional",
+    "prompt": "Map the callers of an imported method across multiple files.",
+    "implementation": "src/trace/call-paths.ts",
+    "symbol": "callerPaths",
+    "test": "src/trace/call-paths.test.ts"
+  },
+  {
+    "id": "priority",
+    "group": "additional",
+    "prompt": "Sort the inbox so tasks waiting for my approval come first.",
+    "implementation": "src/trace/inbox.ts",
+    "symbol": "orderInbox",
+    "test": "src/trace/inbox.test.ts"
+  },
+  {
+    "id": "workflow",
+    "group": "additional",
+    "prompt": "Handle overlapping changes from two parallel workers.",
+    "implementation": "src/trace/parallel.ts",
+    "symbol": "runBatch",
+    "test": "src/trace/parallel.test.ts"
+  },
+  {
+    "id": "isolated",
+    "group": "additional",
+    "prompt": "Inspect how shell commands use the Linux sandbox without network access.",
+    "implementation": "src/agent/sandbox.ts",
+    "symbol": "runSandboxed",
+    "test": "src/agent/sandbox.test.ts"
+  },
+  {
+    "id": "specialist",
+    "group": "additional",
+    "prompt": "Prevent a delegated agent from starting another subagent recursively.",
+    "implementation": "src/agent/delegate.ts",
+    "symbol": "delegateTool",
+    "test": "src/agent/delegate.test.ts"
+  }
+]

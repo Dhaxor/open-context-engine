@@ -192,7 +192,7 @@ describe("attentionFor", () => {
   it("notifies when the agent is blocked on you", () => {
     expect(attentionFor(approval, false)).toEqual({
       title: "Trace needs approval",
-      body: "edit src/a.ts",
+      body: "A change is waiting for you.",
     });
   });
 
@@ -203,7 +203,7 @@ describe("attentionFor", () => {
   });
 
   it("notifies on errors but not on ordinary progress", () => {
-    expect(attentionFor({ type: "notice", level: "error", message: "boom" }, false)).toMatchObject({ body: "boom" });
+    expect(attentionFor({ type: "notice", level: "error", message: "boom" }, false)).toMatchObject({ body: "Open Studio for the error details." });
     // Notifying on progress trains people to ignore the app.
     expect(attentionFor({ type: "text", text: "…" }, false)).toBeNull();
     expect(attentionFor({ type: "retrieval" }, false)).toBeNull();

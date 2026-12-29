@@ -1,6 +1,7 @@
 import * as path from "path";
 import { OpenContext, defaultStorePath } from "../../core/context";
-import { SqliteStore } from "../../core/sqlite-store";
+import { savedInference } from "../../core/inference-policy";
+import { SqliteStore, readStoreIdentity } from "../../core/sqlite-store";
 import { resolveConfig, withStoreOptions, staticEmbedder } from "../config";
 import { CliIo } from "../io";
 import { keywordOnlyWarning } from "../session";
@@ -75,7 +76,7 @@ export function registerIndexingCommands(program: import("commander").Command, i
         try { dbSizeBytes = fs.statSync(dbPath).size; } catch {}
         const report = {
           workspace: config.workspaceRoot,
-          store: { dir: storeDir, dbSizeBytes },
+          store: { dir: storeDir, dbSizeBytes, ...(config.primaryStore ? { preserved: config.primaryStore } : {}) },
           index: {
             chunks: ctx.getChunkCount(),
             state,
@@ -92,11 +93,12 @@ export function registerIndexingCommands(program: import("commander").Command, i
         if (opts.json) { json(report); return; }
         text(`workspace  ${report.workspace}`);
         text(`store      ${storeDir} (${(dbSizeBytes / 1e6).toFixed(1)} MB)`);
-        const broken = config.keywordOnly === "fallback" ? SqliteStore.whyNoVectors() : null;
+        if (config.primaryStore) text(`preserved  ${config.primaryStore} (original vector index)`);
+        const broken = config.keywordOnly === "fallback" && !config.embedding.offline ? SqliteStore.whyNoVectors() : null;
         const mode = broken
           ? `keyword search — sqlite-vec does not work on this machine (${broken})`
           : status.degradedKind === "keyword_only"
-            ? `keyword search${config.keywordOnly === "fallback" ? " — no embedding provider ('oce setup' lists them)" : ""}`
+            ? `keyword search${config.embedding.offline ? " — local-only mode" : config.keywordOnly === "fallback" ? " — no embedding provider ('oce setup' lists them)" : ""}`
             : `${report.index.searchMode}${status.degradedReason ? ` (${status.degradedReason})` : ""}`;
         text(`index      ${report.index.chunks.toLocaleString()} chunks · ${mode}`);
         if (state !== "ready") {
@@ -121,6 +123,9 @@ export function registerIndexingCommands(program: import("commander").Command, i
     .action(async (opts: any) => {
       const fs = await import("fs");
       const storeDir = opts.storePath || defaultStorePath(opts.workspace);
+      if (!opts.storePath && savedInference()?.embedding === "none" && readStoreIdentity(storeDir)?.hasVectors) {
+        io.fatal("Local-only mode preserves your vector index. To remove an index, choose its directory explicitly with --store-path. Use 'oce status' to see both paths.");
+      }
       const dbPath = path.join(storeDir, "context.db");
       if (!fs.existsSync(dbPath)) { text(`No index database at ${dbPath}.`); return; }
       if (!opts.yes) {

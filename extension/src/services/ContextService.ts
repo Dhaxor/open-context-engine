@@ -13,6 +13,8 @@ import { classifyNativeBindingError, diagnosisOneLiner } from "../../../src/core
 import { OpenContextConfig, EmbeddingConfig, IndexingResult, SearchResult, FreshnessReport } from "../../../src/core/types";
 import { RetrievalDebugReport, RetrieveOptions } from "../../../src/core/retriever";
 import { getLicense, verifyLicenseToken, saveLicenseToken, clearLicense, isEntitled } from "../../../src/core/license";
+import { localServer, savedInference } from "../../../src/core/inference-policy";
+import { DEFAULT_MODEL_FOR_PROVIDER } from "../../../src/core/types";
 import { embeddingConfigFor, explicitSetting, resolveEmbeddingModel, userSetting } from "../shared/model-settings";
 import { describeKeywordSearch, explainEmbeddingError, explainKeywordSearch, takesEmbeddingKey, type KeptIndex, type KeywordReason } from "../shared/embedding-messages";
 import { checkLocalEmbeddings, checkOllama, openIndex, opensAsItIs, opensUnchanged, storeDirOf } from "./open-index";
@@ -998,15 +1000,19 @@ export class ContextService implements vscode.Disposable {
 
     private async resolveConfig(workspaceRoot: string): Promise<{ config: OpenContextConfig; keywordReason?: KeywordReason }> {
         const cfg = vscode.workspace.getConfiguration("openContext");
-        const embedding: EmbeddingConfig = { ...this.embeddingSettings(), apiKey: await this.getEmbeddingApiKey() };
+        const local=savedInference();
+        const embedding: EmbeddingConfig = local ? {
+            ...embeddingConfigFor(local.embedding, DEFAULT_MODEL_FOR_PROVIDER[local.embedding]),
+            offline:true, ...(local.embedding==="ollama"?{baseUrl:localServer}:{}),
+        } : { ...this.embeddingSettings(), apiKey: await this.getEmbeddingApiKey() };
         // A provider that can't embed would fail every index and search. Use
         // keyword search (BM25) instead, as the CLI does; "fallback" never wipes
         // an index that was built with vectors.
-        const keywordReason = await this.findKeywordReason(embedding, workspaceRoot);
+        const keywordReason = local ? undefined : await this.findKeywordReason(embedding, workspaceRoot);
 
         const config: OpenContextConfig = {
             workspaceRoot,
-            ...(keywordReason ? { keywordOnly: "fallback" as const } : {}),
+            ...(keywordReason || local?.embedding==="none" ? { keywordOnly: "fallback" as const } : {}),
             embedding,
             embedCache: cfg.get<boolean>("embedding.cache.enabled", true),
             search: {

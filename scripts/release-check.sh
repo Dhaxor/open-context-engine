@@ -53,6 +53,21 @@ for required in \
   package/dist/cli/login-entry.js \
   package/dist/cli/trace-service.js \
   package/dist/trace/server.js \
+  package/dist/cli/studio-start.js \
+  package/dist/cli/worker-client.js \
+  package/dist/cli/worker-protocol.js \
+  package/dist/cli/commands/environment.js \
+  package/dist/cli/commands/worker.js \
+  package/dist/cli/commands/sandbox.js \
+  package/dist/core/inference-policy.js \
+  package/dist/trace/acceptance.js \
+  package/dist/trace/collaboration.js \
+  package/dist/trace/engineering.js \
+  package/dist/trace/model-readiness.js \
+  package/dist/trace/skill-market.js \
+  package/dist/trace/task-context.js \
+  package/dist/trace/timeline.js \
+  package/dist/trace/visual-review.js \
   package/dist/trace/check-plugins.js \
   package/dist/trace/graphql-map.js \
   package/dist/trace/graphql-fragments.js \
@@ -74,10 +89,12 @@ for required in \
   package/dist/trace/studio/editor.worker.js \
   package/dist/trace/studio/THIRD-PARTY.txt \
   package/README.md \
+  package/TRACE-6.md \
+  package/examples/trace-market.json \
   package/LICENSE; do
   grep -qx "$required" "$LISTING" || fail "missing from tarball: ${required#package/}"
 done
-pass "entry points, Studio assets, README and LICENSE present"
+pass "entry points, Studio assets, Trace guide, sample catalog, README and LICENSE present"
 for forbidden in '\.test\.js$' '^package/src/' '^package/desktop/' '^package/web/' '^package/business/' '^package/ee/' '\.map$'; do
   if grep -qE "$forbidden" "$LISTING"; then
     fail "tarball ships something it should not: $(grep -E "$forbidden" "$LISTING" | head -1)"
@@ -132,6 +149,33 @@ step "oce setup (no keys)"
 run_oce setup > "$WORK/setup.txt" 2>&1 || fail "oce setup exited non-zero"
 grep -q "Free options" "$WORK/setup.txt" || fail "oce setup did not list the free options"
 pass "lists the free options"
+
+step "worker preflight, environment drift and the saved local-only policy"
+as_new_user node -e 'const path=require("node:path");require("node:assert/strict").equal(path.resolve(require("node:os").homedir()),path.resolve(process.argv[1]))' "$NATIVE_WORK/home" || fail "test home is not isolated"
+PROBE_WS="$WORK/preflight"
+mkdir "$PROBE_WS"
+(
+  cd "$PROBE_WS" || exit 1
+  set -e
+  run_oce worker --help > "$WORK/worker.txt"
+  grep -q -- "--ssh" "$WORK/worker.txt"
+  run_oce sandbox --help > "$WORK/sandbox.txt"
+  echo '{"name":"fixture","version":"1.0.0"}' > package.json
+  run_oce environment --save "$NATIVE_WORK/env.json"
+  run_oce environment --compare "$NATIVE_WORK/env.json"
+  echo '{"name":"fixture","version":"1.0.1"}' > package.json
+  if run_oce environment --compare "$NATIVE_WORK/env.json" > "$WORK/drift.txt" 2>&1; then
+    fail "changed dependencies passed worker preflight"
+  fi
+  grep -q 'package.json' "$WORK/drift.txt"
+  run_oce setup --zero-cost --llm-model qwen3:0.6b
+  if run_oce agent --no-index --print "Not sent" -p openai > "$WORK/blocked.txt" 2>&1; then
+    fail "a fresh process ignored the saved local-only policy"
+  fi
+  grep -qi 'zero-cost' "$WORK/blocked.txt"
+  run_oce setup --allow-paid
+)
+pass "packed CLI detected drift and refused a hosted provider without a network call"
 
 new_workspace() {
   mkdir -p "$1/src"
@@ -218,7 +262,14 @@ pass "none of it tried to reach the network"
 
 step "oce trace serves Studio and the API"
 as_new_user git -C "$WS" init -q
-cp "$ROOT/examples/trace-plugins.json" "$WORK/catalog.json"
+node - "$ROOT/examples/trace-plugins.json" "$ROOT/examples/trace-market.json" "$WORK/catalog.json" <<'NODE'
+const fs=require("node:fs");
+const [legacy,combined,output]=process.argv.slice(2);
+const read=p=>JSON.parse(fs.readFileSync(p,"utf8"));
+const catalog=read(combined);
+catalog.plugins.push(...read(legacy).plugins);
+fs.writeFileSync(output,JSON.stringify(catalog),{flag:"wx"});
+NODE
 PORT=$(( 20000 + RANDOM % 20000 ))
 # exec, so that $! is the server: on Windows, killing a shell leaves its children.
 ( cd "$WS" && EXEC=exec run_oce trace -p ollama --headless --no-index --plugin-catalog "$NATIVE_WORK/catalog.json" --port "$PORT" > "$WORK/trace.txt" 2>&1 ) &
@@ -227,9 +278,9 @@ for _ in $(seq 1 60); do
   curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
   sleep 0.5
 done
-curl -sf "http://127.0.0.1:$PORT/health" | grep -q '"ok":true' || { cat "$WORK/trace.txt"; fail "trace server never became healthy"; }
+curl -sf "http://127.0.0.1:$PORT/health" | grep -q '"ok":true' || { sed -E 's/#token=[^ ]+/#token=[omitted]/g' "$WORK/trace.txt"; fail "trace server never became healthy"; }
 TOKEN="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$WORK/trace.txt" | head -1)"
-[ -n "$TOKEN" ] || { cat "$WORK/trace.txt"; fail "trace did not print an access URL"; }
+[ -n "$TOKEN" ] || { sed -E 's/#token=[^ ]+/#token=[omitted]/g' "$WORK/trace.txt"; fail "trace did not print an access URL"; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/session")" = "401" ] \
   || fail "the API answered without a token"
 curl -sf -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/session" | grep -q '"meta"' \
@@ -301,7 +352,19 @@ const token = fs.readFileSync(log, "utf8").match(/#token=([A-Za-z0-9_-]+)/)[1];
   assert.deepEqual(catalog.find(p=>p.source==="bundled" && p.manifest.id==="source-syntax").permissions, ["syntax"]);
   assert.deepEqual(catalog.find(p=>p.source==="local" && p.manifest.id==="release-review").permissions,
     ["additions","paths","summary"]);
-  console.log("Bundled and local checks discovered with no automatic installation.");
+  assert(catalog.some(p=>p.source==="local" && p.manifest.id==="release-notes-guard"));
+  const skills = await fetch("http://127.0.0.1:"+port+"/api/workspace", {
+    method:"POST", redirect:"error", signal,
+    headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"skills"})
+  });
+  assert.equal(skills.status,200);
+  const textSkills=await skills.json();
+  assert.equal(textSkills.warning,undefined);
+  assert.deepEqual(textSkills.installed,[]);
+  assert(textSkills.catalog.some(s=>s.source==="bundled"));
+  assert(textSkills.catalog.some(s=>s.source==="local" && s.id==="team-contracts"));
+  console.log("Bundled and local checks and skills discovered with no automatic installation.");
   const {syntaxEvidence} = require(path.join(packageRoot,"dist/trace/syntax-evidence.js"));
   const badSources = ["broken.js","broken.ts","broken.tsx","broken.py"];
   const blobs = new Map();

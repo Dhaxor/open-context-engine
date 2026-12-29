@@ -102,6 +102,7 @@ export type WebviewMessage =
   | { kind: "ready"; surface: Surface }
   /** Stream a session's envelopes after `since` (0 = snapshot + full buffer). */
   | { kind: "subscribe"; sessionId: string | null; since: number }
+  | { kind: "cancel-query"; id: number }
   | { kind: "rpc"; id: number; method: string; params?: Record<string, unknown> };
 
 export type HostMessage =

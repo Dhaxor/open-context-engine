@@ -1,10 +1,25 @@
 import { describe, it, expect } from "vitest";
 import type { ContextSnapshot } from "./protocol";
 import {
-  modelUSD, basename, budgetSegments, diffLineKind, diffStat, duration, edgeLabel,
+  modelSize, quantity, modelUSD, basename, budgetSegments, diffLineKind, diffStat, duration, edgeLabel,
   parseDiff, retrievalSummary, riskColor, score, scoreColor, stageBars, tokens,
 } from "./format";
 import { SCORE_RAMP } from "./tokens";
+
+it("formats launch and model picker estimates in the same decimal units", () => {
+  expect(modelSize(0)).toBe("0 MB");
+  expect(modelSize(750e6)).toBe("750 MB");
+  expect(modelSize(1e9)).toBe("1.0 GB");
+  expect(modelSize(2.625e9)).toBe("2.6 GB");
+  expect(modelSize(NaN)).toBe("unknown");
+});
+
+it("labels single changes and irregular dependency counts", () => {
+  expect(quantity(0, "file")).toBe("0 files");
+  expect(quantity(1, "recorded file change")).toBe("1 recorded file change");
+  expect(quantity(1, "dependency", "dependencies")).toBe("1 dependency");
+  expect(quantity(2, "dependency", "dependencies")).toBe("2 dependencies");
+});
 
 it("distinguishes free, tiny and unknown charges", () => {
   expect(modelUSD(0)).toBe("$0.0000");

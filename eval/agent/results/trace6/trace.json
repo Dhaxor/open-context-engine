@@ -1,0 +1,103 @@
+{
+  "suite": "6d745bf17fc5ec61254e2bb361f1877fe3b373d7635494dd703f83d2d862ad9f",
+  "model": "qwen3:0.6b",
+  "modelDigest": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+  "harness": "Trace",
+  "rates": {
+    "input": 0,
+    "output": 0
+  },
+  "results": [
+    {
+      "id": "fix-failing-test",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180244
+    },
+    {
+      "id": "create-module",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 3673,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 75393
+    },
+    {
+      "id": "rename-symbol",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 3,
+      "toolCalls": 2,
+      "reportedTokens": 5078,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 159844
+    },
+    {
+      "id": "delete-dead-code",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 1,
+      "toolCalls": 0,
+      "reportedTokens": 1645,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 37740
+    },
+    {
+      "id": "add-endpoint",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 3736,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 100611
+    },
+    {
+      "id": "test-driven-feature",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 3620,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 62432
+    },
+    {
+      "id": "cross-file-dependency",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 3395,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 37948
+    },
+    {
+      "id": "precision-edit",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 3409,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 37281
+    }
+  ]
+}

@@ -1,0 +1,708 @@
+{
+  "format": "trace.context-study/1",
+  "corpus": {
+    "sha256": "c417e26bb2a6740d7d5174eb42e6f4473c4159d499851a0073356e0d02bfbde6",
+    "sourceFiles": 354,
+    "indexed": 353
+  },
+  "estimator": "ceil(UTF-16 length / 4)",
+  "cases": 24,
+  "groups": {
+    "development": {
+      "count": 16,
+      "search": {
+        "estimatedTokens": 86412,
+        "implementation": 16,
+        "symbol": 15,
+        "test": 12,
+        "missed": []
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 25197,
+        "implementation": 12,
+        "symbol": 12,
+        "test": 2,
+        "missed": [
+          "artifacts",
+          "recency",
+          "composer",
+          "solutions"
+        ]
+      },
+      "compiled": {
+        "estimatedTokens": 19790,
+        "implementation": 16,
+        "symbol": 16,
+        "test": 16,
+        "missed": []
+      }
+    },
+    "additional": {
+      "count": 8,
+      "search": {
+        "estimatedTokens": 43397,
+        "implementation": 7,
+        "symbol": 7,
+        "test": 5,
+        "missed": [
+          "references"
+        ]
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 12544,
+        "implementation": 7,
+        "symbol": 7,
+        "test": 2,
+        "missed": [
+          "references"
+        ]
+      },
+      "compiled": {
+        "estimatedTokens": 9442,
+        "implementation": 7,
+        "symbol": 6,
+        "test": 7,
+        "missed": [
+          "references"
+        ]
+      }
+    }
+  },
+  "search": {
+    "estimatedTokens": 129809,
+    "implementation": 23,
+    "symbol": 22,
+    "test": 17,
+    "missed": [
+      "references"
+    ]
+  },
+  "searchAtBudget": {
+    "estimatedTokens": 37741,
+    "implementation": 19,
+    "symbol": 19,
+    "test": 4,
+    "missed": [
+      "artifacts",
+      "recency",
+      "composer",
+      "solutions",
+      "references"
+    ]
+  },
+  "compiled": {
+    "estimatedTokens": 29232,
+    "implementation": 23,
+    "symbol": 22,
+    "test": 23,
+    "missed": [
+      "references"
+    ]
+  },
+  "reductionPct": {
+    "search": 77.5,
+    "searchAtBudget": 22.5
+  },
+  "rows": [
+    {
+      "id": "ranking",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 12,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1589,
+        "files": 1,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1227,
+        "files": 30,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "fallback",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 4506,
+        "files": 7,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1575,
+        "files": 3,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "compiled": {
+        "estimatedTokens": 1481,
+        "files": 24,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "artifacts",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 7,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1592,
+        "files": 1,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 918,
+        "files": 35,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "packing",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5396,
+        "files": 11,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1580,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1239,
+        "files": 29,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "recency",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 10,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1585,
+        "files": 2,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1157,
+        "files": 30,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "local",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 8,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1542,
+        "files": 3,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1350,
+        "files": 31,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "history",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 9,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1576,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1290,
+        "files": 31,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "save",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 2911,
+        "files": 7,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1593,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1283,
+        "files": 28,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "ledger",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 6000,
+        "files": 12,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1586,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1237,
+        "files": 30,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "composer",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 4145,
+        "files": 10,
+        "implementation": true,
+        "symbol": false,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1506,
+        "files": 2,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1136,
+        "files": 29,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "rollback",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5656,
+        "files": 12,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1535,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1269,
+        "files": 20,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "phones",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 10,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1590,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1143,
+        "files": 21,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "criteria",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 6,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1591,
+        "files": 1,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1283,
+        "files": 28,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "solutions",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 10,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1589,
+        "files": 1,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1471,
+        "files": 31,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "spend",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 3906,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1576,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1153,
+        "files": 23,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "routing",
+      "group": "development",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 13,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1592,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "compiled": {
+        "estimatedTokens": 1153,
+        "files": 24,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "policies",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 4957,
+        "files": 6,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1504,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1148,
+        "files": 27,
+        "implementation": true,
+        "symbol": false,
+        "test": true
+      }
+    },
+    {
+      "id": "skip",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 3036,
+        "files": 13,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1582,
+        "files": 8,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1342,
+        "files": 29,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "cache",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5464,
+        "files": 10,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1541,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "compiled": {
+        "estimatedTokens": 1140,
+        "files": 26,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "references",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 6,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1587,
+        "files": 1,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1347,
+        "files": 24,
+        "implementation": false,
+        "symbol": false,
+        "test": false
+      }
+    },
+    {
+      "id": "priority",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 10,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1591,
+        "files": 3,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "compiled": {
+        "estimatedTokens": 1040,
+        "files": 22,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "workflow",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 13,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1581,
+        "files": 1,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1085,
+        "files": 24,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "isolated",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 8,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1575,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1150,
+        "files": 23,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    },
+    {
+      "id": "specialist",
+      "group": "additional",
+      "search": {
+        "estimatedTokens": 5988,
+        "files": 4,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "searchAtBudget": {
+        "estimatedTokens": 1583,
+        "files": 2,
+        "implementation": true,
+        "symbol": true,
+        "test": false
+      },
+      "compiled": {
+        "estimatedTokens": 1190,
+        "files": 28,
+        "implementation": true,
+        "symbol": true,
+        "test": true
+      }
+    }
+  ]
+}

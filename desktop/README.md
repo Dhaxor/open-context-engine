@@ -28,11 +28,17 @@ npm run build
 npm run desktop
 ```
 
+Run as a regular user with [Chromium sandboxing](https://www.electronjs.org/docs/latest/tutorial/sandbox) available. Trace refuses a launch with sandboxing disabled. If a Linux AppImage launcher reports that the host lacks user namespaces, use a sandbox-compatible package or browser Studio.
+
 Choose a trusted project to index. A shortcut opens a folder picker. The app
 can open without a paid key. The fallback for a fresh profile is keyword
 search and Ollama. To run an agent, start Ollama with a tool-capable model
-or configure a provider with `oce setup`. Trace does not install a model at
-launch.
+or configure a provider with `oce setup`. If Ollama is running with no models,
+choose **Find local models**, select a download and choose **Review download**.
+Trace opens a native confirmation with the exact model, approximate size and
+Ollama address. Cancel is the default. Approving starts a registry download
+through that server. You can cancel a transfer in Local models. Test the
+downloaded model and choose **Use model** when ready.
 
 To set task spending limits for one workspace, supply launch options from the
 repository root. Replace these example prices with your own rates.
@@ -139,3 +145,19 @@ To repeat the Linux job on a compatible headless host, run
 To test an extracted ZIP, point `TRACE_PACKAGED_BIN` at the absolute path of
 the extracted executable, set `NODE_PATH` to the absolute path of
 `desktop/node_modules` and run `node scripts/check-electron.cjs` from the root.
+
+## Signed desktop distribution
+
+Use a protected, clean checkout of main and the manual **Sign Trace desktop for review** workflow. This produces review artifacts only. Build dependencies are installed before the signing step. Each native runner uses a separate protected environment. Restrict each environment to trusted builds and reviewers.
+
+- Pin the Ed25519 public key as DER SPKI in base64 in the variable `TRACE_UPDATE_PUBLIC_KEY`. Provide its matching PEM through the protected signing environment as `TRACE_UPDATE_SIGNING_KEY`. For an offline signing machine use `TRACE_UPDATE_SIGN_KEY_FILE` with an absolute path instead.
+- In **desktop-windows**, configure the existing certificate and password through electron-builder's `CSC_LINK` and `CSC_KEY_PASSWORD`, plus the exact `TRACE_WINDOWS_PUBLISHER` common name. The release step checks Authenticode on both the EXE and NSIS installer.
+- In **desktop-macos**, provide the Developer ID certificate and password through the same CSC settings, and the Apple notarization settings `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. The app must pass codesign, stapler and Gatekeeper checks.
+- In **desktop-linux**, the signed manifest covers the AppImage. Distributions installed through a package manager remain on system updates.
+- Keep private material outside the project and shell history. See [electron-builder signing](https://www.electron.build/docs/features/code-signing/) and [auto updates](https://www.electron.build/docs/features/auto-update/). Run `npm --prefix desktop run check:updates` before `npm --prefix desktop run dist:signed`. The latter fails on missing signing settings or previously populated output.
+
+The update tests build the release runtime in a temporary directory. An in-memory signing fixture and an inert download exercise the actual update provider, version check and cache. The tests check that an altered manifest fails, an older version stays unavailable and an ordinary quit cannot install a pending update. The packaged desktop test starts with an empty local model inventory. It checks a rejected download and a single approved request against a loopback fixture, preserves the draft when switching models, cancels a quit and verifies a worktree edit and workspace switch. Neither test contacts the release channel.
+
+Release owners should verify installers on clean devices, then attach versioned **Trace-<version>-<os>-<arch>** assets to **desktop-v<version>** in this GitHub repository. Update the matching **trace-<platform>-<arch>.json** pointers in the separate **trace-desktop** release last. Do not rename files. Test that the previous release can download, verify and restart. Unpublished manifests or an incompatible public key stop the update. Retain the trusted key across versions. Changing it requires a separately trusted installer.
+
+Official installers add **Updates** to the native menu. Manual checks and optional automatic downloads use a fixed release channel. The app checks the signed platform, architecture, version and checksum metadata before requesting an asset. Electron's updater checks the artifact hash and applies the platform installer. Automatic checks run after launch and then every six hours when enabled. Installation always requires an explicit restart and waits for idle tasks. Development and ordinary unsigned builds do not poll.

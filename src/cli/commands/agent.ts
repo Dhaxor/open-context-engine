@@ -1,4 +1,5 @@
 import { sandboxRequested, SANDBOX_ENV } from "../../agent/sandbox";
+import { offlineOptions } from "../studio-start";
 import { buildSession } from "../session";
 import { runRepl } from "../repl";
 import { resolveConfig, withStoreOptions } from "../config";
@@ -12,6 +13,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .allowExcessArguments(true) // answered below: as the default command this also gets every mistyped one
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <provider>", "LLM provider: openai | anthropic | google | ollama | custom")
+    .option("--zero-cost", "Use only a trusted local model with no hosted inference or paid fallback")
     .option("--llm-model <model>", "LLM model (default: provider-appropriate)")
     .option("--llm-base-url <url>", "LLM endpoint override (custom/ollama — e.g. an LM Studio or remote Ollama URL)")
     .option("--embedding-provider <provider>", "Embedding provider, separate from the LLM provider (default: the one 'oce index' would use)")
@@ -136,9 +138,28 @@ export function registerAgentCommands(program: import("commander").Command, io: 
   program.command("browser-test").description("Smoke-test a trusted local app in fresh Chromium (optional Playwright)")
     .argument("<url>").option("--click <button>", "Click a button by accessible name in order", (value:string,prior:string[])=>[...prior,value],[] as string[])
     .option("--expect <text>", "Wait for visible text").option("--mobile","Use a narrow viewport")
+    .option("--tablet","Use a tablet viewport")
+    .option("--record-visual <file>","Create a private visual baseline (never overwrite)")
+    .option("--compare-visual <file>","Fail if the screenshot changes beyond tolerance")
+    .option("--max-change <percent>","Allowed changed pixels, 0–100 percent", "0.5")
+    .option("--audit-ui","Fail on potential layout or accessibility issues")
     .action(async (url,opts)=>{
       const {inspectApp}=await import("../../trace/browser");
-      const result=await inspectApp(url,!!opts.mobile,opts.expect,opts.click);
+      if(opts.tablet&&opts.mobile)io.fatal("Select one viewport at a time.");
+      if(opts.recordVisual&&opts.compareVisual)io.fatal("Record and compare in separate runs.");
+      const tolerance=Number(opts.maxChange);
+      if(!Number.isFinite(tolerance)||tolerance<0||tolerance>100)io.fatal("Visual tolerance must be between 0 and 100 percent.");
+      const {scenario,readBaseline,saveBaseline,visualDifference}=await import("../../trace/visual-baseline");
+      const key=scenario(url,opts.click,opts.expect);
+      const before=opts.compareVisual?readBaseline(opts.compareVisual,key):undefined;
+      const result=await inspectApp(url,opts.tablet?"tablet":!!opts.mobile,opts.expect,opts.click);
+      if(opts.auditUi)result.problems.push(...(result.diagnostics??[]).map(d=>[d.description,d.selector].filter(Boolean).join(" · ")));
+      if(before){
+        const delta=await visualDifference(before,result);
+        io.diagnosticsFor(opts).progress("Visual change · "+delta.percent.toFixed(3)+"% · "+delta.pixels+" pixels\n");
+        if(delta.percent>tolerance)result.problems.push("Visual change exceeded "+tolerance+"%.");
+      }
+      if(opts.recordVisual&&!result.problems.length)saveBaseline(opts.recordVisual,result,key);
       if(result.problems.length)io.fatal(result.problems.join("\n"));
       io.diagnosticsFor(opts).progress("Browser passed · "+result.width+"×"+result.height+" · "+result.targets.length+" elements\n");
     });
@@ -146,6 +167,8 @@ export function registerAgentCommands(program: import("commander").Command, io: 
   withStoreOptions(program.command("trace").description("Open Trace — the agent workspace: watch retrieval, inspect the context window, review and rewind")
     .option("-w, --workspace <path>", "Workspace", process.cwd())
     .option("-p, --provider <provider>", "LLM provider: openai | anthropic | google | ollama | custom")
+    .option("--zero-cost", "Use only a trusted local model with no hosted inference or paid fallback")
+    .option("--offline", "Require local inference and isolated checks, with remote integrations off")
     .option("--llm-model <model>", "LLM model (default: provider-appropriate)")
     .option("--llm-base-url <url>", "LLM endpoint override (custom/ollama)")
     .option("--embedding-provider <provider>", "Embedding provider (separate from the LLM provider)")
@@ -163,9 +186,12 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--sandbox-shell", "Require an OS sandbox for native shell tools, worktree setup and checks (Linux or macOS)")
     .option("--check <command>", "Required review command (repeatable, runs only on request)", (value: string, previous: string[]) => [...previous, value], [] as string[])
     .option("--workers <count>", "Concurrent isolated tasks per project (1–4)", "1")
+    .option("--require-org-policy", "Require an active signed policy lock and no policy warnings for Studio or task startup")
+    .option("--environment <file>", "Require a matching oce environment record before starting Studio and new tasks")
     .option("--prepare <command>", "Trusted worktree setup command, run before the first task")
     .option("--agent <id>", "Initial agent (codex, claude, gemini, opencode, acp or trace)")
     .option("--plugin-catalog <file>", "Offer additional declarative verification plugins from a local JSON catalog")
+    .option("--accounts", "Allow reviewed connections to configured provider accounts in loopback Studio")
     .option("--manage-models", "Allow reviewed downloads of supported models into loopback Ollama")
     .option("--hub <agents>", "Enable trusted assistants by name, comma-separated, including local ollama")
     .option("--inspect-server <command>", "Launch a trusted server on HOST and PORT in a temporary Git snapshot after approval")
@@ -174,6 +200,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     .option("--inspect-static <html>", "Inspect a trusted static HTML file from the selected Git tree with Playwright")
     .option("--inspect-app <url>", "Enable element annotation for a trusted loopback app (optional Playwright)")
     .option("--terminal", "Allow interactive local shell access from authenticated Studio (trusted hosts only)")
+    .option("--issue-comments", "Allow separately reviewed issue comments in authenticated loopback Studio")
     .option("--gitlab-issues <id>", "Read open issues from a GitLab.com project ID in loopback Studio")
     .option("--linear-issues <uuid>", "Read open issues from a Linear team UUID in loopback Studio")
     .option("--jira-issues <uuid/key>", "Read open Jira Cloud issues from one cloud ID and project key")
@@ -211,6 +238,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     const pathMod = await import("path");
     const { realpathSync } = await import("fs");
     if(opts.reserveUsd!==undefined && opts.dailyUsd===undefined)io.fatal("Use --reserve-usd with --daily-usd.");
+    offlineOptions(opts);
     if (opts.sandboxShell) process.env[SANDBOX_ENV] = "1";
     let loginArgs: string[] | undefined;
     if (opts.service !== undefined) {
@@ -261,14 +289,16 @@ export function registerAgentCommands(program: import("commander").Command, io: 
       phone=phoneConfig(opts.phonePort,opts.phoneOrigin);
       if(phone.port===Number(opts.port))io.fatal("Use a separate port for the phone companion.");
     }
+    if(opts.accounts && (opts.headless||!["127.0.0.1","localhost","::1"].includes(opts.host??"127.0.0.1")))
+      io.fatal("Account management requires authenticated loopback Studio.");
     if (opts.manageModels) {
       if (!["127.0.0.1","localhost","::1"].includes(opts.host ?? "127.0.0.1")) io.fatal("--manage-models requires a loopback host.");
-      opts.hub = [opts.hub, "ollama"].filter(Boolean).join(",");
+      opts.hub = [...new Set([...(opts.hub ? String(opts.hub).split(",") : []), "ollama"])].join(",");
     }
     const { openStudioProject } = await import("../studio-project");
     const projects = [...new Set<string>([opts.workspace, ...opts.project].map(p => realpathSync(p)))];
     if (projects.length > 6 || (projects.length > 1 && opts.storePath)) io.fatal("Use up to six projects with separate default stores.");
-    if ([opts.gitlabIssues, opts.linearIssues, opts.jiraIssues].some(x=>x!==undefined) &&
+    if ((opts.issueComments || [opts.gitlabIssues, opts.linearIssues, opts.jiraIssues].some(x=>x!==undefined)) &&
         (projects.length!==1 || opts.parallel===false || opts.headless || !["127.0.0.1","localhost","::1"].includes(opts.host??"127.0.0.1")))
       io.fatal("Issue feeds require loopback Studio and one project with parallel sessions enabled.");
     let inspectServer;
@@ -327,6 +357,8 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     // Keep tracker access out of agent, terminal, model and check subprocesses.
     const {issueFeeds} = await import("../../trace/issue-feeds");
     const feeds=issueFeeds(opts);
+    if(opts.issueComments && !opts.github && !feeds?.commentChannels().length)
+      io.fatal("--issue-comments requires --github or a connected tracker with write access.");
     clearTrackerAccess();
     const supervised=!!process.send && process.env.OCE_TRACE_SUPERVISED==="1";
     if(supervised)delete process.env.OCE_TRACE_SUPERVISED;
@@ -351,6 +383,7 @@ export function registerAgentCommands(program: import("commander").Command, io: 
     const server = await startTraceServer({
       phone,liveReview,
       issueFeeds: feeds,
+      issueComments:opts.issueComments,
       manageModels: opts.manageModels,
       inspectApp: opts.inspectApp,
       inspectStatic: opts.inspectStatic,

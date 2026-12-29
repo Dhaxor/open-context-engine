@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, lstatSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { marketFeed } from "./market-feed";
 import { join } from "node:path";
 import type { Database } from "better-sqlite3";
 import { z } from "zod";
@@ -39,7 +40,7 @@ const manifest = z
     rules: z.array(rule).min(1).max(6),
   })
   .strict();
-const feed = z.object({ format: z.literal("trace.checks/1"), plugins: z.array(manifest).max(64) }).strict();
+
 export type CheckPlugin = z.infer<typeof manifest>;
 export type Access = "summary" | "paths" | "additions" | "syntax";
 export type Package = {
@@ -133,11 +134,7 @@ export function catalog(file?: string): Pick<Marketplace, "catalog" | "warning">
   const catalog = bundled.slice();
   if (!file) return { catalog };
   try {
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 256 * 1024) throw Error();
-    const raw = readFileSync(file);
-    if (raw.length > 256 * 1024) throw Error();
-    const { plugins } = feed.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)));
+    const plugins = z.array(manifest).max(64).parse(marketFeed(file).plugins);
     const ids = new Set(bundled.map((p) => p.manifest.id));
     for (const p of plugins) {
       if (ids.has(p.id)) throw Error();

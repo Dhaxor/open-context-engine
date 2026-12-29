@@ -43,6 +43,40 @@ function localImplementationPrompt(query: string): string {
   return LOCAL_IMPLEMENTATION_PROMPT + "\n" + note;
 }
 
+// Keep help concise on the same implementation turns that receive the
+// shorter system prompt. The JSON schema, validators and approvals stay
+// intact. Only redundant parameter descriptions on known tools are folded
+// into the summary. An SDK user's tool, even with the same name, opts out.
+const implementationHelp: Readonly<Record<string, string>> = {
+  "codebase-retrieval": "Search indexed code for a question or symbol. Returns ranked snippets and paths.",
+  "list-files": "List indexed paths by relative directory or glob pattern.",
+  "find-symbol-definition": "Find an exact, case-sensitive symbol declaration.",
+  "find-symbol-references": "Find exact, case-sensitive uses. Optionally limit to one path.",
+  "repo-map": "Map files to symbols and line ranges. Default 4000 characters, maximum 20000.",
+  "str-replace": "Replace unique exact text, including whitespace, at a relative path. replace_all=true edits every match.",
+  "create-file": "Write complete contents to a new relative path. Fails if it exists.",
+  "remove-file": "Delete one file by relative path."
+};
+const builtInHelp = new WeakMap<ToolDefinition, { shape: string; handler: ToolDefinition["handler"] }>();
+
+function toolShape({ name, description, parameters }: ToolDefinition) {
+  return JSON.stringify([name, description, parameters]);
+}
+
+function implementationTool(tool: ToolDefinition): ToolDefinition {
+  const original = builtInHelp.get(tool);
+  if (!original || original.handler !== tool.handler || original.shape !== toolShape(tool)) return tool;
+  const fields = tool.parameters.properties as Record<string, Record<string, unknown>>;
+  const properties = Object.fromEntries(
+    Object.entries(fields).map(([key, { description, ...schema }]) => [key, schema]),
+  );
+  return {
+    ...tool,
+    description: implementationHelp[tool.name],
+    parameters: { ...tool.parameters, properties },
+  };
+}
+
 const DEFAULT_SYSTEM_PROMPT = `You are an expert coding assistant with tools to search, read, run, and edit the user's codebase.
 - Before answering a question about code, call codebase-retrieval at least once to ground your answer in real files.
 - For broad questions (overview, architecture, "what does this codebase do"), issue multiple codebase-retrieval calls with different angles (entry points, top-level modules, domain models, tests) and synthesize across all results — do not rely on a single snippet.
@@ -278,6 +312,12 @@ export function defaultAgentTools(opts: DefaultToolsOptions): ToolDefinition[] {
       tools = tools.concat(editTools({ context: opts.context, applier, onEdit: opts.onEdit }));
     }
   }
+  // Record our own definitions before adding commands and extension tools.
+  // A subsequent change to a description or schema keeps the custom version.
+  for (const tool of tools) {
+    if (Object.hasOwn(implementationHelp, tool.name))
+      builtInHelp.set(tool, { shape: toolShape(tool), handler: tool.handler });
+  }
   if (opts.shell) {
     if (!policyAllowsShell(policy)) {
       opts.onPolicyBlock?.("shell", "the run-command tool is disabled by policy");
@@ -480,6 +520,8 @@ export class ContextAgent {
       await this.compactIfNeeded(caller, options, request);
       const implementation = options.implementation && (options.caller || request.provider === "ollama") &&
         this.system === DEFAULT_SYSTEM_PROMPT && this.tools.has("str-replace") && this.tools.has("create-file");
+      const tools = [...this.tools.values()];
+      const offered = implementation ? tools.map(implementationTool) : tools;
       const systemWithGuidelines = await this.buildSystemPrompt(query, options, implementation ? localImplementationPrompt(query) : this.system);
       let resp: LLMResponse;
       let attempt: ModelAttempt | undefined;
@@ -489,7 +531,7 @@ export class ContextAgent {
           () => {
             attempt = this.beginAttempt(request, options.beforeModelCall);
             stats.llmCalls++;
-            return caller.call(this.messages, [...this.tools.values()], systemWithGuidelines, options.onStream, options.signal, references);
+            return caller.call(this.messages, offered, systemWithGuidelines, options.onStream, options.signal, references);
           },
           {
             maxRetries: references?0:this.maxRetries,
@@ -514,7 +556,7 @@ export class ContextAgent {
       // the estimate nor a missing usage event can authorize a priced task.
       options.onModelResponse?.(resp.usage, estimateTokens(resp,
         JSON.stringify(this.messages).length + systemWithGuidelines.length +
-        JSON.stringify([...this.tools.values()]).length + resp.text.length +
+        JSON.stringify(offered).length + resp.text.length +
         JSON.stringify(resp.toolCalls).length
       ), undefined, attempt);
       if (options.signal?.aborted) throw new Error("Aborted");

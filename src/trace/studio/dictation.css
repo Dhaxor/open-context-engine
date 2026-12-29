@@ -1,0 +1,67 @@
+.voice .voice-listen,
+.voice-preview strong {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--ink);
+  font-size: var(--type-mid);
+}
+.voice .btn,
+.voice-actions button {
+  min-height: 44px;
+}
+.voice svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.voice-listen {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.voice-listen span {
+  font: var(--type-body) var(--type-mono);
+  color: var(--ink2);
+}
+.voice-listen [data-on="true"] {
+  color: var(--prompt);
+}
+.voice small {
+  color: var(--ink2);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.voice p {
+  margin: 0;
+}
+.voice [role="alert"] {
+  color: var(--warn);
+}
+.voice-preview {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--lift);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.voice-preview ul {
+  margin: 0;
+  padding-left: var(--s4);
+  line-height: 1.5;
+}
+.voice-preview li::marker,
+.voice-preview svg {
+  color: var(--prompt);
+}
+.wb-modal .voice-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .wb-modal .voice-actions button {
+    flex: auto;
+  }
+}

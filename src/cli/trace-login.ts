@@ -10,13 +10,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join,isAbsolute } from "node:path";
 import { loginEntry, loginEntryPath } from "./login-entry";
 import { startBackground } from "./trace-service";
 
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const flags = new Set([
   "auto-edit",
+  "zero-cost",
+  "require-org-policy",
   "watch",
   "resume-scheduled",
   "sandbox-shell",
@@ -33,6 +35,7 @@ const flags = new Set([
 ]);
 const values = new Set([
   "check",
+  "environment",
   "provider",
   "llm-model",
   "embedding-provider",
@@ -62,6 +65,7 @@ export function loginOptions(options: Record<string, unknown>) {
       for (const item of Array.isArray(input) ? input : [input]) {
         if (typeof item !== "string" || !item.trim() || /[\x00-\x1f]/.test(item))
           throw Error("Invalid sign-in option.");
+        if(name==="environment" && !isAbsolute(item))throw Error("Use an absolute --environment path for sign-in launch.");
         args.push("--" + name + "=" + item);
       }
     } else throw Error("Unsupported sign-in option --" + flag + ". See oce trace --help.");

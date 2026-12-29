@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Studio 6.0** adds Focus, Build, Review, Explore and Fleet, an interactive execution timeline, checkpoint branches, conflict-aware draft recovery, responsive preview comparisons and Figma references.
+- **Autopilot 2.0** links acceptance criteria to checks and revisions. Reproduce a failure, replay a new regression test or compare two isolated solutions under a shared budget. If a repair also changes the existing test, inspect the path and confirm the evidence before landing. Review event-driven workflows and issue comments before dispatch.
+- **Trace Intelligence 4.0** compiles task evidence, maps predicted impact, tracks source-backed project memory and recommends models from verified project outcomes. Local setup includes a sample edit, hardware estimates and a persistent zero-cost inference policy. Local implementation turns use shorter descriptions for built-in tools. See the [paired trials](eval/agent/results/trace6/README.md#shorter-tool-descriptions) for input counts and verification failures.
+- **Work across devices** with background workers, native companion sources, scoped guest proposals, generic alerts and encrypted transfer of selected settings and memories.
+- **Control a deployment** with environment records, locked-policy checks, summary audit exports, a local skill catalog and workflows for signed desktop packaging and updates.
+- See the [development and validation guide](TRACE-6.md) for limitations and test instructions.
+
 ## 0.13.0 — Trace Studio 5.0, Autopilot and Intelligence 3.0
 
 - **Studio 5.0** brings approvals, failed checks and work ready for review into one inbox across projects. Save layouts, compare local previews and invite a reviewer to a selected diff.

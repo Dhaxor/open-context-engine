@@ -1,0 +1,122 @@
+.arch-body:has(.graph-canvas) {
+  container-type: inline-size;
+}
+.graph-canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--s7);
+  margin-block: var(--s4);
+  padding: var(--s4) var(--s3);
+  border-radius: var(--radius-lg);
+  background: var(--void);
+}
+.graph-canvas > svg {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  fill: none;
+  stroke: var(--ink3);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.graph-canvas g[data-lit="true"] {
+  stroke: var(--prompt);
+  stroke-width: 2;
+}
+.graph-trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-block: var(--s2);
+}
+.graph-trail button,
+.graph-canvas .arch-node .btn {
+  max-width: 100%;
+  min-height: 40px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.arch .graph-canvas .arch-side {
+  overflow: visible;
+  max-height: none;
+  display: grid;
+  gap: var(--s2);
+}
+.arch .graph-canvas .arch-side h3 {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--ink2);
+  font: 500 var(--type-small) / 1.5 var(--type-mono);
+  margin: 0;
+  padding: 0;
+  gap: var(--s1);
+  flex-wrap: wrap;
+}
+.arch-grid > aside .arch-modules > .graph-project {
+  padding: var(--s2) var(--s3);
+  color: var(--ink2);
+}
+.arch-grid > aside .arch-modules button {
+  min-height: 40px;
+}
+.arch .graph-canvas .arch-side button {
+  min-width: 0;
+  min-height: 40px;
+  margin-top: 0;
+  padding: var(--s2);
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.arch .graph-canvas .arch-side button:is(:hover, :focus-visible) {
+  border-color: var(--prompt);
+}
+.arch .graph-canvas .arch-side > small {
+  padding: var(--s2) 0;
+}
+.arch .graph-canvas .arch-side button span {
+  min-width: 0;
+}
+.arch .graph-canvas .arch-side button span small {
+  display: block;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.arch .graph-canvas .arch-side button > small {
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.graph-canvas .arch-node {
+  position: relative;
+  min-width: 0;
+  outline-offset: var(--s1);
+}
+@container (max-width:620px) {
+  .graph-canvas {
+    gap: var(--s6);
+    padding: var(--s4) var(--s2);
+  }
+}
+@container (max-width:480px) {
+  .graph-canvas {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s4);
+    padding: var(--s4) var(--s6) var(--s4) var(--s4);
+  }
+  .graph-canvas :is(.arch-side, .arch-node),
+  .graph-canvas .arch-node .btn {
+    width: 100%;
+  }
+  .arch .graph-canvas .arch-side > small {
+    padding: 0;
+  }
+}

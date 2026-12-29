@@ -89,9 +89,21 @@ it), then land it: commit, merge, and close in one step.
 
 ![Trace in an editor tab: checkpoint timeline, transcript and evidence rail](media/screenshots/trace-studio.png)
 
-**Open Context: Open Agent in Editor** opens Trace, the full agent workspace —
-checkpoint timeline, transcript and evidence rail — on the same sessions as
-the sidebar.
+**Open Context: Open Agent in Editor** opens Trace on the same sessions as
+the sidebar. Use the five workspace modes to follow the active task, open a
+cited file, review changes, explore related code or inspect pending work.
+
+- In a trusted Git folder, choose a verification command and inspect its exact
+  scope in the native confirmation. **Allow for this window** grants access to
+  that command in this project's worktrees. A check runs local project code.
+  Save editor changes before verifying or landing.
+- Review the task criteria and the recorded revision before accepting an
+  exception. Failed project checks block landing. Use the execution timeline
+  to inspect a turn without replaying the model request.
+- Open a loopback application through VS Code's built-in preview. For full
+  browser diagnostics, external agent administration, multi-project sessions
+  and remote workers, use the matching CLI build in a trusted repository.
+  The editor integration runs inside VS Code without a Studio HTTP server.
 
 ## Search from anywhere
 

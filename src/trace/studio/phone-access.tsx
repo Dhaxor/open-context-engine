@@ -70,6 +70,7 @@ function Consent({
 }) {
   const [matched, match] = React.useState(false);
   const [edits, edit] = React.useState(false);
+  const [monitor, follow] = React.useState(false);
   const [answers, answer] = React.useState(false);
   const [minutes, limit] = React.useState(15);
   return (
@@ -87,17 +88,42 @@ function Consent({
       <div className="observer-list">
         <div>
           <Check size={16} />
-          Live phase, turn, token and activity counts<small>Required</small>
+          Turn, activity and task check counts<small>Required</small>
         </div>
         <label>
-          <input type="checkbox" checked={answers} onChange={(e) => answer(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={monitor}
+            disabled={answers || edits}
+            onChange={(e) => follow(e.target.checked)}
+          />
+          Allow status after going offline
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={monitor}
+            checked={answers}
+            onChange={(e) => answer(e.target.checked)}
+          />
           Share future model responses
         </label>
         <label>
-          <input type="checkbox" checked={edits} onChange={(e) => edit(e.target.checked)} />
+          <input
+            type="checkbox"
+            disabled={monitor}
+            checked={edits}
+            onChange={(e) => edit(e.target.checked)}
+          />
           Review and decide single file edits
         </label>
       </div>
+      {monitor && (
+        <small>
+          Progress only. This phone can reconnect until access expires, even if it sleeps. Replies and edit
+          decisions are off.
+        </small>
+      )}
       {(answers || edits) && (
         <p className="observer-note">
           Responses and proposed edits can contain private code. The phone can see only the permissions you
@@ -131,7 +157,7 @@ function Consent({
         <button
           className="wb-primary"
           disabled={!here || busy || !matched}
-          onClick={() => apply({ op: "approve", ticket: panel.ticket, edits, answers, minutes })}
+          onClick={() => apply({ op: "approve", ticket: panel.ticket, edits, answers, minutes, monitor })}
         >
           Connect phone
         </button>
@@ -216,9 +242,7 @@ export function PhoneDialog({
             <div className="observer-heading">
               <span>
                 <Smartphone />
-                {here
-                  ? title
-                  : "Project " + (panel.project + 1) + " · other session"}
+                {here ? title : "Project " + (panel.project + 1) + " · other session"}
               </span>
               {panel.state !== "off" && (
                 <code>
@@ -282,8 +306,9 @@ export function PhoneDialog({
                       )}
                     </div>
                     <p>
-                      Revoke access at any time. A reset, mode change or 25 seconds without a phone update
-                      ends the connection.
+                      {panel.monitor
+                        ? "Progress only. This phone can reconnect until expiry. Revoke here to stop access now."
+                        : "Revoke access at any time. A reset, mode change or 25 seconds without a phone update ends the connection."}
                     </p>
                   </>
                 )}

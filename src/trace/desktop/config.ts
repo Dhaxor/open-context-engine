@@ -10,6 +10,7 @@
  */
 
 import { DEFAULT_MODEL_FOR_PROVIDER, OpenContextConfig, findEmbeddingModel } from "../../core/types";
+import { savedInference } from "../../core/inference-policy";
 import { defaultStorePath } from "../../core/context";
 import { readStoreIdentity } from "../../core/sqlite-store";
 import { loadFileConfig } from "../../cli/config-file";
@@ -18,7 +19,7 @@ import { loadFileConfig } from "../../cli/config-file";
  * Otherwise the desktop can open locally before a model has been installed. */
 export function desktopProvider(workspace: string, env: NodeJS.ProcessEnv = process.env): "ollama" | undefined {
   const { config } = loadFileConfig(workspace, { env });
-  return config.llm?.provider || env.OPENAI_API_KEY?.trim() ? undefined : "ollama";
+  return savedInference() || config.llm?.provider || env.OPENAI_API_KEY?.trim() ? undefined : "ollama";
 }
 
 export interface DesktopConfigOptions {

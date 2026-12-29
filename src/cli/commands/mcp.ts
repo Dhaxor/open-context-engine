@@ -27,7 +27,7 @@ export function registerMcpCommand(program: import("commander").Command, io: Cli
       let audit: AuditLogger | undefined;
       const policy = loadPolicy(config.workspaceRoot);
       if (opts.audit || policyRequiresAudit(policy)) {
-        audit = new AuditLogger({ dir: defaultAuditDir(config.workspaceRoot, config.storePath) });
+        audit = new AuditLogger({ dir: defaultAuditDir(config.workspaceRoot, config.primaryStore ?? config.storePath) });
       }
       await runMCPServer(config, {
         watch: opts.watch,

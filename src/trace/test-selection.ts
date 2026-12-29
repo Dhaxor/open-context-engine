@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import type { Connection, LearnedCheck, Impact } from "./intelligence";
 export interface CoverageEvidence {
   path: string;
@@ -34,6 +35,18 @@ export function rankTests(maps: Impact[], coverage: CoverageEvidence[], outcomes
       if (measured && measured.total > measured.hit) {
         points += 2;
         reasons.add("source has uncovered lines");
+      }
+      // Break ties between imports of a shared module. A neighbouring test
+      // named for this source is more targeted than another incidental import.
+      // A name alone never outranks an observed call or coverage link.
+      const file = path.posix.parse(map.path),
+        spec = path.posix.parse(test.path);
+      if (
+        file.dir === spec.dir &&
+        file.name !== "index" &&
+        spec.name.replace(/(?:[._-](?:test|spec))$/i, "").replace(/^test_/, "") === file.name
+      ) {
+        points += test.via === "name match" ? 1 : 3;
       }
       const row = rows.get(test.path) ?? { ...test, points, reasons, sources: new Set<string>() };
       if (row.points < points) {

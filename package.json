@@ -44,6 +44,8 @@
     "node": ">=22.12"
   },
   "files": [
+    "TRACE-6.md",
+    "examples/trace-market.json",
     "dist",
     "!dist/**/*.test.js",
     "!dist/**/*.test.d.ts",
@@ -52,6 +54,9 @@
   "scripts": {
     "prepare": "npm run build",
     "build": "tsc && npm run build:studio",
+    "bench:context": "node eval/agent/context.cjs",
+    "bench:studio": "node eval/agent/experience.cjs",
+    "check:mobile": "bash scripts/check-mobile.sh",
     "build:studio": "node build-studio.js --minify",
     "dev": "tsc --watch",
     "dev:studio": "node build-studio.js --watch",

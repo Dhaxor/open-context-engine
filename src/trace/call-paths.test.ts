@@ -1201,6 +1201,68 @@ test("uses typed fields and method results in nested blocks without crossing a s
   expect(b.chains.map((c) => c[0].name)).toEqual(["Service.prototype.fromFactory"]);
 });
 
+test("chooses the innermost known receiver even before an outer declaration, without leaking through a shadow", async () => {
+  const data = fixture({
+    "client.ts": `export class A { execute() {} }
+export class B { execute() {} }
+class Worker {
+  first: A;
+  second: B;
+  run(flag:boolean) {
+    if (flag) {
+      const client = this.first;
+      client?.execute();
+    }
+    const client = this.second;
+    client.execute();
+  }
+  mixed() {
+    const client = new A();
+    { const client = new B(); client.execute(); }
+    client.execute();
+  }
+  unknown() {
+    const client = new A();
+    { const client = other(); client.execute(); }
+  }
+  changed() {
+    const client = new A();
+    { let client:B = new B(); client = replacement(); client.execute(); }
+  }
+  escaped() {
+    const client = new A();
+    { const client = new B(); change(client); client.execute(); }
+  }
+  early() {
+    const client = new A();
+    { client.execute(); const client = new B(); }
+  }
+  sibling() {
+    const client = new A();
+    { const client = opaque(); client.execute(); }
+    client.execute();
+  }
+  pending() {
+    const client = new A();
+    { client.execute(); const client = opaque(); }
+  }
+}`,
+  });
+  const calls = async (name: string) => {
+    const result = await callerPaths(data, "client.ts", name + ".prototype.execute");
+    return result.chains.map(([site]) => [site.name, site.line]);
+  };
+  expect(await calls("A")).toEqual([
+    ["Worker.prototype.run", 9],
+    ["Worker.prototype.mixed", 17],
+    ["Worker.prototype.sibling", 38],
+  ]);
+  expect(await calls("B")).toEqual([
+    ["Worker.prototype.run", 12],
+    ["Worker.prototype.mixed", 16],
+  ]);
+});
+
 test("super resolves the parent implementation, with exact definition columns on a shared line", async () => {
   const data = fixture({
     "store.ts": "export class Base { first(){} read(){} static edit(){} }",

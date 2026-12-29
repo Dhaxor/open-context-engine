@@ -8,7 +8,7 @@ const KINDS = ["fact", "preference", "codebase_insight", "conversation_summary"]
 const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 function memoryFor(opts: any, io: CliIo, o: { create?: boolean } = {}): SessionMemory {
   const config = resolveConfig(opts, io, { requireCreds: false });
-  const store = config.storePath || defaultStorePath(config.workspaceRoot);
+  const store = config.primaryStore || config.storePath || defaultStorePath(config.workspaceRoot);
   if (o.create) ensureStoreDir(store);
   // Lexical-only on purpose: list/add/forget never touch the embedding
   // provider, so a keyword-only workspace gets no surprise network calls.
@@ -82,7 +82,7 @@ export function registerMemoryCommand(program: import("commander").Command, io: 
       try {
         const config = resolveConfig(opts, io, { requireCreds: true });
         const { createEmbeddingProvider } = await import("../../core/embedder");
-        mem = new SessionMemory({ storePath: config.storePath || defaultStorePath(config.workspaceRoot), embedder: createEmbeddingProvider(config.embedding) });
+        mem = new SessionMemory({ storePath: config.primaryStore || config.storePath || defaultStorePath(config.workspaceRoot), embedder: createEmbeddingProvider(config.embedding) });
       } catch (err: any) {
         if (opts.provider) throw err;
         // Memories do not need the index, so its provider need not work.

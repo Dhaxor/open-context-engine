@@ -1,0 +1,111 @@
+.focus-view .inbox-alert,
+.trace-alerts label,
+.trace-alerts .alert-pause,
+.trace-alerts footer {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.focus-view .inbox-alert {
+  margin-left: auto;
+  min-height: 40px;
+}
+.trace-alerts {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+
+  font-size: var(--type-body);
+  line-height: 1.5;
+  color: var(--ink);
+  min-width: 0;
+}
+.alert-options {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s4);
+  overflow-y: auto;
+}
+.trace-alerts input[type="time"] {
+  background: var(--void);
+  color: var(--ink);
+  border: 1px solid var(--edge-hi);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.trace-alerts p {
+  margin: 0;
+  color: var(--ink2);
+}
+.trace-alerts p[role="alert"] {
+  color: var(--warn);
+}
+.trace-alerts fieldset {
+  display: grid;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.trace-alerts legend {
+  font-weight: 600;
+  font-size: var(--type-mid);
+  margin-bottom: var(--s2);
+  padding: 0;
+}
+.trace-alerts label {
+  cursor: pointer;
+  min-height: 40px;
+  padding-block: var(--s1);
+}
+.trace-alerts .alert-choice {
+  min-height: 56px;
+  padding: var(--s2);
+  border-radius: var(--radius-sm);
+  gap: var(--s3);
+  font-weight: 500;
+}
+.trace-alerts .alert-choice:hover {
+  background: var(--panel);
+}
+.trace-alerts .alert-choice:has(input:checked) {
+  background: var(--lift);
+}
+.trace-alerts label input:is([type="radio"], [type="checkbox"]) {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--prompt);
+}
+.trace-alerts small {
+  display: block;
+  font-size: var(--type-body);
+  color: var(--ink2);
+  font-weight: 400;
+}
+.trace-alerts .alert-times {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding-block: var(--s2);
+}
+.trace-alerts .alert-times input {
+  min-height: 40px;
+  width: auto;
+  padding-inline: var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+.trace-alerts .alert-pause {
+  justify-self: start;
+}
+.trace-alerts button {
+  min-height: 40px;
+}
+.wb-modal .trace-alerts footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--edge);
+  padding-top: var(--s3);
+}

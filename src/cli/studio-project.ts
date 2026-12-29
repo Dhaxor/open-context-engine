@@ -9,15 +9,32 @@ import { inheritPolicy, loadPolicy } from "../core/policy";
 import { sandboxRequested } from "../agent/sandbox";
 import { fingerprint } from "../trace/scheduler";
 import { parseReserves, parseToolRates } from "../trace/spend";
+import { localAddress, localServer, localTag, savedInference } from "../core/inference-policy";
+import {ProjectAccounts} from "../trace/accounts";
+import { automaticEndpoint, chooseFirstModel } from "./studio-start";
+import { loadFileConfig } from "./config-file";
 import { AgentHub } from "../trace/hub";
 import { WorktreeManager } from "../trace/worktree";
+import { loadEnvironment, requireEnvironment, environmentId } from "../trace/environment";
 import { SessionRegistry } from "../trace/registry";
 import { WorkspaceTools } from "../trace/intelligence";
 import { buildSession, type BuildSessionInput } from "./session";
 
 export async function openStudioProject({ opts: projectOpts, diag, resolveConfig, fatal }:
   Omit<BuildSessionInput, "interactive" | "traced">) {
+  const inference = savedInference();
+  if (projectOpts.zeroCost || inference) projectOpts = { ...projectOpts, zeroCost:true, hub:projectOpts.hub??"ollama",mcp:false };
   const workspace = realpathSync(projectOpts.workspace);
+  const environment=projectOpts.environment!==undefined?loadEnvironment(pathMod.resolve(projectOpts.environment)):undefined;
+  if(environment)requireEnvironment(workspace,environment);
+  const approvedPolicy=projectOpts.requireOrgPolicy?loadPolicy(workspace):undefined;
+  const validatePolicy=()=>{
+    if(!approvedPolicy)return;
+    const active=loadPolicy(workspace);
+    if(!active.locked||active.warnings.length||fingerprint(active)!==fingerprint(approvedPolicy))
+       throw Error("The required signed organization policy is missing, invalid or changed. Validate the lock and restart Studio.");
+  };
+  validatePolicy();
   const projectId = createHash("sha256").update(workspace).digest("hex");
   const data = pathMod.join(homedir(), ".open-context", "studio", projectId);
   // Distinct clones can share both a directory name and a task title.
@@ -38,6 +55,16 @@ export async function openStudioProject({ opts: projectOpts, diag, resolveConfig
   parseReserves(projectOpts.reserveModels, reserveUSD, dailyUSD);
   parseToolRates(projectOpts.toolRates);
   const localModels = new Set<string>();
+  const endpoint = !inference && automaticEndpoint(projectOpts, loadFileConfig(workspace).config);
+  const first = endpoint ? await chooseFirstModel(endpoint) : undefined;
+  if (first && endpoint) {
+    const hub=[...new Set([...(projectOpts.hub??"").split(",").filter(Boolean),"ollama"])].join(",");
+    projectOpts={...projectOpts,provider:"ollama",hub,llmBaseUrl:endpoint,llmModel:first.status.model,firstModel:first.status};
+    diag.progress(first.status.model ? "Selected installed local model "+first.status.model+".\n" :
+      "Studio is ready for code search. Open Agent hub to choose a local model.\n");
+  }
+  const accounts=new ProjectAccounts(!!projectOpts.accounts,!!projectOpts.zeroCost,process.env,
+    projectOpts.provider==="custom" || projectOpts.zeroCost ? projectOpts.llmBaseUrl : undefined);
   new AgentHub(projectOpts, "Trace",localModels);
   const primaryOpts = { ...projectOpts, branch: mainBranch };
   const built = await buildSession({
@@ -48,7 +75,17 @@ export async function openStudioProject({ opts: projectOpts, diag, resolveConfig
   });
   if (!built.trace) fatal("Trace session could not be built.");
 
-  built.trace!.hub = new AgentHub(projectOpts,built.trace!.meta().model,localModels,built.trace!.meta().provider);
+  const hubSettings=(run:typeof built,options:typeof projectOpts)=>{
+    let nativeLocal=false;
+    if (run.provider==="ollama") {
+      try {
+        nativeLocal=!!localAddress(options.llmBaseUrl??localServer)&&localTag(run.model);
+      }catch{ /* A remote runtime has no automatic local label. */ }
+    }
+    return {...projectOpts,llmBaseUrl:options.llmBaseUrl,nativeLocal};
+  };
+  built.trace!.hub = new AgentHub(hubSettings(built,primaryOpts),built.trace!.meta().model,localModels,built.trace!.meta().provider,accounts);
+  if(first)built.trace!.hub.syncLocal(first.models);
   built.trace!.workspaceTools = new WorkspaceTools(built.ctx, built.sessionStore, data);
 
   built.trace!.workspaceTools.languageServer = projectOpts.lsp;
@@ -73,8 +110,12 @@ export async function openStudioProject({ opts: projectOpts, diag, resolveConfig
     childOpts.hub, childOpts.acp, childOpts.route, childOpts.memory, childOpts.env,
     childOpts.audit, childOpts.rates, childOpts.mcp, childOpts.lsp, childOpts.terminal,
     ...(sandboxRequested() ? ["sandbox-required"] : []),
+    ...(environment ? ["environment",environmentId(environment)] : []),
+    ...(approvedPolicy ? ["require-org-policy"] : []),
+    ...(childOpts.zeroCost ? ["zero-cost"] : []),
   ]);
   const registry = new SessionRegistry({
+    environment,validatePolicy,
     localGit: !!projectOpts.git && built.trace!.workspaceTools.gitAllowed(),
     resumeScheduled: projectOpts.resumeScheduled === true,
     workers: Number(projectOpts.workers ?? 1),
@@ -100,7 +141,7 @@ export async function openStudioProject({ opts: projectOpts, diag, resolveConfig
         fatal: (message) => { throw new Error(message); },
       });
       if (!child.trace) throw new Error(`Could not start a session for ${title}.`);
-      child.trace.hub = new AgentHub(projectOpts,child.trace.meta().model,localModels,child.trace.meta().provider);
+      child.trace.hub = new AgentHub(hubSettings(child,childOpts),child.trace.meta().model,localModels,child.trace.meta().provider,accounts);
       child.trace.workspaceTools = new WorkspaceTools(child.ctx, child.sessionStore, data);
       child.trace.workspaceTools.languageServer = projectOpts.lsp;
       if (allowTerminal && !child.ctx.getPolicy()?.agent?.shell && child.ctx.getPolicy()?.agent?.edits?.enabled !== false)

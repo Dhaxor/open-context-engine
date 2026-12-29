@@ -1,4 +1,8 @@
 import * as fs from "node:fs";
+import type { TaskFeedback } from "./task-feedback";
+import { compileEvidence, predictImpact, questionHits, sourceFocus, type Candidate } from "./task-context";
+import { parseSyncItem } from "./sync-items";
+import { memoryControl, queryTerms, type MemoryControl } from "./task-kind";
 import ignore from "ignore";
 import { sandboxRequested } from "../agent/sandbox";
 import * as path from "node:path";
@@ -17,6 +21,8 @@ import {
 import { packageMetadata, type ProjectGraph } from "./architecture";
 import { computeBlobName, isBinaryBuffer, isKeyishPath, resolveWorkspacePath } from "../core/utils";
 import { policyAllowsEdits } from "../core/policy";
+import {sourcesForTarget} from "./visual-source";
+import type {VisualTarget} from "./visual-review";
 import { rankTests } from "./test-selection";
 import type { OpenContext } from "../core/context";
 import type { GraphEdge } from "../core/code-graph";
@@ -34,6 +40,7 @@ export interface Impact {
   truncated: boolean;
 }
 export interface Note {
+  control?: MemoryControl;
   id: string;
   path: string;
   text: string;
@@ -241,6 +248,18 @@ export class WorkspaceTools {
       tests: rankTests(maps, coverage, this.outcomes()),
     };
   }
+  targetSources(target:Partial<VisualTarget>){
+    const hashes=this.indexedHashes();
+    const files=this.paths();
+    return sourcesForTarget(target,files,file=>{
+      try{
+        if(!this.gitPathAllowed(file))return;
+        const doc=this.document(file,files);
+        if(computeBlobName(file,doc.text)===hashes.get(file))return doc;
+      }catch{}
+      return;
+    });
+  }
   document(file: string, paths = this.paths()): DocumentView {
     if (!paths.includes(file)) throw Error("Choose an indexed file.");
     const full = resolveWorkspacePath(this.ctx.getWorkspaceRoot(), file);
@@ -418,7 +437,21 @@ export class WorkspaceTools {
   }
   notes(): Note[] {
     if (!fs.existsSync(this.noteFile)) return [];
-    return JSON.parse(fs.readFileSync(this.noteFile, "utf8"));
+    const stat=fs.lstatSync(this.noteFile);
+    if(!stat.isFile()||stat.size>4*1024*1024)throw Error("Cannot read the project memory file.");
+    const saved:unknown=JSON.parse(fs.readFileSync(this.noteFile, "utf8"));
+    if(!Array.isArray(saved))throw Error("Cannot read project memory.");
+    return saved.map(n=>{
+      if(!n||typeof n.path!=="string"||typeof n.id!=="string"||typeof n.text!=="string"||
+      typeof n.revision!=="string"||!Number.isSafeInteger(n.created)||n.text.length>1600)
+        throw Error("Malformed project memory. Review notes.json.");
+      const {id,path,text,revision,created}=n;
+      return {id,path,text,revision,created,...(n.control===undefined?{}:{control:memoryControl(n.control)})};
+    });
+  }
+
+  memoryExport() {
+    return {format:"trace.memory/1",notes:this.notes().filter(n=>!isKeyishPath(n.path)&&this.gitPathAllowed(n.path))};
   }
   private noteVersion(revision: string, notes: Note[]) {
     return createHash("sha256")
@@ -436,8 +469,39 @@ export class WorkspaceTools {
       version: this.noteVersion(revision, notes),
     };
   }
-  changeNote(file: string, text?: string, remove?: string, replace?: string, version?: string) {
+  // Incoming memory must still be backed by exactly the same local document.
+  // Keep a stable id for round trips without allowing a remote copy to undo a
+  // local privacy choice, overwrite a correction or resurrect stale evidence.
+  syncMemory(raw: unknown, expected?: unknown) {
+    const note = parseSyncItem(raw);
+    if (note.kind !== "memory" || !this.gitPathAllowed(note.path))
+      throw Error("Choose a memory with a permitted source.");
+    const view = this.decisions(note.path);
+    if (view.revision !== note.revision)
+      throw Error("Source changed. Review the matching file before syncing this memory.");
+    const existing = this.notes().filter(x=>x.id===note.id);
+    const previous=existing[0];
+    if (previous) {
+      if (existing.length!==1 || previous.path!==note.path || !previous.control?.approved ||
+          previous.revision!==view.revision || !expected || JSON.stringify(parseSyncItem(expected)) !==
+            JSON.stringify(parseSyncItem({kind:"memory", id:previous.id, text:previous.text,
+              path:previous.path, revision:previous.revision,control:previous.control})))
+        throw Error("Local memory changed or is private. Reopen sync and review the original.");
+    } else if (expected !== undefined) {
+      throw Error("Local memory was removed. Reopen sync.");
+    }
+    if (view.notes.some(x=>x.id!==note.id&&x.text===note.text))
+      throw Error("This decision already exists. Review the local copy.");
+    this.writeNote(note.path, note.text, undefined, previous?.id, view.version, note.control, note.id);
+  }
+
+  changeNote(file: string, text?: string, remove?: string, replace?: string, version?: string, control?: MemoryControl) {
+    return this.writeNote(file, text, remove, replace, version, control);
+  }
+
+  private writeNote(file: string, text?: string, remove?: string, replace?: string, version?: string, control?: MemoryControl, imported?:string) {
     const all = this.notes();
+    if (imported && !replace && all.some(n=>n.id===imported)) throw Error("Memory already exists.");
     const revision = this.document(file).revision;
     if (
       version !== undefined &&
@@ -456,13 +520,16 @@ export class WorkspaceTools {
       if (typeof text !== "string" || !text.trim() || text.length > 1600)
         throw Error("Notes must be 1–1600 characters.");
       notes.unshift({
-        id: replace || randomUUID(),
+        id: replace || imported || randomUUID(),
+        control: control === undefined ? previous ? previous.control : undefined : memoryControl(control),
         path: file,
         text: text.trim(),
         revision,
         created: previous ? previous.created : Date.now(),
       });
     }
+    if (Buffer.byteLength(JSON.stringify(notes)) > 4*1024*1024)
+      throw Error("Project memory is full. Export and remove a note first.");
     writeLocal(this.noteFile, notes);
     return notes;
   }
@@ -485,8 +552,9 @@ export class WorkspaceTools {
           add(c.path, c.startLine + i, testPath.test(c.path) ? "test" : "reference", c.symbolName ?? term);
       }
     }
-    for (const row of db.bm25Search(term, 12))
-      add(row.chunk.path, row.chunk.startLine, "text", row.chunk.symbolName ?? term);
+    const words=queryTerms(term);
+    for (const c of this.matchGoal(term))
+      add(c.path,c.startLine,words.length>1?"question match":"text",c.symbolName??term);
     return [...hits.values()];
   }
   async references(file: string, line: number, symbol: string) {
@@ -589,11 +657,11 @@ export class WorkspaceTools {
     return rows;
   }
   memory() {
-    return this.notes()
+    return this.memoryExport().notes
       .slice(0, 100)
       .map((n) => {
         try {
-          return { ...n, current: this.document(n.path).revision === n.revision };
+          return { ...n, current: this.gitPathAllowed(n.path) && this.document(n.path).revision === n.revision };
         } catch {
           return { ...n, current: false };
         }
@@ -651,7 +719,18 @@ export class WorkspaceTools {
   forgetOutcomes() {
     if (this.storage) fs.rmSync(this.outcomesFile, { force: true });
   }
-  forecast(goal: string) {
+  async previewScope(goal:string, window?:number, includeSource=false, signal?:AbortSignal){
+    const {taskLinks}=await import("./task-links");
+    const files=this.related(goal);
+    const links=await taskLinks(this,goal,files,signal);
+    return this.forecast(goal,window,includeSource,links);
+  }
+  async planContext(goal:string, files:string[], options:{window?:number;includeSource?:boolean;limit?:number;feedback?:TaskFeedback},signal:AbortSignal){
+    const {taskLinks}=await import("./task-links");
+    const links=await taskLinks(this,goal,files,signal);
+    return this.compile(goal,files,{...options,links});
+  }
+  forecast(goal: string, window?: number, includeSource=false,links?:import("./task-links").TaskLinks) {
     const files = this.related(goal);
     const coverage = this.coverage(files);
     const impact = this.changes(files, coverage);
@@ -663,23 +742,145 @@ export class WorkspaceTools {
     return {
       files,
       ...impact,
+      ...this.contextPreview(goal, files, window, includeSource,links),
       likely,
       history: this.outcomes()
         .filter((r) => files.includes(r.file))
         .slice(0, 8),
       coverage,
-      memory: this.memory().filter((n) => n.current && files.includes(n.path)),
+      memory: this.memory().filter((n) => n.current && n.control?.approved!==false && files.includes(n.path)),
     };
+  }
+  private matchGoal(goal:string) {
+    const db=this.ctx.getStore();
+    const terms=queryTerms(goal);
+    const query=goal.slice(0,512);
+    const raw=(db.bm25Search?.(query,terms.length>1?36:12)??[]).map(r=>r.chunk);
+    const focused=terms.join(" ");
+    const more=terms.length>1 && focused!==query.toLowerCase()?(db.bm25Search?.(focused,32)??[]).map(r=>r.chunk):[];
+    return questionHits(goal,raw,more);
   }
   related(goal: string) {
     const known = new Set(this.paths());
-    const matches = this.ctx
-      .getStore()
-      .bm25Search(goal.slice(0, 512), 12)
-      .map((r) => r.chunk.path);
+    const matches = this.matchGoal(goal).map(c=>c.path);
     const explicit = extractMentions(goal);
-    return [...new Set([...explicit, ...matches])].filter((p) => known.has(p)).slice(0, 5);
+    const selected = new Set(explicit.filter(p => known.has(p)).slice(0, 5));
+    const db = this.ctx.getStore();
+    for (const file of matches) {
+      if (selected.size === 5) break;
+      if (!known.has(file) || selected.has(file)) continue;
+      selected.add(file);
+      // A question can match only the test's description. Follow its
+      // adjacent implementation when the graph confirms the import.
+      // Keep the test, respect literal mentions and stay at five files.
+      if (selected.size === 5) break;
+      const source = file.replace(/\.(?:test|spec)(\.[\w]+)$/i, "$1");
+      if (source === file || !known.has(source)) continue;
+      const edges = db.getGraphEdgesFrom?.(file) ?? [];
+      if (edges.some(edge => edge.kind === "imports" && edge.targetPath === source)) selected.add(source);
+    }
+    return [...selected];
   }
+  private contextPreview(goal: string, files: string[], window?: number, includeSource=false,links?:import("./task-links").TaskLinks) {
+    const {summary:context,prediction}=this.compile(goal,files,{window,includeSource,links});
+    return {context,prediction};
+  }
+
+  // Compile fresh evidence at the start of each actual agent step. Keep raw
+  // snippets in memory only. The task record stores coordinates and estimates.
+  compile(goal:string, files:string[], options:{window?:number; includeSource?:boolean;limit?:number;feedback?:TaskFeedback;links?:import("./task-links").TaskLinks}={}) {
+    const db=this.ctx.getStore();
+    const rules=this.ctx.getPolicy()?.ignore;
+    const filter=rules?.length?ignore().add(rules):undefined;
+    const feedback=options.feedback;
+    const paths=this.paths().filter(p=>!filter?.ignores(p)&&!feedback?.suppressed.has(p));
+    const known=new Set(paths);
+    const indexed=db.getFileHashes?.();
+    const selected=[...new Set(files)].filter(p=>known.has(p)).slice(0,5);
+    const docs=new Map<string,DocumentView>();
+    const stale=new Set<string>();
+    const current=(p:string)=>{
+      if(docs.has(p))return docs.get(p);
+      if(!known.has(p)||stale.has(p)||docs.size+stale.size>=48)return;
+      try {
+        const doc=this.document(p,paths);
+        if(indexed&&indexed.get(p)!==computeBlobName(p,doc.text))throw Error("stale");
+        docs.set(p,doc);return doc;
+      } catch { stale.add(p);return; }
+    };
+    const maps=selected.filter(p=>!indexed || current(p)).map(p=>this.impact(p,paths));
+    const prediction=predictImpact(maps,paths,p=>db.getCallerSources?.(p)??[]);
+    const pool:Candidate[]=[];
+    const put=(kind:Candidate["kind"],weight:number,reason:string,text:string,path?:string,line?:number)=>{
+      const doc=path&&indexed?current(path):undefined;
+      if(path&&(!known.has(path)||(indexed&&!doc)))return;
+      pool.push({kind,weight,reason,text,path,line,revision:doc?.revision.slice(0,12)});
+    };
+    // Validate the most important test candidates before high fan-out callers
+    // and transitive dependencies consume the bounded document-read allowance.
+    const outcomes=this.outcomes();
+    const coverage=this.coverage(selected);
+    for(const test of rankTests(maps,coverage,outcomes).slice(0,8))
+      put("test",83,test.via,"For "+test.sources.join(", ")+(test.reasons.length?" · "+test.reasons.join(", "):""),test.path);
+    const words=queryTerms(goal);
+    const matches=this.matchGoal(goal);
+    for(const [index,map] of maps.entries()) {
+      const doc=docs.get(map.path);
+      const {line,names:symbols}=sourceFocus(map.symbols,words,matches.filter(c=>c.path===map.path));
+      const learned=feedback?.failures.includes(map.path);
+      const lead=feedback?.pinned.includes(map.path)?"Pinned in this session":learned?"Referenced by a failed check":
+        feedback?.read.has(map.path)?"Already read in this session":feedback?.observed.includes(map.path)?"Recently investigated":
+        files[0]===map.path?"Leading task match":"Related implementation";
+      // Already-visible reads and new paths from untrusted diagnostic text do
+      // not need another copy of their contents in a repair/plan prompt.
+      const snippet=doc&&options.includeSource&&!learned&&!feedback?.read.has(map.path)?doc.text.split(/\r?\n/).slice(line-1,line+7).join("\n").slice(0,800):"";
+      put("source",100-index,lead,symbols||"Inspect implementation",map.path,line);
+      if(snippet)put("source",88-index,"Source excerpt",snippet,map.path,line);
+      for(const edge of map.outgoing.slice(0,5))put("dependency",57,"Indexed "+edge.via,"Used by "+map.path,edge.path);
+    }
+    if(options.links){
+      for (const row of options.links.routes){
+        if (!current(row.path)||!current(row.from))continue;
+        prediction.routes.push(row);
+        if(row.via==="consumer"&&!prediction.consumers.includes(row.path))prediction.consumers.push(row.path);
+        if(row.via==="contract"&&!prediction.contracts.includes(row.path))prediction.contracts.push(row.path);
+        put(row.via==="call"?(row.depth>1?"upstream":"caller"):"contract",row.depth===1?89:70,
+          row.label,row.label+" linked to "+row.from+". Verify this path.",row.path,row.line);
+      }
+      if(options.links.partial){
+        prediction.truncated=true;
+        prediction.risks.push("Partial call or service analysis. Check unresolved paths before changing a public interface.");
+      }
+      if(prediction.routes.some(r=>r.via!=="call"))
+        prediction.risks.push("Static service matches can cross runtime environments. Validate the endpoint with its client and handler.");
+    }
+    for(const edge of [...prediction.direct,...prediction.indirect]){
+      if(indexed&&!current(edge.from))continue;
+      put(edge.depth===1?"caller":"upstream",edge.depth===1?72:49,edge.via,
+        "→ "+edge.from+(edge.symbol?" · "+edge.symbol:""),edge.path);
+    }
+    for(const p of prediction.contracts) put("contract",80,"Connected contract path","Check API compatibility and consuming clients.",p);
+    for(const p of prediction.migrations) put("migration",84,"Schema or migration path","Review migration and rollback behavior.",p);
+    for(const p of prediction.constraints)put("constraint",75,"Project guidance","Check architecture constraints before editing.",p);
+    for(const row of coverage)if(!row.stale && row.missed.length)put("coverage",74,"Local LCOV","Uncovered lines "+row.missed.slice(0,12).join(", "),row.path);
+    const relevant=new Set([...selected,...prediction.contracts,...prediction.consumers,...prediction.constraints,...prediction.direct.map(e=>e.path)]);
+    for(const r of outcomes.filter(r=>relevant.has(r.file)).slice(0,5))
+      put("failure",76,"Previous check",r.check+" · "+r.fingerprint.slice(0,10)+(r.recovered?" repaired":" unresolved"),r.file);
+    for(const rule of this.approvedRules(selected,paths))put("convention",88,"Approved convention",rule);
+    for(const n of this.notes().filter(n=>relevant.has(n.path)&&n.control?.approved!==false).slice(0,12)){
+      const doc=current(n.path);
+      if(!doc||doc.revision!==n.revision)continue;
+      put("decision",n.control?.confidence==="observed"?71:92,n.control?.category??"Approved project note",n.text,n.path);
+    }
+    // Git dates survive worktree creation, unlike filesystem mtimes.
+    for (const file of relevant) {
+      const recency = this.ctx.recentFileScore?.(file);
+      if (recency>0) put("recent",44+Math.round(recency*12),"Git history at index time",
+        "Changed within the last 30 days. Check for overlapping edits.",file);
+    }
+    return {...compileEvidence(goal,pool,{...options,stale:stale.size}),prediction};
+  }
+
   brief(files: string[]) {
     const paths = this.paths();
     const maps = files
@@ -687,7 +888,7 @@ export class WorkspaceTools {
       .slice(0, 5)
       .map((p) => this.impact(p, paths));
     const notes = this.notes()
-      .filter((n) => files.includes(n.path))
+      .filter((n) => files.includes(n.path) && n.control?.approved !== false)
       .slice(0, 4)
       .flatMap((n) => {
         try {

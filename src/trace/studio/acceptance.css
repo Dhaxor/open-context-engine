@@ -1,0 +1,103 @@
+.criteria-editor,
+.criterion,
+.solution-pair,
+.solution-pair > div > section {
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
+  padding: var(--s3);
+  min-width: 0;
+}
+.criteria-editor > summary,
+.solution-pair summary,
+.criteria-run,
+.criterion > strong,
+.solution-pair > strong {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.criteria-editor > summary,
+.solution-pair summary {
+  cursor: pointer;
+  min-height: 40px;
+  font-weight: 500;
+}
+.criteria-editor > summary span,
+.criteria-run code,
+.solution-pair > p {
+  color: var(--prompt);
+}
+.criteria-editor > summary span {
+  margin-left: auto;
+}
+.criteria-editor > fieldset,
+.criterion,
+.solution-pair,
+.solution-pair > div > section {
+  display: grid;
+  gap: var(--s2);
+  overflow-wrap: anywhere;
+}
+.criteria-editor > fieldset {
+  border: 0;
+  padding: var(--s2) 0 0;
+  min-width: 0;
+}
+.criterion,
+.solution-pair > div > section {
+  background: var(--void);
+}
+.criterion > div,
+.solution-pair > div {
+  display: grid;
+  gap: var(--s2);
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.criteria-proof .criterion > .changed-check {
+  color: var(--warn);
+  font-weight: 500;
+}
+.criterion[data-done="true"] svg {
+  color: var(--ok);
+}
+.solution-pair {
+  margin: var(--s3) var(--s4);
+  background: var(--panel);
+  padding: var(--s4);
+  font-size: var(--type-body);
+}
+.solution-pair > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+.solution-pair > div > section {
+  align-content: start;
+}
+.solution-pair > div > section[data-pick="true"] {
+  border-color: var(--prompt);
+}
+.solution-pair code {
+  display: block;
+  font: var(--type-small) var(--type-mono);
+  white-space: pre-wrap;
+}
+.solution-pair .btn {
+  min-height: 40px;
+}
+.solution-pair p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+@media (max-width: 660px) {
+  .solution-pair {
+    margin: var(--s2);
+    padding: var(--s3);
+  }
+  .solution-pair > div {
+    grid-template-columns: 1fr;
+  }
+  .criteria-run {
+    flex-wrap: wrap;
+  }
+}
