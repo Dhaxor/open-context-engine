@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What is an agentic workflow? Code retrieval for AI agents</title>
-<meta name="description" content="An agentic workflow is an LLM that plans, calls tools and loops until done. How code retrieval grounds coding agents, and how to give one your repo.">
+<title>What Is an Agentic Workflow? A Step-by-Step Example</title>
+<meta name="description" content="Follow an AI agent’s plan, tool calls and test results in a coding example. Try three fixes for a shipping bug and see when the agent should stop for review.">
 <link rel="canonical" href="https://opencontextengine.com/agentic-workflow">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="What is an agentic workflow? Code retrieval for AI agents">
-<meta property="og:description" content="An agentic workflow is an LLM that plans, calls tools and loops until done. How code retrieval grounds coding agents, and how to give one your repo.">
+<meta property="og:title" content="What Is an Agentic Workflow? A Step-by-Step Example">
+<meta property="og:description" content="Follow an AI agent’s plan, tool calls and test results in a coding example. Try three fixes for a shipping bug and see when the agent should stop for review.">
 <meta property="og:url" content="https://opencontextengine.com/agentic-workflow">
 <meta property="og:image" content="https://opencontextengine.com/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="What is an agentic workflow? Code retrieval for AI agents">
-<meta name="twitter:description" content="An agentic workflow is an LLM that plans, calls tools and loops until done. How code retrieval grounds coding agents, and how to give one your repo.">
+<meta name="twitter:title" content="What Is an Agentic Workflow? A Step-by-Step Example">
+<meta name="twitter:description" content="Follow an AI agent’s plan, tool calls and test results in a coding example. Try three fixes for a shipping bug and see when the agent should stop for review.">
 <meta name="twitter:image" content="https://opencontextengine.com/og-image.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -26,12 +26,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/oce.css?v=0.13.0">
+<link rel="stylesheet" href="/guide-examples.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "Article",
-  "headline": "What Is an Agentic Workflow? Code Retrieval for AI Agents",
-  "description": "How agentic workflows work, why code retrieval is the bottleneck, and how to ground coding agents in your real codebase.",
+  "headline": "What is an agentic workflow?",
+  "description": "Follow an AI agent’s plan, tool calls and test results in a coding example. Try three fixes for a shipping bug and see when the agent should stop for review.",
   "author": {
     "@type": "Organization",
     "@id": "https://opencontextengine.com/#org",
@@ -57,7 +58,7 @@
     }
   ],
   "datePublished": "2026-11-02",
-  "dateModified": "2026-12-27",
+  "dateModified": "2026-12-29",
   "image": "https://opencontextengine.com/og-image.png"
 }
 </script>
@@ -68,42 +69,34 @@
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "What is an agentic workflow?",
+      "name": "What is an agentic workflow in AI?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "An agentic workflow is software where a large language model doesn't just answer once — it plans, calls tools (search, file reads, shell commands, code edits), observes the results, and loops until a goal is met. Coding agents like Claude Code, Cursor, and Open Context Engine's Trace are agentic workflows: they retrieve code, edit files, run tests, and react to what they see."
+        "text": "It is a sequence of actions guided by an AI model. The model uses tools, checks the results and chooses the next action within limits set for the task."
       }
     },
     {
       "@type": "Question",
-      "name": "Why is code retrieval the bottleneck in agentic workflows?",
+      "name": "What is the difference between a workflow and an agent?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "An agent can only act on what fits in its context window. A real codebase is far larger than that window, so the agent's plan is only as good as the code its retrieval puts in front of it. Weak retrieval means hallucinated APIs, edits to the wrong file, and fixes that break callers. Hybrid retrieval — dense vectors fused with keyword search over an AST-aware index — is what makes the grounding precise."
+        "text": "A fixed workflow follows steps chosen in advance. An agent can choose its next step after observing a result. A single application can use both."
       }
     },
     {
       "@type": "Question",
-      "name": "How do I give a coding agent my whole codebase?",
+      "name": "Does an agentic workflow require MCP?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Run an MCP server that exposes retrieval over the indexed codebase. With Open Context Engine: npm install -g @dhaxor/open-context, then oce mcp install claude-code. Claude Code, Cursor, and any MCP client then get search, symbol-definition, symbol-references, and file tools grounded in your real code — locally, with no code leaving the machine."
+        "text": "No. The Model Context Protocol is one way to make tools available to an agent. The same workflow could call a search function or a test runner directly."
       }
     },
     {
       "@type": "Question",
-      "name": "Do agentic workflows work offline?",
+      "name": "Can I run the example offline?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, if the stack is local-first. Open Context Engine searches by keyword out of the box, adds an in-process MiniLM embedding model with one optional npm package (no API key), and stores everything in local SQLite, so indexing and semantic search run fully offline. Remote embedding providers like Voyage are an optional upgrade for higher retrieval quality."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "What is the Model Context Protocol (MCP)?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "MCP is an open protocol that lets LLM applications call external tools and data sources through a standard interface. An MCP server exposes tools like code search or file reading; agents like Claude Code and Cursor connect to it as clients. Open Context Engine ships an MCP server (stdio or HTTP) that exposes retrieval and symbol tools over your indexed codebase."
+        "text": "The packing tests run locally with Node.js. After installation, the CLI can use keyword search offline. An assistant connected to a cloud model may send retrieved snippets to that provider."
       }
     }
   ]
@@ -171,72 +164,128 @@
   <section class="hero wrap" style="padding-bottom: 0;">
     <div class="chunk">guides/agentic-workflow <span class="score">1.00</span></div>
     <h1 style="font-size: var(--t-h1);">What is an agentic workflow?</h1>
-    <p class="sub">How LLM agents plan, act, and loop — why code retrieval is the bottleneck that decides whether they help or hallucinate — and how to ground any coding agent in your real codebase, locally.</p>
-    <p class="updated">Updated <time datetime="2026-12-27">27 Dec 2026</time></p>
+    <p class="sub">An agentic workflow breaks a goal into steps. An AI model chooses a tool, checks the result and decides what to do next. A clear stopping rule tells it when to finish or ask for help.</p>
+    <p class="updated">Updated <time datetime="2026-12-29">29 Dec 2026</time></p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="#example">Try the example</a>
+      <a class="btn btn-ghost" href="#evidence">See the tool results</a>
+    </div>
   </section>
 
   <section class="doc">
-    <h2>What is an agentic workflow?</h2>
-    <p>An <strong>agentic workflow</strong> uses an AI model and tools to complete a task across multiple steps. A workflow can follow predefined steps, while an autonomous agent can choose its next action from the results of previous actions. Both need a way to verify results and stop.</p>
-    <p>For example, a support workflow can classify a ticket, retrieve the relevant policy and draft a reply for review. An agent handling an unusual ticket might choose which records to inspect and ask a person for approval before making changes.</p>
-    <h2>Workflow or autonomous agent?</h2>
-    <ul>
-      <li><strong>Predefined workflow:</strong> the application controls the sequence. Use it for repeatable tasks with clear steps and predictable checks.</li>
-      <li><strong>Autonomous agent:</strong> the model selects tools and next steps based on feedback. Use it when the path varies and the task has a measurable stopping condition.</li>
-    </ul>
-    <p>For a practical comparison of these patterns, see <a href="https://www.anthropic.com/research/building-effective-agents">Anthropic's guide to building effective agents</a>.</p>
-    <p>Coding agents like <strong>Claude Code</strong>, <strong>Cursor</strong>, and Open Context Engine's <strong>Trace</strong> workspace are agentic workflows. A typical loop for "fix the failing test": retrieve the failing test and the code under it, read the implementation, form a hypothesis, edit the file, run the test, read the new failure, edit again. Every step feeds the next — which is why the quality of each step's <em>inputs</em> compounds.</p>
-
-    <h2>Example: fix a failing test</h2>
-    <p>Suppose a test reports that an expired session is still accepted. A coding agent can use the following loop. The file names and results depend on your repository.</p>
+    <h2>How an agentic workflow works</h2>
+    <p>Take a bookstore that charges postage by the box. A customer orders six books, just enough to fill one box. The checkout charges for two. A developer asks an agent to find the cause, try a small fix and bring back test results for review.</p>
     <ol>
-      <li>Read the failure output. Use <code>codebase-retrieval</code> with a question such as “Where is session expiry validated?” to find relevant source paths and lines.</li>
-      <li>Read the matching file with <code>read-file</code>. If the function name is known, use <code>find-symbol-references</code> to inspect callers before proposing a change.</li>
-      <li>Apply a focused change with the coding agent's editing tools, then run the failing test again. If it still fails, inspect the new output and revise within a set iteration limit.</li>
-      <li>Report the diff and test results for review. Stop and ask for help when the failure remains unexplained or the iteration limit is reached.</li>
+      <li><strong>Define success.</strong> Each box holds six books. A partial box counts as one. An empty order needs no boxes.</li>
+      <li><strong>Choose a tool.</strong> Search the project for the packing rule. If a search returns only checkout code, follow the function it calls.</li>
+      <li><strong>Read the evidence.</strong> Check which function calculates boxes, who calls it and which inputs already work.</li>
+      <li><strong>Try a change.</strong> Test the proposed calculation on exact multiples of six and on orders with a remainder.</li>
+      <li><strong>Decide when to stop.</strong> Return the change for review when every test passes. If two attempts fail, report the remaining failures and ask for help.</li>
     </ol>
-    <p>The retrieval tools supply evidence. The coding agent controls editing and test execution. See the <a href="/mcp-server">code search MCP server guide</a> for tool arguments and setup.</p>
-    <h2>Why code retrieval matters</h2>
-    <p>An agent can only act on what fits in its context window, and a real codebase is orders of magnitude larger than that window. So every agentic workflow over code is secretly a <strong>retrieval</strong> problem: what the agent's search puts in front of it determines the plan it forms. Weak retrieval produces the classic failure modes — hallucinated APIs, edits to the wrong file, "fixes" that break callers the agent never saw.</p>
-    <p>Naive approaches don't hold up. Pasting whole files burns the context budget on code that doesn't matter. Plain vector search misses exact identifiers ("find <code>AbortWithStatusJSON</code>" is a lexical query, not a semantic one). Plain keyword search misses paraphrases ("how does auth middleware work" never names the function). <strong>Hybrid retrieval</strong> — dense vectors fused with BM25 keyword scoring over an AST-aware index — is what makes the grounding precise enough to trust, and it's measurable: recall@k, MRR, and nDCG against committed gold sets, not vibes. The full recipe is in the <a href="/code-rag">code RAG guide</a>, and the retrieval mechanics are unpacked in <a href="/semantic-code-search">semantic code search</a>.</p>
 
-    <h2>MCP: the standard that connects agents to your code</h2>
-    <p>The <strong>Model Context Protocol (MCP)</strong> is the open standard that lets LLM applications call tools — search, file reads, symbol lookups — through one interface. An MCP server exposes the tools; agents like Claude Code and Cursor connect as clients. That turns "give the agent my whole codebase" from a prompt-hacking exercise into an integration — the <a href="/mcp-server">MCP server guide</a> walks through Claude Code and Cursor setup in detail:</p>
-    <pre>npm install -g @dhaxor/open-context
-oce mcp install claude-code        # Claude Code, stdio
-oce mcp install cursor             # Cursor, stdio</pre>
-    <p>Once connected, the agent gets <code>codebase-retrieval</code> (hybrid search), <code>repo-map</code> (the codebase's structure in a few thousand tokens), <code>find-symbol-definition</code> / <code>find-symbol-references</code> (compiler-grade with a language server, AST-grade without), and <code>read-file</code> — all served from a local index that updates as files change.</p>
+    <h2 id="example">Try the packing example</h2>
+    <p>The current code rounds down, then always adds one box. That happens to work for seven books. What happens if you remove the extra box?</p>
+    <!-- example:start -->
+  <div class="guide-example" data-packing>
+    <fieldset hidden>
+      <legend>Choose a calculation to run all six tests</legend>
+      <div class="example-choices">
+        <label><input type="radio" name="formula" value="original" checked>Always add a box</label>
+        <label><input type="radio" name="formula" value="floor">Drop the extra box</label>
+        <label><input type="radio" name="formula" value="ceil">Round up</label>
+      </div>
+    </fieldset>
+    <pre tabindex="0" aria-label="Calculation under test"><code data-formula>return Math.floor(count / 6) + 1;</code></pre>
+    <div class="example-table">
+      <table>
+        <caption>Shipping boxes for each order</caption>
+        <thead><tr><th scope="col">Books</th><th scope="col">Expected</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+        <tr><th scope="row">0</th><td>0</td><td data-actual>1</td><td data-result="fail">Fail</td></tr>
+        <tr><th scope="row">1</th><td>1</td><td data-actual>1</td><td data-result="pass">Pass</td></tr>
+        <tr><th scope="row">6</th><td>1</td><td data-actual>2</td><td data-result="fail">Fail</td></tr>
+        <tr><th scope="row">7</th><td>2</td><td data-actual>2</td><td data-result="pass">Pass</td></tr>
+        <tr><th scope="row">12</th><td>2</td><td data-actual>3</td><td data-result="fail">Fail</td></tr>
+        <tr><th scope="row">13</th><td>3</td><td data-actual>3</td><td data-result="pass">Pass</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div role="status" aria-atomic="true" class="example-verdict">
+      <strong data-total>3 of 6 passed</strong>
+      <p data-review>An empty order gets a box. Six and twelve books each get one box too many.</p>
+    </div>
+  </div>
+  <!-- example:end -->
+    <p>The fix is <code>Math.ceil(count / 6)</code> for nonnegative whole numbers. Six books take one box and seven take two. The tests also cover a second full box, a partial third box and an empty order. All six pass with rounding up.</p>
+    <p>These are real calculations running in your browser. The example uses fixed choices so you can repeat each outcome. It makes no calls to an AI model.</p>
 
-    <h2>Grounding beats guessing</h2>
-    <p>The difference between an agent that helps and one that hallucinates is rarely the model — it's whether the model saw the real code. Three properties make grounding trustworthy:</p>
+    <h2 id="evidence">What the search tools returned</h2>
+    <p>We ran <a href="/mcp-server#example">Open Context Engine’s MCP server</a> against a four-file sample with keyword search. Version 0.13.0 reported four indexed files and six chunks. The tool results below explain why the fix belongs in the packing function.</p>
+    <ol>
+      <li><code>codebase-retrieval</code> received “How many shipping boxes do we need for books?” Its first result was <code>packing.mjs</code>.</li>
+      <li><code>read-file</code> returned the function on lines 2–4. The unconditional <code>+ 1</code> explained why a full box was charged twice.</li>
+      <li><code>find-symbol-references</code> found <code>postageCents</code> in <code>delivery.mjs</code>. It multiplies the box count by 200. Fixing the box count also fixes the postage for the six-book order, from 400 cents to 200.</li>
+    </ol>
+    <p>The model could propose removing <code>+ 1</code>. The six-book test would then pass, but the seven-book test would fail. That failure supplies a reason to try rounding up. This feedback is what guides the next action.</p>
+    <details class="worked-example" id="reproduce">
+      <summary>Run the same example in an empty project folder</summary>
+      <p>Use Node.js 22.12 or later. Save the four files below in one folder. The first version deliberately fails three tests.</p>
+      <h3>packing.mjs</h3>
+      <pre tabindex="0"><code>// Each shipping box holds six books.
+export function boxesForBooks(count) {
+  return Math.floor(count / 6) + 1;
+}</code></pre>
+      <h3>delivery.mjs</h3>
+      <pre tabindex="0"><code>// Postage quotes for orders dispatched to readers.
+import { boxesForBooks } from "./packing.mjs";
+
+export function postageCents(bookCount) {
+  return 200 * boxesForBooks(bookCount);
+}</code></pre>
+      <h3>catalog.mjs</h3>
+      <pre tabindex="0"><code>export function inStock(book) {
+  return book.availableCopies &gt; 0;
+}</code></pre>
+      <h3>packing.test.mjs</h3>
+      <pre tabindex="0"><code>import { test } from "node:test";
+import { strictEqual } from "node:assert";
+import { boxesForBooks } from "./packing.mjs";
+
+for (const [books, boxes] of [[0, 0], [1, 1], [6, 1], [7, 2], [12, 2], [13, 3]]) {
+  test(books + " books", () =&gt; strictEqual(boxesForBooks(books), boxes));
+}</code></pre>
+      <h3>Find the function and run the tests</h3>
+      <p>With the <a href="/docs">Open Context Engine CLI</a> installed, run these commands from that folder.</p>
+      <pre tabindex="0"><code>oce index --provider none
+oce search "How many shipping boxes do we need for books?" --provider none --json
+node --test packing.test.mjs</code></pre>
+      <p>The CLI search returns the function at lines 2–4. To reproduce the tool calls, connect your <a href="/mcp-server#configuration">MCP client</a> to the same folder. Request the three tools above in order. Exact ranking may vary across versions and providers.</p>
+      <p>Change line 3 of <code>packing.mjs</code> to <code>return Math.ceil(count / 6);</code>, then rerun <code>node --test packing.test.mjs</code>. Expect six passes. Review the changed line and its caller before merging.</p>
+    </details>
+
+    <h2>When is a fixed workflow enough?</h2>
+    <p>A fixed workflow is a good fit when each step is known. Once the packing rule is clear, a small function and six automated checks can handle every order. Running a model at checkout would add delay and uncertainty.</p>
+    <p>An agent helps when the route to an answer changes with the evidence. A checkout bug could come from the order quantity, the packing rule or the rate table. The agent chooses what to inspect after each result. <a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic’s guide to building effective agents</a> explains the difference between predefined workflows and agents that choose their own steps.</p>
+    <p>The same distinction applies to a support inbox. A fixed flow can assign a routine delivery question to a queue. For a missing order, an agent might inspect the delivery record, ask for a missing tracking number or draft a reply. A person can review any proposed refund.</p>
+
+    <h2>How to evaluate an agentic workflow</h2>
     <ul>
-      <li><strong>Measured retrieval.</strong> Ranking quality should be scored against gold sets in CI — recall, MRR, nDCG — the way tests are. <a href="/benchmarks">OCE publishes its numbers</a> and ships the harness to score your own repo.</li>
-      <li><strong>Visible context.</strong> You should be able to see <em>what the agent knew</em> — which chunks were retrieved, what was pinned or evicted — not just what it did. That's OCE's evidence rail; the discipline behind it is <a href="/context-engineering">context engineering</a>.</li>
-      <li><strong>Local by default.</strong> Indexing your codebase with a cloud service means sending your source somewhere. Local-first embedding (in-process MiniLM) and local SQLite keep the loop on your machine; remote providers are an upgrade, not a requirement.</li>
+      <li><strong>Task success.</strong> Run the same tests against the original and proposed change. Include cases that passed before.</li>
+      <li><strong>Evidence.</strong> Ask for file paths and line ranges that a reviewer can inspect. Check whether the first few results contain the function you need.</li>
+      <li><strong>Cost and scope.</strong> Count tool calls, review the changed files and set a limit on retries. Stop before taking an action outside the task.</li>
     </ul>
-
-    <h2>An agentic workflow you can run today</h2>
-    <p>OCE is both a retrieval engine <em>for</em> your existing agent and a coding agent <em>of</em> its own:</p>
-    <pre># ground Claude Code / Cursor in your codebase (MCP)
-npm install -g @dhaxor/open-context
-oce index && oce mcp install claude-code
-
-# or use the built-in agent with the evidence rail
-oce trace</pre>
-    <p>The core is MIT and runs fully offline. <a href="/docs">The docs</a> walk through Claude Code, Cursor, search modes, and team index sync; <a href="/benchmarks">the benchmarks</a> show what the retrieval actually scores.</p>
+    <p>For larger projects, compare <a href="/semantic-code-search">keyword and semantic search</a>, read how <a href="/code-rag">code retrieval works</a> and check the <a href="/benchmarks">published retrieval benchmarks</a>. A search score tells you how well the system located evidence. The tests tell you whether the change works.</p>
 
     <h2 id="faq">Frequently asked questions</h2>
     <div class="faq">
-      <h3>What is an agentic workflow?</h3>
-      <p>Software where an LLM plans, calls tools, observes results, and loops until a goal is met — instead of answering once. Coding agents apply the loop to code: retrieve, edit, test, fix.</p>
-      <h3>Why is code retrieval the bottleneck?</h3>
-      <p>The agent's context window is smaller than your codebase. Retrieval decides what the model sees, and the model's plan is only as good as what it sees. Hybrid (semantic + keyword) retrieval over an AST-aware index is the reliable way to fill that window.</p>
-      <h3>How do I give Claude Code or Cursor my codebase?</h3>
-      <p>Run an MCP server over an indexed codebase. With OCE: <code>npm install -g @dhaxor/open-context</code>, then <code>oce mcp install claude-code</code>. Full steps are in the <a href="/docs">docs</a>.</p>
-      <h3>Does it work offline / can my code stay local?</h3>
-      <p>Yes. Local embeddings run in-process with no API key, the index is local SQLite, and a keyword-only mode kicks in if vector search is unavailable. Nothing is sent anywhere unless you opt into a remote provider.</p>
-      <h3>What is MCP?</h3>
-      <p>The Model Context Protocol — an open standard for connecting LLM applications to external tools and data. OCE ships an MCP server exposing retrieval and symbol tools over your indexed code.</p>
+      <h3>What is an agentic workflow in AI?</h3>
+      <p>It is a sequence of actions guided by an AI model. The model uses tools, checks the results and chooses the next action within limits set for the task.</p>
+      <h3>What is the difference between a workflow and an agent?</h3>
+      <p>A fixed workflow follows steps chosen in advance. An agent can choose its next step after observing a result. A single application can use both.</p>
+      <h3>Does an agentic workflow require MCP?</h3>
+      <p>No. The Model Context Protocol is one way to make tools available to an agent. The same workflow could call a search function or a test runner directly.</p>
+      <h3>Can I run the example offline?</h3>
+      <p>The packing tests run locally with Node.js. After installation, the CLI can use keyword search offline. An assistant connected to a cloud model may send retrieved snippets to that provider.</p>
     </div>
   </section>
 </main>
@@ -290,5 +339,6 @@ oce trace</pre>
 </footer>
 
 <script src="/site.js" defer></script>
+<script type="module" src="/guide-tools.mjs"></script>
 </body>
 </html>

@@ -81,10 +81,10 @@
     <div class="hero-grid">
       <div>
         <h1>Open Context Engine for AI coding agents.<br><span class="dim">Local code search over MCP.</span></h1>
-        <p class="sub">Open Context Engine indexes your repo on your machine — AST-aware chunks, hybrid semantic + keyword search, a code graph — and serves it to Claude Code, Cursor, VS Code, Windsurf and Claude Desktop over MCP, and to its own agent. MIT core, works with free models, and nothing leaves the machine.</p>
+        <p class="sub">Search a repository by asking a question. Open Context Engine builds a local index and gives your coding assistant the files, symbols and lines behind an answer.</p>
         <div class="hero-ctas">
           <button class="btn btn-primary" data-copy="npm install -g @dhaxor/open-context">Copy install command</button>
-          <a class="btn btn-ghost" href="/docs">Read the docs</a>
+          <a class="btn btn-ghost" href="/agentic-workflow#example">Try a worked example</a>
         </div>
         <nav class="clients" aria-label="Set up a client">
           <a href="/claude-code">Claude Code</a>
@@ -92,52 +92,53 @@
           <a href="/vscode">VS Code</a>
           <a href="/windsurf">Windsurf</a>
           <a href="/claude-desktop">Claude Desktop</a>
+          <a href="/mcp-server#configuration">MCP config generator</a>
         </nav>
         <div class="hero-stats num" aria-label="Measured retrieval quality">
           <span class="stat"><span class="k">recall@10, Flask</span><span class="v">1.000</span></span>
           <span class="stat"><span class="k">recall@10, gin</span><span class="v">0.962</span></span>
           <span class="stat"><span class="k">mean latency, Flask</span><span class="v">14<em>ms</em></span></span>
           <span class="stat"><span class="k">languages</span><span class="v">13</span></span>
-          <span class="stat"><span class="k">tests</span><span class="v">1,893</span></span>
+          <a class="stat" href="/benchmarks"><span class="k">method and results</span><span class="v">Benchmarks ↗</span></a>
         </div>
       </div>
-      <div class="term reveal" role="img" aria-label="An oce agent session answering a codebase question with retrieved files">
-        <div class="term-bar"><span>~/acme/monorepo — oce</span><span class="hint">⌃C interrupts · /help</span></div>
-        <div class="term-body"><pre><span class="t-faint">Open Context · code-native agent</span>
-<span class="t-faint">index      12,481 chunks · hybrid</span>
-<span class="t-faint">approvals  suggest</span>
+      <figure class="term order-session">
+        <figcaption class="term-bar"><span>book-orders</span><span>Open Context 0.13.0</span></figcaption>
+        <div class="term-body"><pre><span class="t-p">›</span> <span class="t-in">How many shipping boxes do we
+  need for books?</span>
 
-<span class="t-p">›</span> <span class="t-in">where do we validate webhook signatures?</span>
-  <span class="t-ok">✓</span> <span class="t-in">codebase-retrieval</span> <span class="t-dim">webhook signature validation · 0.3s</span>
-  <span class="t-ok">✓</span> <span class="t-in">read-file</span> <span class="t-dim">billing/src/verify.ts:41-63 · 0.1s</span>
+<span class="t-ok">✓</span> index-status
+  4 files · 6 chunks · keyword search
 
-Signatures are verified in <span class="t-p">verifySignature()</span> —
-HMAC-SHA256 over <span class="t-dim">id.timestamp.payload</span> with a
-constant-time compare. Called from the webhook
-route before any parsing:
+<span class="t-ok">✓</span> codebase-retrieval
+  packing.mjs · lines 1–4
 
-<span class="t-dim">╭── ts billing/src/verify.ts</span>
-<span class="t-dim">│</span> <span class="t-in">export function verifySignature(sig, raw) {</span>
-<span class="t-dim">│</span>   <span class="t-in">const mac = hmac(secret, raw);</span>
-<span class="t-dim">│</span>   <span class="t-in">return timingSafeEqual(mac, sig);</span>
-<span class="t-dim">╰──</span>
+<span class="t-ok">✓</span> read-file
+  <span class="t-p">export function</span> boxesForBooks(count) {
+    <span class="t-p">return</span> Math.floor(count / 6) + 1;
+  }
 
-<span class="t-faint">1 step · 2 tools · 4,120→96 tok · 3.8s</span>
-<span class="t-p">›</span> <span class="t-caret">▍</span></pre></div>
-      </div>
+<span class="t-ok">✓</span> find-symbol-references
+  delivery.mjs · line 5
+  <span class="t-p">return</span> 200 * boxesForBooks(bookCount);</pre></div>
+        <div class="example-answer">
+          <strong>Six books fit in one box.</strong>
+          The current rule charges for two. <a href="/agentic-workflow#example">Test three fixes</a>
+        </div>
+      </figure>
     </div>
   </section>
 
   <section class="section" id="what-is-a-context-engine">
     <div class="wrap">
-      <h2 class="reveal">What is a context engine?</h2>
-      <p class="lede reveal">A context engine retrieves relevant information for an AI model's context window. Open Context Engine indexes a repository locally and returns matching source snippets, file paths and line numbers to coding agents through the Model Context Protocol (MCP).</p>
+      <h2>What is a context engine?</h2>
+      <p class="lede">A context engine selects the information an AI model needs for a task. In a code project, that might be a function, the tests for it and the other files that call it. Open Context Engine returns these matches with paths and line numbers through the Model Context Protocol (MCP).</p>
       <div class="duo">
         <div class="card reveal">
           <h3>How code retrieval works</h3>
           <p>Index the repository, search for a task in natural language, then inspect the matching files and related symbols. Open Context Engine combines keyword and vector search with code relationships.</p>
-          <div class="mono-block"><pre>oce index
-oce search "how does the auth middleware work?"</pre></div>
+          <div class="mono-block"><pre>oce index --provider none
+oce search "shipping boxes for books"</pre></div>
         </div>
         <div class="card reveal">
           <h3>Connect a coding agent</h3>
@@ -145,14 +146,13 @@ oce search "how does the auth middleware work?"</pre></div>
         </div>
       </div>
       <div class="card" style="margin-top: 18px;">
-        <h3>Example: retrieve code context through MCP</h3>
+        <h3>Find the packing rule with MCP</h3>
         <p>After connecting the server, ask your agent where a behavior is implemented. It can call <code>codebase-retrieval</code> with these arguments.</p>
-        <div class="mono-block"><pre>Tool: codebase-retrieval
-{
-  "information_request": "Where are webhook signatures validated?",
-  "max_output_length": 4000
+        <div class="mono-block"><pre>{
+  "information_request": "How many shipping boxes do we need for books?",
+  "max_output_length": 2000
 }</pre></div>
-        <p>The tool returns matching source snippets with paths and line numbers. For an exact function name, use <code>find-symbol-definition</code>. Follow the <a href="/mcp-server">MCP server guide</a> for setup and verification.</p>
+        <p>With the <a href="/agentic-workflow#reproduce">sample project</a>, the first result was <code>packing.mjs</code>. Search results include the path, matching lines and relevant text. Use <code>find-symbol-definition</code> when you already know the function name.</p>
       </div>
     </div>
   </section>
@@ -160,14 +160,14 @@ oce search "how does the auth middleware work?"</pre></div>
   <section class="section" id="retrieval">
     <div class="wrap">
       <div class="chunk reveal">src/core/retriever.ts:1-180 <span class="score">0.98</span></div>
-      <h2 class="reveal">Retrieval that ranks like it means it</h2>
-      <p class="lede reveal">One query fans out across dense vectors and BM25, fuses with reciprocal-rank fusion, reranks, then expands along the code graph — so callers and callees ride along with every hit.</p>
+      <h2>How a search finds the right code</h2>
+      <p class="lede">A search for “boxes” can match a packing rule and miss a function named <code>postageCents</code>. Following references connects the two. <a href="/mcp-server#example">See the files and lines from the bookstore example</a>.</p>
       <div class="results">
         <div class="result reveal"><span class="rank num">01</span><h3>Hybrid search</h3><p>Vector similarity and porter-stemmed keyword search run together and fuse — semantically relevant and lexically precise, in one ranking.</p><span class="score num">1.000 Flask</span></div>
         <div class="result reveal"><span class="rank num">02</span><h3>AST-aware chunking</h3><p>Tree-sitter splits code along real boundaries — functions, classes, methods — across TypeScript, Python, Go, Rust, Java, C#, C, C++, Ruby, PHP, Kotlin, and Swift.</p><span class="score num">13 langs</span></div>
         <div class="result reveal"><span class="rank num">03</span><h3>Code graph expansion</h3><p>Import, call, and inheritance edges are extracted at index time. Top results pull in their callers and definitions automatically, in TypeScript, JavaScript and Python.</p><span class="score num">3 edge kinds</span></div>
         <div class="result reveal"><span class="rank num">04</span><h3>Streaming stages</h3><p>Keyword hits stream back before the query embedding round-trip even starts. UIs paint first results in milliseconds and refine as stages land.</p><span class="score num">keyword first</span></div>
-        <div class="result reveal"><span class="rank num">05</span><h3>Measured, not guessed</h3><p>A committed gold set scores every ranking change: recall, MRR, nDCG, context-recall — with before/after deltas in CI. Run <code>oce eval</code> on your own repo.</p><span class="score num">44 cases</span></div>
+        <div class="result reveal"><span class="rank num">05</span><h3>Retrieval benchmarks</h3><p>A committed gold set scores every ranking change: recall, MRR, nDCG, context-recall — with before/after deltas in CI. Run <code>oce eval</code> on your own repo.</p><span class="score num">44 cases</span></div>
       </div>
     </div>
   </section>
@@ -212,8 +212,8 @@ oce search "how does the auth middleware work?"</pre></div>
   <section class="section" id="local">
     <div class="wrap">
       <div class="chunk reveal">docs/local-first.md:1-38 <span class="score">0.97</span></div>
-      <h2 class="reveal">Fully local, provably</h2>
-      <p class="lede reveal">Air-gapped is a supported mode, not a degraded one. Every stage of the stack has an in-process or self-hosted option — no API key anywhere in the loop.</p>
+      <h2>Which steps can run locally?</h2>
+      <p class="lede">The search index lives on your machine. For an offline workflow, install your models in advance and choose local providers for every step, including the assistant. With a hosted model, retrieved code may leave your machine. <a href="/mcp-server#privacy">Check what each part can access</a>.</p>
       <div class="duo">
         <div class="card reveal" style="grid-column: 1 / -1;">
           <table class="matrix">
@@ -280,14 +280,14 @@ Reconciled: <span class="t-ok">3 files re-embedded</span>,
   <section class="section" id="connect">
     <div class="wrap">
       <div class="chunk reveal">src/mcp/server.ts:1-149 <span class="score">0.93</span></div>
-      <h2 class="reveal">Speaks MCP natively</h2>
-      <p class="lede reveal">Retrieval, symbol, repo-map and memory tools for any MCP client, over stdio — or one shared Streamable-HTTP endpoint with bearer auth for a whole team. One command writes your client's config. Prefer an editor? The VS Code extension runs the same engine with an agent you can follow.</p>
+      <h2>Connect your editor or desktop app</h2>
+      <p class="lede">Preview the <a href="/mcp-server#configuration">MCP settings for your client</a> or install the VS Code extension for a sidebar agent that uses the same local index.</p>
       <div class="duo">
         <div class="card reveal">
-          <h3>One command per client</h3>
+          <h3>Set up Claude Code</h3>
           <div class="mono-block"><pre><span class="t-dim">$</span> <span class="t-in">oce mcp install claude-code</span>
 <span class="t-ok">Added "open-context" in .mcp.json</span>
-<span class="t-dim">also: cursor · vscode · windsurf · claude-desktop</span></pre></div>
+<span class="t-dim">Run from your repository root.</span></pre></div>
           <p style="margin-top: 12px;">Setup guides: <a href="/claude-code">Claude Code</a> · <a href="/cursor">Cursor</a> · <a href="/vscode#copilot">Copilot</a> · <a href="/windsurf">Windsurf</a> · <a href="/claude-desktop">Claude Desktop</a></p>
         </div>
         <div class="card reveal">
@@ -315,15 +315,33 @@ bearer auth · /health · watching</span></pre></div>
       </div>
     </div>
   </section>
-  <section class="wrap reveal" id="faq" style="padding-top: 24px;">
-    <h2 class="reveal" style="font-size: var(--t-h2, 28px);">Context engine FAQ</h2>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 18px;">
-      <div class="result reveal"><h3>What is an agentic workflow?</h3><p>Software where an LLM plans, calls tools, observes results, and loops until a goal is met — instead of answering once. <a href="/agentic-workflow">Read the full guide</a>. For connecting agents to your code over MCP, see <a href="/mcp-server">the MCP server guide</a>.</p></div>
-      <div class="result reveal"><h3>Why is code retrieval the bottleneck?</h3><p>The agent's context window is smaller than your codebase. Hybrid retrieval over an AST-aware index decides what the model actually sees — and acts on.</p></div>
-      <div class="result reveal"><h3>How do I ground Claude Code or Cursor?</h3><p>Install, then one command: <code>oce mcp install claude-code</code> (or <code>cursor</code>, <code>vscode</code>, <code>windsurf</code>, <code>claude-desktop</code>). Step by step for <a href="/claude-code">Claude Code</a> and <a href="/cursor">Cursor</a>.</p></div>
-      <div class="result reveal"><h3>Does it work offline?</h3><p>Yes. Keyword search works at once, one optional npm package adds in-process MiniLM embeddings, and the index is local SQLite. Nothing is sent anywhere.</p></div>
-      <div class="result reveal"><h3>Is it an alternative to Augment's context engine?</h3><p>For giving agents codebase context over MCP, yes — MIT-licensed and indexed on your machine. <a href="/augment-alternative">What differs</a>, and how it compares with <a href="/comparison">Cursor, Copilot and other MCP servers</a>.</p></div>
-      <div class="result reveal"><h3>Can agents remember things across sessions?</h3><p>Yes — durable, local memory over MCP that you can read and correct. See <a href="/agent-memory">agent memory</a>.</p></div>
+  <section class="wrap" id="faq">
+    <h2>Context engine FAQ</h2>
+    <div class="home-questions">
+      <div>
+        <h3>How does a context engine find code?</h3>
+        <p>It indexes source files in small sections, such as functions. Keyword search finds exact names. With embeddings enabled, semantic search can match a description to related code. <a href="/semantic-code-search">Compare the two approaches</a>.</p>
+      </div>
+      <div>
+        <h3>How do I connect my coding assistant?</h3>
+        <p>Install the CLI and choose the app you use. You can <a href="/mcp-server#configuration">preview the configuration</a> first, then verify the connection by asking for the path and lines of a function you know.</p>
+      </div>
+      <div>
+        <h3>Can I try an example without an account?</h3>
+        <p>Yes. In the <a href="/agentic-workflow#example">bookstore example</a>, compare three fixes for a shipping error and run the six tests in your browser. You can also reproduce the search in a small local project.</p>
+      </div>
+      <div>
+        <h3>Does search work offline?</h3>
+        <p>After installation you can create a keyword index with <code>oce index --provider none</code>. For private projects, check the assistant’s model settings as well as the index. <a href="/docs">Read the setup guide</a>.</p>
+      </div>
+      <div>
+        <h3>How does it compare with Augment?</h3>
+        <p>The core is open source and you can run the index on your own machine. The <a href="/augment-alternative">Augment comparison</a> covers local setup and trade-offs.</p>
+      </div>
+      <div>
+        <h3>Can agents remember a decision between sessions?</h3>
+        <p>Yes. A project can keep notes alongside its index. You can review, update or remove those notes. <a href="/agent-memory">See how agent memory works</a>.</p>
+      </div>
     </div>
   </section>
 </main>

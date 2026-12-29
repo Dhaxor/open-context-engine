@@ -10,9 +10,9 @@
     "modified": "2026-12-27"
   },
   "agentic-workflow.html": {
-    "hash": "8358a1d0a221c6c8",
+    "hash": "07d641d1408d69ba",
     "published": "2026-11-02",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "augment-alternative.html": {
     "hash": "8b0917c325338f81",
@@ -35,9 +35,9 @@
     "modified": "2026-12-27"
   },
   "claude-desktop.html": {
-    "hash": "793392dcbc95b86c",
+    "hash": "bdf5c535ee3618e2",
     "published": "2026-11-16",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "code-rag.html": {
     "hash": "9ee3e089b247a197",
@@ -65,9 +65,9 @@
     "modified": "2026-12-27"
   },
   "docs.html": {
-    "hash": "ae75f58cbdbc09f5",
+    "hash": "7df028a65da9ec14",
     "published": "2026-10-27",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "guides.html": {
     "hash": "57120b14b123160e",
@@ -75,14 +75,14 @@
     "modified": "2026-12-27"
   },
   "index.html": {
-    "hash": "9ec90db368ed2ebb",
+    "hash": "ebcfd1b58a950bec",
     "published": "2026-07-19",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "mcp-server.html": {
-    "hash": "51137d49dc020f83",
+    "hash": "572778126988a015",
     "published": "2026-11-03",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "pricing.html": {
     "hash": "ea87a4f34eed3d1a",
@@ -100,14 +100,14 @@
     "modified": "2026-12-27"
   },
   "vscode.html": {
-    "hash": "fd82151b2de65ad0",
+    "hash": "a37fb2350ec8be97",
     "published": "2026-11-16",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "windsurf.html": {
-    "hash": "b505dad3a9992745",
+    "hash": "d703055083e8e9f5",
     "published": "2026-11-16",
-    "modified": "2026-12-27"
+    "modified": "2026-12-29"
   },
   "_releases": {
     "0.9.1": "2026-12-25",

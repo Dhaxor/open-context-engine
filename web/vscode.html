@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VS Code MCP Server Setup with Open Context Engine</title>
-<meta name="description" content="Connect Open Context Engine's local MCP server to VS Code and GitHub Copilot. See the workspace configuration, verification steps and troubleshooting tips.">
+<title>VS Code MCP Setup for Copilot with .mcp.json Examples</title>
+<meta name="description" content="Set up code search in VS Code with Copilot. Generate .mcp.json, compare the editor’s .vscode/mcp.json format and verify that the tools work in your session.">
 <link rel="canonical" href="https://opencontextengine.com/vscode">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="VS Code MCP Server Setup with Open Context Engine">
-<meta property="og:description" content="Connect Open Context Engine's local MCP server to VS Code and GitHub Copilot. See the workspace configuration, verification steps and troubleshooting tips.">
+<meta property="og:title" content="VS Code MCP Setup for Copilot with .mcp.json Examples">
+<meta property="og:description" content="Set up code search in VS Code with Copilot. Generate .mcp.json, compare the editor’s .vscode/mcp.json format and verify that the tools work in your session.">
 <meta property="og:url" content="https://opencontextengine.com/vscode">
 <meta property="og:image" content="https://opencontextengine.com/og/vscode.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="VS Code MCP Server Setup with Open Context Engine">
-<meta name="twitter:description" content="Connect Open Context Engine's local MCP server to VS Code and GitHub Copilot. See the workspace configuration, verification steps and troubleshooting tips.">
+<meta name="twitter:title" content="VS Code MCP Setup for Copilot with .mcp.json Examples">
+<meta name="twitter:description" content="Set up code search in VS Code with Copilot. Generate .mcp.json, compare the editor’s .vscode/mcp.json format and verify that the tools work in your session.">
 <meta name="twitter:image" content="https://opencontextengine.com/og/vscode.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -26,12 +26,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/oce.css?v=0.13.0">
+<link rel="stylesheet" href="/guide-examples.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "TechArticle",
-  "headline": "Open Context Engine for VS Code: agent and Copilot MCP",
-  "description": "The Open Context Engine VS Code extension, and how to add its MCP server to GitHub Copilot's agent mode.",
+  "headline": "Set up an MCP server in VS Code for Copilot",
+  "description": "Set up code search in VS Code with Copilot. Generate .mcp.json, compare the editor’s .vscode/mcp.json format and verify that the tools work in your session.",
   "about": [
     {
       "@type": "SoftwareApplication",
@@ -47,7 +48,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-12-27",
+  "dateModified": "2026-12-29",
   "image": "https://opencontextengine.com/og/vscode.png",
   "author": {
     "@type": "Organization",
@@ -118,17 +119,104 @@
 <main>
   <section class="hero wrap" style="padding-bottom: 0;">
     <div class="chunk">setup/vscode <span class="score">1.00</span></div>
-    <h1 style="font-size: var(--t-h1);">Open Context Engine for VS Code and Copilot MCP</h1>
-    <p class="sub">The Open Context Engine extension puts an agent in the sidebar, grounded in a local index of your workspace — with a live plan, approvals before it acts, a review of what it changed, and checkpoints you can rewind. Using Copilot instead? Give its agent mode the same index over MCP.</p>
-    <p class="updated">Updated <time datetime="2026-12-27">27 Dec 2026</time></p>
+    <h1 style="font-size: var(--t-h1);">Set up an MCP server in VS Code for Copilot</h1>
+    <p class="sub">For a new Copilot session, start with <code>.mcp.json</code> at the root of your project. The editor’s <code>.vscode/mcp.json</code> has a different format. There’s also a standalone sidebar extension if you want a separate coding agent.</p>
+    <p class="updated">Updated <time datetime="2026-12-29">29 Dec 2026</time></p>
     <div class="hero-ctas">
-      <a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=open-context.open-context-engine">Install from the Marketplace</a>
-      <a class="btn btn-ghost" href="https://open-vsx.org/extension/open-context/open-context-engine">Open VSX (VSCodium, Cursor, Windsurf)</a>
+      <a class="btn btn-primary" href="#copilot">Set up Copilot</a>
+      <a class="btn btn-ghost" href="#editor">Check the editor format</a>
+      <a class="btn btn-ghost" href="#extension">See the extension</a>
     </div>
   </section>
 
   <section class="doc">
-    <h2>The extension</h2>
+    <h2 id="copilot">Add local code search to GitHub Copilot</h2>
+    <p>With Copilot selected in chat, run <strong>Chat: Open Customizations</strong> from the Command Palette and choose <strong>MCP Servers</strong>. Check the current workspace and whether you already have an <code>open-context</code> server.</p>
+    <ol>
+      <li>Install Node.js 22.12 or later and <code>npm install -g @dhaxor/open-context</code> on the machine that runs Copilot. For a remote workspace, that may be the remote host.</li>
+      <li>Use the folder you want searched in the example below. Verify the path and command before you save it.</li>
+      <li>Add the entry to <code>.mcp.json</code> at the root of the workspace. If the file already exists, keep its other settings and add <code>open-context</code> inside <code>mcpServers</code>.</li>
+    </ol>
+    <!-- example:start -->
+  <div class="guide-example" data-config="copilot">
+    <div data-enhance hidden>
+      <div data-folder-picker hidden>
+        <label for="project-path">Full project path</label>
+        <div class="path-row">
+          <input id="project-path" type="text" data-folder value="/Users/alex/Projects/book-orders" maxlength="512" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="path-hint config-status">
+          <button type="button" data-reset-path>Use example</button>
+        </div>
+        <p class="guide-note" id="path-hint">Use a local project folder. Windows paths work with single backslashes here. The preview adds JSON escaping in your browser.</p>
+      </div>
+    </div>
+    <div class="example-top">
+      <strong data-file>.mcp.json</strong>
+      <button type="button" data-copy-json data-enhance hidden>Copy JSON</button>
+    </div>
+    <div class="guide-status" id="config-status" role="status" data-status></div>
+    <pre tabindex="0" aria-label="MCP configuration"><code data-json>{
+  "mcpServers": {
+    "open-context": {
+      "type": "stdio",
+      "command": "oce",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/Users/alex/Projects/book-orders"
+      ],
+      "tools": [
+        "index-status",
+        "codebase-retrieval",
+        "read-file",
+        "find-symbol-definition",
+        "find-symbol-references"
+      ]
+    }
+  }
+}</code></pre>
+    <p class="guide-note" data-instruction>Check that the CLI is available before adding this entry manually</p>
+    <pre tabindex="0" aria-label="Setup command"><code data-preview>oce --version</code></pre>
+  </div>
+  <!-- example:end -->
+    <p>The example is a manual setup for the Copilot harness. It lists five search and reading tools. A user-level alternative is <code>~/.copilot/mcp-config.json</code> when <code>COPILOT_HOME</code> is unset. Choose one location to avoid duplicates. Keep personal paths out of shared commits.</p>
+
+    <h3 id="verify">Verify the server in the current session</h3>
+    <ol>
+      <li>Review the command before allowing a local process to start. Look for <code>open-context</code> under <strong>MCP Servers</strong> or run <strong>MCP: List Servers</strong>. Start the server if needed.</li>
+      <li>Ask Copilot to call <code>index-status</code>. A nonzero <code>indexedFiles</code> count means files are present. Keyword search is enough to test a symbol name.</li>
+      <li>Ask for the file and line range of a function in the project, then open the file. If you need a test project, use the <a href="/agentic-workflow#reproduce">four-file example</a>.</li>
+    </ol>
+    <h3 id="editor">When to use .vscode/mcp.json</h3>
+    <p>Open Context Engine 0.13.0’s <code>oce mcp install vscode</code> targets the editor-managed file. It uses <code>servers</code> and the editor expands <code>${workspaceFolder}</code>. Use this preview to compare an existing setup before changing anything.</p>
+    <pre><code>oce mcp install vscode --print</code></pre>
+    <details class="worked-example">
+      <summary>See the editor-managed .vscode/mcp.json format</summary>
+      <pre tabindex="0"><code>{
+  "servers": {
+    "open-context": {
+      "type": "stdio",
+      "command": "oce",
+      "args": ["mcp", "--workspace", "${workspaceFolder}"]
+    }
+  }
+}</code></pre>
+      <p>Check whether Copilot already sees the editor-managed server before adding a portable entry. For a new configuration, follow <a href="https://code.visualstudio.com/docs/agents/reference/mcp-configuration">Microsoft’s Copilot format and migration guidance</a>.</p>
+    </details>
+
+    <h3>Troubleshoot a missing server or empty index</h3>
+    <ul>
+      <li><strong>No server listed.</strong> Confirm the active session and config file. The root file uses <code>mcpServers</code>. The editor file uses <code>servers</code>.</li>
+      <li><strong>Startup failure.</strong> Check that <code>oce --version</code> works on the host running the server. Review the server output and applicable workspace or organization restrictions.</li>
+      <li><strong>Zero files.</strong> Verify the project path, wait for the initial scan and run <code>oce status</code> from the same folder. Run <code>oce index</code> there if it still has no files.</li>
+    </ul>
+    <p>See Microsoft’s <a href="https://code.visualstudio.com/docs/agent-customization/mcp-servers">MCP setup instructions</a> and <a href="https://code.visualstudio.com/docs/agents/run/manage-mcp-servers">troubleshooting reference</a>. The <a href="/mcp-server#configuration">configuration generator</a> covers other clients.</p>
+
+    <h2 id="extension">Use the Open Context Engine extension</h2>
+    <p>Choose the extension if you want a sidebar agent with a plan, file review and checkpoints. To add code search to an existing Copilot session, use the <a href="#copilot">MCP setup above</a>.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=open-context.open-context-engine">Install from the Marketplace</a>
+      <a class="btn btn-ghost" href="https://open-vsx.org/extension/open-context/open-context-engine">Open VSX (VSCodium, Cursor, Windsurf)</a>
+    </div>
     <div class="shots">
       <figure><img src="/img/agent-approval.png" width="420" height="900" loading="lazy" alt="The Open Context Engine sidebar in VS Code: a live plan, a sub-agent at work, and an edit waiting for approval"><figcaption>A plan, a sub-agent, and an edit waiting for your approval.</figcaption></figure>
       <figure><img src="/img/agent-changes.png" width="420" height="900" loading="lazy" alt="A finished agent turn listing the files it changed, with Diff, Get review and Undo all"><figcaption>Every turn ends with its changes: diff, review, undo.</figcaption></figure>
@@ -142,35 +230,8 @@
       <li><strong>The context window, visible:</strong> what the model sees, ranked, with pin and evict — and the memories it was reminded of, which you can read, correct or forget.</li>
       <li><strong>Your MCP servers:</strong> add the ones you already use to <code>openContext.agent.mcpServers</code> and the agent can call them; anything that changes things asks first.</li>
     </ul>
-    <p>It works with OpenAI, Anthropic, Google, Ollama or any OpenAI-compatible endpoint. Indexing is local; with Ollama and local embeddings, nothing leaves the machine.</p>
-
-    <h2 id="copilot">Set up a VS Code MCP server for GitHub Copilot</h2>
-    <p>VS Code can connect Copilot to tools provided by an MCP server. An MCP server is a separate process or service that exposes tools. The Open Context Engine extension provides its own sidebar agent, while the MCP connection gives Copilot access to local code search.</p>
-    <p>If Copilot is your agent, give it Open Context Engine's tools instead. From the project root:</p>
-    <pre>npm install -g @dhaxor/open-context
-oce mcp install vscode</pre>
-    <p>That merges a server into <code>.vscode/mcp.json</code>, the workspace file VS Code reads:</p>
-    <pre>{
-  "servers": {
-    "open-context": {
-      "type": "stdio",
-      "command": "oce",
-      "args": ["mcp", "--workspace", "${workspaceFolder}"]
-    }
-  }
-}</pre>
-    <p>Commit it to share the setup with your team. For every workspace instead, <code>oce mcp install vscode --scope user</code> runs <code>code --add-mcp</code> for you. With the extension installed, <strong>Open Context: Set Up MCP for Another Tool…</strong> in the Command Palette does the same.</p>
-    <h3>Verify the connection</h3>
-    <ol>
-      <li>Open the project folder in VS Code and review the server command in <code>.vscode/mcp.json</code> before starting it.</li>
-      <li>Run <strong>MCP: List Servers</strong> from the Command Palette and start the Open Context server if it is stopped.</li>
-      <li>Open Copilot Chat in agent mode and check the tools picker for <code>codebase-retrieval</code> and <code>repo-map</code>. Ask Copilot to find a function in your workspace to test retrieval.</li>
-    </ol>
-    <h3>Troubleshoot a missing server</h3>
-    <p>If VS Code cannot find <code>oce</code>, check that <code>oce --version</code> works in the terminal used by VS Code. Restart the editor after installing the CLI so it picks up PATH changes. If the server starts but tools are missing, inspect its output from <strong>MCP: List Servers</strong> and check workspace trust and organization policies.</p>
-    <p>For other server types and configuration options, see the <a href="https://code.visualstudio.com/docs/agent-customization/mcp-servers">VS Code MCP setup documentation</a> or the <a href="/mcp-server">Open Context Engine MCP guide</a>.</p>
-
-    <h2>Requirements</h2>
+    <p>Choose a model provider such as OpenAI, Anthropic, Google or Ollama. The index lives on your machine. A hosted assistant or remote embedding provider can receive project excerpts.</p>
+    <h3>Extension requirements</h3>
     <ul>
       <li>VS Code 1.103 or newer.</li>
       <li>Windows x64, macOS (Intel and Apple Silicon), or Linux x64/arm64 with glibc 2.34+. Remote SSH, WSL, Dev Containers and Codespaces work on the same platforms.</li>
@@ -228,5 +289,6 @@ oce mcp install vscode</pre>
 </footer>
 
 <script src="/site.js" defer></script>
+<script type="module" src="/guide-tools.mjs"></script>
 </body>
 </html>

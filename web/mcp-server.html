@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Code Search MCP Server for Claude Code, Cursor &amp; VS Code</title>
-<meta name="description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
+<title>Code Search MCP Server and Config Generator for 5 Apps</title>
+<meta name="description" content="Generate local MCP server JSON for VS Code, Claude Desktop, Claude Code, Cursor or Windsurf. Check the setup with a real code search and see which tools ran.">
 <link rel="canonical" href="https://opencontextengine.com/mcp-server">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="Code Search MCP Server for Claude Code, Cursor &amp; VS Code">
-<meta property="og:description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
+<meta property="og:title" content="Code Search MCP Server and Config Generator for 5 Apps">
+<meta property="og:description" content="Generate local MCP server JSON for VS Code, Claude Desktop, Claude Code, Cursor or Windsurf. Check the setup with a real code search and see which tools ran.">
 <meta property="og:url" content="https://opencontextengine.com/mcp-server">
 <meta property="og:image" content="https://opencontextengine.com/og/mcp-server.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Code Search MCP Server for Claude Code, Cursor &amp; VS Code">
-<meta name="twitter:description" content="An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.">
+<meta name="twitter:title" content="Code Search MCP Server and Config Generator for 5 Apps">
+<meta name="twitter:description" content="Generate local MCP server JSON for VS Code, Claude Desktop, Claude Code, Cursor or Windsurf. Check the setup with a real code search and see which tools ran.">
 <meta name="twitter:image" content="https://opencontextengine.com/og/mcp-server.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -26,12 +26,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/oce.css?v=0.13.0">
+<link rel="stylesheet" href="/guide-examples.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "Article",
-  "headline": "MCP Server for Code Search — Claude Code, Cursor & Any MCP Client",
-  "description": "OCE's MCP server exposes hybrid code search, symbol definitions and references, repo maps, and file tools over the Model Context Protocol — locally.",
+  "headline": "Code search MCP server setup",
+  "description": "Generate local MCP server JSON for VS Code, Claude Desktop, Claude Code, Cursor or Windsurf. Check the setup with a real code search and see which tools ran.",
   "author": {
     "@type": "Organization",
     "@id": "https://opencontextengine.com/#org",
@@ -58,7 +59,7 @@
     }
   ],
   "datePublished": "2026-11-03",
-  "dateModified": "2026-12-27",
+  "dateModified": "2026-12-29",
   "image": "https://opencontextengine.com/og/mcp-server.png"
 }
 </script>
@@ -72,39 +73,31 @@
       "name": "What is an MCP server for code search?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "An MCP server for code search exposes your codebase to AI agents through the Model Context Protocol: tools like semantic + keyword hybrid search, symbol definition and reference lookup, repo maps, and file reading. The agent calls these tools instead of guessing, so its answers cite real code. Open Context Engine ships one MCP server (stdio or HTTP) backed by a local AST-aware index."
+        "text": "It is a program that lets a compatible assistant call search and file-reading tools through the Model Context Protocol. Open Context Engine uses a local index of the project you choose."
       }
     },
     {
       "@type": "Question",
-      "name": "How do I connect Claude Code to my codebase with MCP?",
+      "name": "Why does my client ignore the JSON?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Install Open Context Engine and add it as a Claude Code MCP server: npm install -g @dhaxor/open-context, run oce index once, then run oce mcp install claude-code. Claude Code then gets codebase-retrieval, repo-map, find-symbol-definition, find-symbol-references, read-file, and list-files tools grounded in your repository."
+        "text": "Check the filename and top-level key. The VS Code editor file uses servers. The workspace-root Copilot file, Claude Desktop, Claude Code, Cursor and legacy Windsurf use mcpServers."
       }
     },
     {
       "@type": "Question",
-      "name": "How do I connect Cursor or another MCP client?",
+      "name": "Can I use keyword search without an embedding service?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Run oce mcp install cursor (or vscode, windsurf, claude-desktop) in the project; it writes the client's MCP config. To share one index across clients, run oce mcp --http --port 8940 --auth-token <token> and point any HTTP MCP client at http://127.0.0.1:8940/mcp with the bearer token."
+        "text": "Yes. Run oce index --provider none in the project. The server can return keyword matches, including symbol names and paths."
       }
     },
     {
       "@type": "Question",
-      "name": "Which tools does the Open Context Engine MCP server expose?",
+      "name": "Does using a local MCP server keep all code offline?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "codebase-retrieval (hybrid semantic + BM25 search fused over AST-aware chunks), repo-map (a budgeted structural outline of the codebase), find-symbol-definition and find-symbol-references (compiler-grade via an integrated language server when available, AST-grade otherwise), read-file, list-files, and index-status."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does my code leave my machine?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "No. Indexing, keyword search, the optional in-process MiniLM embeddings, and the SQLite index are entirely local. Over stdio the whole loop stays on your machine; over HTTP the server binds to localhost with bearer auth. There is no telemetry, and a policy system can force local-only mode org-wide."
+        "text": "The index can stay on your computer while the assistant sends excerpts to a hosted model. Check both the search provider and the client’s model settings."
       }
     }
   ]
@@ -174,87 +167,134 @@
 <main>
   <section class="hero wrap" style="padding-bottom: 0;">
     <div class="chunk">mcp/server <span class="score">1.00</span></div>
-    <h1 style="font-size: var(--t-h1);">The MCP server for code search</h1>
-    <p class="sub">Connect Claude Code, Cursor, or any MCP client to your real codebase: hybrid search, symbol definitions and references, repo maps, and file tools — served from a local index, over stdio or HTTP.</p>
-    <p class="updated">Updated <time datetime="2026-12-27">27 Dec 2026</time></p>
+    <h1 style="font-size: var(--t-h1);">Code search MCP server setup</h1>
+    <p class="sub">An MCP server lets a coding assistant search files, locate a symbol and read the lines around it. Use Open Context Engine to index a project locally and connect your editor or desktop app.</p>
+    <p class="updated">Updated <time datetime="2026-12-29">29 Dec 2026</time></p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="#configuration">Generate a config</a>
+      <a class="btn btn-ghost" href="#example">See a real search</a>
+    </div>
   </section>
 
   <section class="doc">
-    <h2>What an MCP server for code search does</h2>
-    <p>An <strong>MCP server for code search</strong> lets AI agents query your codebase through the <a href="https://modelcontextprotocol.io" rel="noopener">Model Context Protocol</a> instead of guessing from filenames. The agent calls tools — <em>search this repo</em>, <em>find where this symbol is defined</em>, <em>show its callers</em>, <em>read this file</em> — and each answer comes back grounded in the actual source. That's the difference between an agent that edits the right function and one that invents an API that doesn't exist.</p>
-    <p>Most code-search MCP servers wrap grep or plain vector search. OCE's server is backed by a measured retrieval engine: tree-sitter AST-aware chunking across 13 languages, dense vectors fused with BM25 keyword scoring (Reciprocal Rank Fusion), a code graph that rides callers and callees along with results, and an optional language server for compiler-grade symbol lookups. With the free local model, recall@10 is <strong>1.000 on Flask and 0.962 on gin</strong>; the <a href="/benchmarks">benchmarks page</a> has every configuration.</p>
+    <h2 id="configuration">MCP server config generator</h2>
+    <p>Choose the app you use to generate its JSON. For Copilot, Claude Desktop and legacy Windsurf, enter a full project path or keep the sample to see the format. The page builds a preview locally. It cannot read your project or edit your settings.</p>
+    <p>Install <a href="https://www.npmjs.com/package/@dhaxor/open-context">Open Context Engine</a> with Node.js 22.12 or later. Run these commands in a terminal, then open your project folder.</p>
+    <pre><code>npm install -g @dhaxor/open-context
+oce --version</code></pre>
+    <!-- example:start -->
+  <div class="guide-example" data-config="copilot">
+    <div data-enhance hidden>
+    <label data-enhance hidden>MCP client
+      <select data-client><option value="copilot">VS Code with Copilot</option><option value="vscode">VS Code (editor format)</option><option value="claude-desktop">Claude Desktop</option><option value="claude-code">Claude Code</option><option value="cursor">Cursor</option><option value="windsurf">Legacy Windsurf Cascade</option></select>
+    </label>
+      <div data-folder-picker hidden>
+        <label for="project-path">Full project path</label>
+        <div class="path-row">
+          <input id="project-path" type="text" data-folder value="/Users/alex/Projects/book-orders" maxlength="512" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="path-hint config-status">
+          <button type="button" data-reset-path>Use example</button>
+        </div>
+        <p class="guide-note" id="path-hint">Use a local project folder. Windows paths work with single backslashes here. The preview adds JSON escaping in your browser.</p>
+      </div>
+    </div>
+    <div class="example-top">
+      <strong data-file>.mcp.json</strong>
+      <button type="button" data-copy-json data-enhance hidden>Copy JSON</button>
+    </div>
+    <div class="guide-status" id="config-status" role="status" data-status></div>
+    <pre tabindex="0" aria-label="MCP configuration"><code data-json>{
+  "mcpServers": {
+    "open-context": {
+      "type": "stdio",
+      "command": "oce",
+      "args": [
+        "mcp",
+        "--workspace",
+        "/Users/alex/Projects/book-orders"
+      ],
+      "tools": [
+        "index-status",
+        "codebase-retrieval",
+        "read-file",
+        "find-symbol-definition",
+        "find-symbol-references"
+      ]
+    }
+  }
+}</code></pre>
+    <p class="guide-note" data-instruction>Check that the CLI is available before adding this entry manually</p>
+    <pre tabindex="0" aria-label="Setup command"><code data-preview>oce --version</code></pre>
+  </div>
+  <!-- example:end -->
+    <p>Review the preview before installing. If you already have a configuration file, keep your existing entries and merge just <code>open-context</code> into the matching object. Any existing entry with that name needs review before you replace it.</p>
+    <p>The Copilot entry is a manual example based on <a href="https://code.visualstudio.com/docs/agents/reference/mcp-configuration">Microsoft’s portable configuration</a>. Use your own folder and keep personal paths out of shared commits. For entries with a <code>--print</code> command, run it in the project root first. Omit <code>--print</code> to install, or use <code>--remove</code> to remove the entry.</p>
 
-    <h2>Connect Claude Code (stdio)</h2>
-    <p>Claude Code speaks MCP over stdio. Three commands and it's grounded — the <a href="/claude-code">Claude Code setup guide</a> walks through each step with verification:</p>
-    <pre>npm install -g @dhaxor/open-context
-oce index                              # build the local index once
-oce mcp install claude-code          # register the MCP server</pre>
-    <p>That's it. Ask Claude Code <em>"where do we validate JWTs?"</em> and it will call <code>codebase-retrieval</code> before answering. The index lives in local SQLite, and the server re-indexes files as they change.</p>
+    <h2>Which MCP config file does each app use?</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Client</th><th scope="col">Default location</th><th scope="col">Project selection</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><a href="/vscode#copilot">VS Code with Copilot</a></th><td><code>.mcp.json</code></td><td>Add the project path under <code>mcpServers</code> in the workspace root.</td></tr>
+          <tr><th scope="row"><a href="/vscode#editor">VS Code editor format</a></th><td><code>.vscode/mcp.json</code></td><td>VS Code expands the workspace variable. Use the <code>servers</code> key.</td></tr>
+          <tr><th scope="row"><a href="/claude-desktop#step-2">Claude Desktop</a></th><td><code>claude_desktop_config.json</code></td><td>Use a separate name and absolute path for each project.</td></tr>
+          <tr><th scope="row"><a href="/claude-code">Claude Code</a></th><td><code>.mcp.json</code></td><td>The CLI starts in the project folder.</td></tr>
+          <tr><th scope="row"><a href="/cursor">Cursor</a></th><td><code>.cursor/mcp.json</code></td><td>Cursor expands the workspace variable.</td></tr>
+          <tr><th scope="row"><a href="/windsurf#legacy-cascade">Windsurf Cascade</a></th><td><code>~/.codeium/windsurf/mcp_config.json</code></td><td>The legacy app uses a fixed folder. <a href="/windsurf#step-2">Devin Local has separate settings</a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>In Open Context Engine 0.13.0, <code>oce mcp install vscode</code> writes the editor format. Use the first row for a new Copilot setup. Claude, Cursor and Cascade also use <code>mcpServers</code>. The <a href="/codex">Codex setup</a> uses TOML.</p>
 
-    <h2>Connect Cursor, VS Code, Windsurf and Claude Desktop</h2>
-    <p>The same command writes each client's own config file, merged into the servers already there:</p>
-    <pre>oce mcp install cursor            # .cursor/mcp.json
-oce mcp install vscode            # .vscode/mcp.json (Copilot agent mode)
-oce mcp install windsurf          # ~/.codeium/windsurf/mcp_config.json
-oce mcp install claude-desktop    # claude_desktop_config.json</pre>
-    <p>Step-by-step guides: <a href="/cursor">Cursor</a> · <a href="/vscode">VS Code</a> · <a href="/windsurf">Windsurf</a> · <a href="/claude-desktop">Claude Desktop</a>.</p>
+    <h2 id="verify">Check that the right folder is indexed</h2>
+    <ol>
+      <li>Reload the client. Check the executable and project folder in the configuration before approving a local server.</li>
+      <li>Ask the client to call <code>index-status</code>. Look at <code>indexedFiles</code> and <code>searchMode</code>. A nonzero count and <code>keyword-only</code> mean you can already search by name.</li>
+      <li>Choose a function you know. Ask for its definition and one caller, including paths and lines. Open the source file and compare the result.</li>
+    </ol>
+    <p><strong>No tools visible?</strong> Check the file location and top-level key in the table. Make sure the client can run <code>oce --version</code>. <strong>Tools present but no files?</strong> Check the folder, run <code>oce index</code> there and wait for indexing to finish. Try <code>oce status</code> again.</p>
 
-    <h2>Verify the code search MCP server is connected</h2>
-    <p>Open your repository in the client after installing the server. Approve the project server if your client asks, then ask your agent to call <code>index-status</code>. The response reports indexed files and whether search is hybrid or keyword-only.</p>
-    <pre>Ask your agent:
-1. Call index-status and report the indexed file count and search mode.
-2. Use codebase-retrieval to find where this repository validates authentication.
-3. Show the file paths and line ranges for the results.</pre>
-    <p>If the tools are missing, check the client's MCP server configuration and restart the client. If the index is empty, run <code>oce index</code> from the repository root, then check its status again. For a client that cannot find <code>oce</code> on its PATH, use <code>oce mcp install claude-code --npx</code> with the matching client name.</p>
+    <h2 id="example">A real code search over MCP</h2>
+    <p>In the <a href="/agentic-workflow#reproduce">four-file book order example</a>, the question is which rule decides how many boxes to ship. We ran Open Context Engine 0.13.0 locally with the keyword index. The server reported four files and six chunks.</p>
+    <p>We called <code>codebase-retrieval</code> with these arguments.</p>
+    <pre><code>{
+  "information_request": "How many shipping boxes do we need for books?",
+  "max_output_length": 2000
+}</code></pre>
+    <p>The first result pointed to <code>packing.mjs</code>. We used <code>read-file</code> with <code>start_line</code> 2 and <code>end_line</code> 4 to see the function.</p>
+    <pre><code>export function boxesForBooks(count) {
+  return Math.floor(count / 6) + 1;
+}</code></pre>
+    <p>Then <code>find-symbol-references</code> with <code>symbol</code> set to <code>boxesForBooks</code> found the postage calculation on line 5 of <code>delivery.mjs</code>. <a href="/agentic-workflow#example">Try three changes and compare the test results</a>.</p>
 
-    <h2>Example: search a repository over MCP</h2>
-    <p>Once the server is connected, ask your client to call <code>codebase-retrieval</code> with a natural-language question. The tool accepts <code>information_request</code> and an optional <code>max_output_length</code>. For example:</p>
-    <pre>Tool: codebase-retrieval
-Arguments:
-{
-  "information_request": "Where are webhook signatures validated?",
-  "max_output_length": 4000
-}</pre>
-    <p>The response contains matching source snippets with file paths and line numbers. Inspect a result with <code>read-file</code> using its relative <code>path</code> and optional <code>start_line</code> and <code>end_line</code>. If you know an exact identifier, use <code>find-symbol-definition</code> with its <code>symbol</code> instead.</p>
-    <p>Start with <code>index-status</code> to check the indexed file count and search mode. For a broad architecture question, use <code>repo-map</code> with an optional <code>pathPrefix</code> to narrow the outline. See the <a href="/semantic-code-search">semantic code search guide</a> for how keyword and vector retrieval complement each other.</p>
+    <h2>Which code search tool should I call?</h2>
+    <div class="table-wrap">
+      <table class="tools">
+        <thead><tr><th scope="col">Your question</th><th scope="col">MCP tool</th></tr></thead>
+        <tbody>
+          <tr><td>Is the index ready?</td><td><code>index-status</code> reports file count and search mode.</td></tr>
+          <tr><td>How is this project organized?</td><td><code>repo-map</code> outlines modules and symbols. Use <code>list-files</code> to inspect paths.</td></tr>
+          <tr><td>Where does this behavior come from?</td><td><code>codebase-retrieval</code> returns ranked snippets. With embeddings enabled, <a href="/semantic-code-search">hybrid search</a> combines keywords and vectors.</td></tr>
+          <tr><td>Where is this function defined?</td><td><code>find-symbol-definition</code> looks up a name. <code>read-file</code> opens the surrounding lines.</td></tr>
+          <tr><td>Who uses this function?</td><td><code>find-symbol-references</code> locates matching references. Check dynamic uses separately.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>For longer projects, see <a href="/agent-memory">how the memory tools work</a>. Learn <a href="/code-rag">how code retrieval fits into a model’s context</a> and compare search modes on the <a href="/benchmarks">benchmark page</a>.</p>
 
-    <h2>One endpoint for many clients</h2>
-    <p>For clients that speak Streamable HTTP, run a shared endpoint with bearer auth:</p>
-    <pre>oce mcp --http --port 8940 --auth-token $TOKEN
-# then point any HTTP MCP client at:
-#   http://127.0.0.1:8940/mcp   with header  Authorization: Bearer $TOKEN</pre>
-    <p>One server process serves any number of MCP clients on the same index — Claude Code, Cursor, a CI review bot, and your own scripts can all query it.</p>
-
-    <h2>The tools your agent gets</h2>
-    <table class="tools">
-      <tr><th>Tool</th><th>What it gives the agent</th></tr>
-      <tr><td><code>codebase-retrieval</code></td><td>Hybrid semantic + keyword search over AST-aware chunks, with symbol expansion pulling referenced definitions along.</td></tr>
-      <tr><td><code>repo-map</code></td><td>The codebase's structure — modules, key symbols — as a budgeted outline the agent can read before diving in.</td></tr>
-      <tr><td><code>find-symbol-definition</code></td><td>Where a function, class, or type is defined. Compiler-grade with the integrated language server; AST-grade without.</td></tr>
-      <tr><td><code>find-symbol-references</code></td><td>Every call site and mention — so edits account for the callers the agent would otherwise miss.</td></tr>
-      <tr><td><code>read-file</code> / <code>list-files</code></td><td>Direct file access within the indexed workspace, so retrieval results can be read in full context.</td></tr>
-      <tr><td><code>index-status</code></td><td>Index freshness, file count, and search mode (hybrid / keyword-only) — the agent knows what it's standing on.</td></tr>
-      <tr><td><code>memory_remember</code> / <code>memory_recall</code> / <code>memory_forget</code></td><td>Durable notes about the codebase that survive across sessions and clients — see <a href="/agent-memory">agent memory</a>.</td></tr>
-    </table>
-
-    <h2>Local and private by default</h2>
-    <p>Everything runs on your machine: keyword search works at once, <code>npm install -g @huggingface/transformers</code> adds in-process MiniLM embeddings with no API key, and the index is local SQLite. Over stdio, not a single byte leaves the loop. Over HTTP, the server binds to localhost behind a bearer token. There is no telemetry; a policy system can lock local-only mode org-wide with signatures that can't be loosened locally.</p>
-
-    <h2>An agentic workflow needs grounding — MCP is the wire</h2>
-    <p>The MCP server is how any agent in an <a href="/agentic-workflow">agentic workflow</a> sees your code — and the retrieval underneath it is code RAG: <a href="/code-rag">how it works</a>. Read the <a href="/agentic-workflow">agentic workflow guide</a> for why retrieval is the bottleneck, or the <a href="/docs">docs</a> for search modes, team index sync, and troubleshooting. Task-based MCP setup lives in the <a href="/docs">docs</a>; the rest of the field guides are on <a href="/guides">guides</a>; pricing is on <a href="/pricing">pricing</a> (MIT core — free forever).</p>
+    <h2 id="privacy">What stays on your machine?</h2>
+    <p>With this setup the app launches a local process over standard input and output, often called stdio. Open Context stores the index locally. The assistant can include retrieved code in requests to its model provider. Remote embeddings also send content to the selected provider. Review your settings before connecting a private repository.</p>
+    <p>All five examples use stdio. The <a href="/docs">product documentation</a> covers other connection options and indexing modes. The <a href="https://modelcontextprotocol.io/docs/develop/connect-local-servers">MCP guide to local servers</a> explains how a desktop app starts a server.</p>
 
     <h2 id="faq">Frequently asked questions</h2>
     <div class="faq">
       <h3>What is an MCP server for code search?</h3>
-      <p>A server that exposes your codebase to AI agents through the Model Context Protocol: hybrid search, symbol definition/reference lookup, repo maps, and file reading. Agents call these tools instead of guessing — answers cite real code. OCE ships one over stdio and HTTP, backed by a local AST-aware index.</p>
-      <h3>How do I connect Claude Code to my codebase?</h3>
-      <p><code>npm install -g @dhaxor/open-context</code>, then <code>oce index</code>, then <code>oce mcp install claude-code</code>. Full steps are in the <a href="/docs">docs</a>.</p>
-      <h3>How do I connect Cursor?</h3>
-      <p>Run <code>oce mcp install cursor</code> in the project — it writes <code>.cursor/mcp.json</code>. The <a href="/cursor">Cursor guide</a> covers verification and the shared HTTP endpoint.</p>
-      <h3>Which tools are exposed?</h3>
-      <p><code>codebase-retrieval</code>, <code>repo-map</code>, <code>find-symbol-definition</code>, <code>find-symbol-references</code>, <code>read-file</code>, <code>list-files</code>, and <code>index-status</code> — see the table above.</p>
-      <h3>Does my code leave my machine?</h3>
-      <p>No. Local embeddings, local SQLite, localhost-only HTTP with bearer auth, no telemetry. Policy locks can enforce local-only mode org-wide.</p>
+      <p>It is a program that lets a compatible assistant call search and file-reading tools through the Model Context Protocol. Open Context Engine uses a local index of the project you choose.</p>
+      <h3>Why does my client ignore the JSON?</h3>
+      <p>Check the filename and top-level key. The VS Code editor file uses servers. The workspace-root Copilot file, Claude Desktop, Claude Code, Cursor and legacy Windsurf use mcpServers.</p>
+      <h3>Can I use keyword search without an embedding service?</h3>
+      <p>Yes. Run oce index --provider none in the project. The server can return keyword matches, including symbol names and paths.</p>
+      <h3>Does using a local MCP server keep all code offline?</h3>
+      <p>The index can stay on your computer while the assistant sends excerpts to a hosted model. Check both the search provider and the client’s model settings.</p>
     </div>
   </section>
 </main>
@@ -308,5 +348,6 @@ Arguments:
 </footer>
 
 <script src="/site.js" defer></script>
+<script type="module" src="/guide-tools.mjs"></script>
 </body>
 </html>

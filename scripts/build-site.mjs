@@ -24,6 +24,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { renderGuideExample } from "./guide-examples.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const web = path.join(root, "web");
@@ -69,19 +70,19 @@ const PAGES = {
     name: "Cursor", crumbs: SETUP, article: true,
   },
   "vscode.html": {
-    title: "VS Code MCP Server Setup with Open Context Engine",
-    description: "Connect Open Context Engine's local MCP server to VS Code and GitHub Copilot. See the workspace configuration, verification steps and troubleshooting tips.",
-    name: "VS Code", crumbs: SETUP, article: true,
+    title: "VS Code MCP Setup for Copilot with .mcp.json Examples",
+    description: "Set up code search in VS Code with Copilot. Generate .mcp.json, compare the editor’s .vscode/mcp.json format and verify that the tools work in your session.",
+    name: "VS Code", crumbs: SETUP, article: true, example: "copilot",
   },
   "windsurf.html": {
-    title: "Windsurf / Devin Desktop MCP Setup for Code Search",
-    description: "Connect a local code-search MCP server to Windsurf Cascade or Devin Local. See the correct config paths, commands, and verification steps.",
-    name: "Windsurf", crumbs: SETUP, article: true,
+    title: "Windsurf MCP Setup for Cascade and Devin Desktop",
+    description: "Find the right MCP configuration file for Devin Local or legacy Windsurf Cascade. Preview the JSON for Cascade and verify code search with a real project.",
+    name: "Windsurf", crumbs: SETUP, article: true, example: "windsurf",
   },
   "claude-desktop.html": {
-    title: "Claude Desktop MCP Server Setup for Local Code Search",
-    description: "Connect a local code-search MCP server to Claude Desktop. Configure claude_desktop_config.json, restart Claude, and verify repository search.",
-    name: "Claude Desktop", crumbs: SETUP, article: true,
+    title: "Claude Desktop MCP Setup and JSON Config Generator",
+    description: "Connect Claude Desktop to local code search. Preview claude_desktop_config.json for your project, check the file location and verify the server after restart.",
+    name: "Claude Desktop", crumbs: SETUP, article: true, example: "claude-desktop",
   },
   "codex.html": {
     title: "Codex MCP setup: connect Open Context Engine",
@@ -89,9 +90,9 @@ const PAGES = {
     name: "Codex", crumbs: SETUP, article: true,
   },
   "mcp-server.html": {
-    title: "Code Search MCP Server for Claude Code, Cursor & VS Code",
-    description: "An open-source MCP server that gives AI agents your codebase: hybrid code search, symbol definitions and references, repo maps. Local, stdio or HTTP.",
-    name: "MCP server", crumbs: GUIDES, article: true,
+    title: "Code Search MCP Server and Config Generator for 5 Apps",
+    description: "Generate local MCP server JSON for VS Code, Claude Desktop, Claude Code, Cursor or Windsurf. Check the setup with a real code search and see which tools ran.",
+    name: "MCP server", crumbs: GUIDES, article: true, example: "picker",
   },
   "comparison.html": {
     title: "OCE vs Cursor, Copilot and other codebase context tools",
@@ -109,9 +110,9 @@ const PAGES = {
     name: "Guides",
   },
   "agentic-workflow.html": {
-    title: "What is an agentic workflow? Code retrieval for AI agents",
-    description: "An agentic workflow is an LLM that plans, calls tools and loops until done. How code retrieval grounds coding agents, and how to give one your repo.",
-    name: "Agentic workflow", crumbs: GUIDES, article: true,
+    title: "What Is an Agentic Workflow? A Step-by-Step Example",
+    description: "Follow an AI agent’s plan, tool calls and test results in a coding example. Try three fixes for a shipping bug and see when the agent should stop for review.",
+    name: "Agentic workflow", crumbs: GUIDES, article: true, example: "packing",
   },
   "code-rag.html": {
     title: "Code RAG: retrieval-augmented generation for codebases",
@@ -239,6 +240,7 @@ function headBlock(file, meta) {
     `<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">`,
     `<link rel="stylesheet" href="/oce.css?v=${VERSION}">`,
   );
+  if (meta.example) lines.push(`<link rel="stylesheet" href="/guide-examples.css">`);
   return lines.join("\n");
 }
 
@@ -436,7 +438,9 @@ function render(file, source, dates) {
 
   html = html.replace(/<header class="nav">[\s\S]*?<\/header>/, navBlock(file));
   html = html.replace(/<footer>[\s\S]*?<\/footer>/, footerBlock());
-  html = html.replace(/<script src="\/?site\.js" defer><\/script>/, `<script src="/site.js" defer></script>`);
+  html = html.replace(/<script src="\/?site\.js" defer><\/script>(?:\s*<script type="module" src="\/guide-tools\.mjs"><\/script>)?/,
+    `<script src="/site.js" defer></script>` + (meta.example ? `\n<script type="module" src="/guide-tools.mjs"></script>` : ""));
+  html = renderGuideExample(html, meta.example);
 
   // Internal links: root-relative and clean.
   const slugs = new Set(Object.keys(PAGES).map(slugOf));
@@ -531,9 +535,11 @@ ${Object.keys(PAGES).filter(f => !PAGES[f].noindex && nextManifest[f]).map(f => 
   </url>`).join("\n")}
 </urlset>
 `;
-if (fs.readFileSync(path.join(web, "sitemap.xml"), "utf8") !== sitemap) writes.push([path.join(web, "sitemap.xml"), sitemap]);
+// Compare generated files the same way as HTML on Windows checkouts.
+const readGenerated = file => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+if (readGenerated(path.join(web, "sitemap.xml")) !== sitemap) writes.push([path.join(web, "sitemap.xml"), sitemap]);
 const manifestText = JSON.stringify(nextManifest, null, 2) + "\n";
-if (!fs.existsSync(datesFile) || fs.readFileSync(datesFile, "utf8") !== manifestText) writes.push([datesFile, manifestText]);
+if (!fs.existsSync(datesFile) || readGenerated(datesFile) !== manifestText) writes.push([datesFile, manifestText]);
 
 if (CHECK) {
   for (const [file] of writes) errors.push(`${path.relative(root, file)} is out of date — run node scripts/build-site.mjs`);

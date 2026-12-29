@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Windsurf / Devin Desktop MCP Setup for Code Search</title>
-<meta name="description" content="Connect a local code-search MCP server to Windsurf Cascade or Devin Local. See the correct config paths, commands, and verification steps.">
+<title>Windsurf MCP Setup for Cascade and Devin Desktop</title>
+<meta name="description" content="Find the right MCP configuration file for Devin Local or legacy Windsurf Cascade. Preview the JSON for Cascade and verify code search with a real project.">
 <link rel="canonical" href="https://opencontextengine.com/windsurf">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Open Context Engine">
-<meta property="og:title" content="Windsurf / Devin Desktop MCP Setup for Code Search">
-<meta property="og:description" content="Connect a local code-search MCP server to Windsurf Cascade or Devin Local. See the correct config paths, commands, and verification steps.">
+<meta property="og:title" content="Windsurf MCP Setup for Cascade and Devin Desktop">
+<meta property="og:description" content="Find the right MCP configuration file for Devin Local or legacy Windsurf Cascade. Preview the JSON for Cascade and verify code search with a real project.">
 <meta property="og:url" content="https://opencontextengine.com/windsurf">
 <meta property="og:image" content="https://opencontextengine.com/og/windsurf.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Open Context Engine — local code context for AI coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Windsurf / Devin Desktop MCP Setup for Code Search">
-<meta name="twitter:description" content="Connect a local code-search MCP server to Windsurf Cascade or Devin Local. See the correct config paths, commands, and verification steps.">
+<meta name="twitter:title" content="Windsurf MCP Setup for Cascade and Devin Desktop">
+<meta name="twitter:description" content="Find the right MCP configuration file for Devin Local or legacy Windsurf Cascade. Preview the JSON for Cascade and verify code search with a real project.">
 <meta name="twitter:image" content="https://opencontextengine.com/og/windsurf.png">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -26,12 +26,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/oce.css?v=0.13.0">
+<link rel="stylesheet" href="/guide-examples.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "TechArticle",
-  "headline": "Windsurf and Devin Desktop MCP setup for code search",
-  "description": "Connect Open Context Engine to Devin Local or legacy Windsurf Cascade for repository search.",
+  "headline": "Windsurf MCP setup for code search",
+  "description": "Find the right MCP configuration file for Devin Local or legacy Windsurf Cascade. Preview the JSON for Cascade and verify code search with a real project.",
   "about": [
     {
       "@type": "SoftwareApplication",
@@ -43,7 +44,7 @@
     }
   ],
   "datePublished": "2026-11-16",
-  "dateModified": "2026-12-27",
+  "dateModified": "2026-12-29",
   "image": "https://opencontextengine.com/og/windsurf.png",
   "author": {
     "@type": "Organization",
@@ -108,60 +109,80 @@
 <main>
   <section class="hero wrap" style="padding-bottom: 0;">
     <div class="chunk">setup/windsurf <span class="score">1.00</span></div>
-    <h1 style="font-size: var(--t-h1);">Windsurf MCP setup for codebase search</h1>
-    <p class="sub">Connect Open Context Engine to Devin Local or legacy Windsurf Cascade for code search, symbol lookups and a local repository map.</p>
-    <p class="updated">Updated <time datetime="2026-12-27">27 Dec 2026</time></p>
+    <h1 style="font-size: var(--t-h1);">Windsurf MCP setup for code search</h1>
+    <p class="sub">Devin Local and legacy Windsurf Cascade read different configuration files. Choose your client before adding the Open Context Engine server.</p>
+    <p class="updated">Updated <time datetime="2026-12-29">29 Dec 2026</time></p>
+    <div class="hero-ctas">
+      <a class="btn btn-primary" href="#step-2">Devin Local</a>
+      <a class="btn btn-ghost" href="#legacy-cascade">Legacy Cascade</a>
+    </div>
   </section>
 
   <section class="doc">
-    <h2>Windsurf MCP server setup in brief</h2>
-    <p>For legacy Windsurf Cascade, run <code>oce mcp install windsurf</code> from your repository. For Devin Local, register the server with the Devin CLI or use its <code>mcp_config.json</code> configuration as shown below. Refresh the MCP list in the client and check <code>index-status</code> to verify the repository is indexed.</p>
-    <h2 id="step-1">Install Open Context Engine</h2>
-    <p>Install Node.js 22.12 or newer, then install the CLI. Choose the instructions for the agent you use in the editor.</p>
-    <pre>npm install -g @dhaxor/open-context
-oce --version</pre>
+    <h2 id="step-1">Which MCP configuration should I use?</h2>
+    <p>In Devin Desktop using Devin Local, start with <code>.devin/mcp_config.json</code>. In the older Windsurf application with Cascade, the Open Context installer uses <code>~/.codeium/windsurf/mcp_config.json</code>. Check the app and version before editing a file.</p>
+    <p>Install Node.js 22.12 or later, then run these commands in the environment that will launch the server.</p>
+    <pre><code>npm install -g @dhaxor/open-context
+oce --version</code></pre>
 
     <h2 id="step-2">Connect Devin Local in Devin Desktop</h2>
-    <p>Devin Local uses Devin's MCP configuration. If the <code>devin</code> CLI is available, add the server to your user configuration, replacing the example path with your repository's absolute path.</p>
-    <pre>devin mcp add -s user open-context -- oce mcp --workspace /absolute/path/to/repo
-devin mcp list</pre>
-    <p>Alternatively, add this entry to <code>.devin/mcp_config.json</code> for a project, or to the user-level <code>mcp_config.json</code> under <code>~/.config/devin</code> on macOS and Linux or <code>%APPDATA%\devin</code> on Windows. Keep existing servers in the same <code>mcpServers</code> object.</p>
-    <pre>{
+    <p>In the Agents window, choose <strong>Customize</strong>, open <strong>MCPs</strong> and check the selected scope. The <a href="https://docs.devin.ai/desktop/devin-local/customizations">Devin Local settings guide</a> explains the scope selector.</p>
+    <p>For an installation with the Devin CLI, replace the absolute path below with your project folder. The first command registers one server for the user. The second lists configured servers.</p>
+    <pre><code>devin mcp add -s user open-context -- oce mcp --workspace "/absolute/path/to/repo"
+devin mcp list</code></pre>
+    <p>For manual configuration, recent Devin Local versions use <code>.devin/mcp_config.json</code> in the project or a user-level file at <code>~/.config/devin/mcp_config.json</code> on macOS and Linux and <code>%APPDATA%\devin\mcp_config.json</code> on Windows. Versions before v3000.3 use a different location. Check <a href="https://docs.devin.ai/cli/extensibility/mcp/configuration">Devin’s MCP configuration reference</a> for your version.</p>
+
+    <h2 id="legacy-cascade">Connect legacy Windsurf Cascade</h2>
+    <p>Open a terminal in your repository. Preview the entry in the legacy configuration file and confirm it points to that project.</p>
+    <pre><code>oce mcp install windsurf --print</code></pre>
+    <p>Run <code>oce mcp install windsurf</code> to merge the entry. If you prefer a manual edit, enter a project path in the preview below and add the <code>open-context</code> entry under <code>mcpServers</code>. Preserve existing entries. The preview runs locally.</p>
+    <!-- example:start -->
+  <div class="guide-example" data-config="windsurf">
+    <div data-enhance hidden>
+      <div data-folder-picker hidden>
+        <label for="project-path">Full project path</label>
+        <div class="path-row">
+          <input id="project-path" type="text" data-folder value="/Users/alex/Projects/book-orders" maxlength="512" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="path-hint config-status">
+          <button type="button" data-reset-path>Use example</button>
+        </div>
+        <p class="guide-note" id="path-hint">Use a local project folder. Windows paths work with single backslashes here. The preview adds JSON escaping in your browser.</p>
+      </div>
+    </div>
+    <div class="example-top">
+      <strong data-file>~/.codeium/windsurf/mcp_config.json</strong>
+      <button type="button" data-copy-json data-enhance hidden>Copy JSON</button>
+    </div>
+    <div class="guide-status" id="config-status" role="status" data-status></div>
+    <pre tabindex="0" aria-label="MCP configuration"><code data-json>{
   "mcpServers": {
     "open-context": {
       "command": "oce",
-      "args": ["mcp", "--workspace", "/absolute/path/to/repo"]
+      "args": [
+        "mcp",
+        "--workspace",
+        "/Users/alex/Projects/book-orders"
+      ]
     }
   }
-}</pre>
-    <p>On Windows, if the agent cannot launch the npm command shim, use <code>"command": "cmd"</code> and <code>"args": ["/c", "oce", "mcp", "--workspace", "C:/path/to/repo"]</code>. See the <a href="https://docs.devin.ai/cli/extensibility/mcp/configuration">official Devin MCP configuration guide</a> for current scope and transport details.</p>
-
-    <h2 id="legacy-cascade">Connect legacy Windsurf Cascade</h2>
-    <p>The Open Context installer targets the legacy Windsurf configuration at <code>~/.codeium/windsurf/mcp_config.json</code>. Run it from the repository you want Cascade to search.</p>
-    <pre>cd /path/to/your/repo
-oce mcp install windsurf --print
-oce mcp install windsurf</pre>
-    <p>The installer preserves other server entries. Use <code>--remove</code> to undo this entry. For multiple repositories, use distinct names:</p>
-    <pre>cd ~/code/api   &amp;&amp; oce mcp install windsurf --name oce-api
-cd ~/code/web   &amp;&amp; oce mcp install windsurf --name oce-web</pre>
-
-    <h2 id="step-3">Refresh and verify</h2>
-    <p>In Devin Desktop, open Customize → MCPs and refresh the list. In legacy Cascade, refresh the MCP servers in its settings. Check that <code>open-context</code> is enabled, then ask the agent to use <code>repo-map</code> and find a known function in your repository. Initial indexing can take time.</p>
-
-    <h2>What the agent gets</h2>
-    <ul>
-      <li><code>codebase-retrieval</code> — hybrid BM25 + vector search over AST-aware chunks, expanded along the code graph.</li>
-      <li><code>repo-map</code>, <code>find-symbol-definition</code>, <code>find-symbol-references</code>, <code>read-file</code>, <code>list-files</code>.</li>
-      <li>Memory tools that carry facts about your codebase across sessions — see <a href="/agent-memory">agent memory</a>.</li>
-    </ul>
-    <p>Every tool reads the same local index your <a href="/claude-code">Claude Code</a>, <a href="/cursor">Cursor</a> and <a href="/vscode">VS Code</a> setups use. The full tool list is on the <a href="/mcp-server">MCP server page</a>.</p>
-
+}</code></pre>
+    <p class="guide-note" data-instruction>Preview the installer’s changes from your project folder</p>
+    <pre tabindex="0" aria-label="Setup command"><code data-preview>oce mcp install windsurf --print</code></pre>
+  </div>
+  <!-- example:end -->
+    <p>For a second project, run the installer from that directory with a distinct name such as <code>oce mcp install windsurf --name oce-web</code>. To disconnect that entry, use <code>oce mcp install windsurf --name oce-web --remove</code>.</p>
+    <h2 id="step-3">Refresh and verify the connection</h2>
+    <ol>
+      <li>Refresh the MCP server list in the app. Inspect the configured folder and command before starting the server.</li>
+      <li>Ask the agent to call <code>index-status</code>. Confirm it reports indexed files and the search mode you expect.</li>
+      <li>Ask for a <code>repo-map</code> and the location of a function you know. Compare the answer with the actual file. The <a href="/mcp-server#example">worked search example</a> shows what to expect.</li>
+    </ol>
     <h2>Troubleshooting</h2>
     <ul>
-      <li><strong>The server doesn't start</strong> — run <code>oce mcp --workspace /path/to/your/repo</code> in a terminal to see the error Windsurf sees.</li>
-      <li><strong><code>oce</code> not found</strong> — re-run with <code>--npx</code> to have the legacy Windsurf installer use <code>npx -y @dhaxor/open-context</code>.</li>
-      <li><strong>Search seems keyword-only</strong> — <code>oce status</code>; then <code>npm install -g @huggingface/transformers</code> and <code>oce index</code> for in-process semantic search.</li>
+      <li><strong>Missing server.</strong> Check the client, scope and config path. The Windsurf installer only targets the older Cascade path.</li>
+      <li><strong>Startup error.</strong> Verify that <code>oce --version</code> works where the agent runs. Confirm that the directory following <code>--workspace</code> exists on that machine.</li>
+      <li><strong>Keyword-only results.</strong> This mode works for names and exact phrases. Review <a href="/docs">indexing options</a> to add semantic search.</li>
     </ul>
+    <p>Local indexing keeps the database on your device. The client can still send retrieved excerpts to a hosted model. Review your settings before using a private repository.</p>
   </section>
 </main>
 
@@ -214,5 +235,6 @@ cd ~/code/web   &amp;&amp; oce mcp install windsurf --name oce-web</pre>
 </footer>
 
 <script src="/site.js" defer></script>
+<script type="module" src="/guide-tools.mjs"></script>
 </body>
 </html>

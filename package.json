@@ -73,7 +73,7 @@
     "verify:extension": "npm --prefix extension run verify",
     "verify": "npm run verify:core && npm run verify:extension",
     "build:web": "node scripts/build-benchmarks.mjs && node scripts/build-site.mjs",
-    "check:web": "node scripts/build-site.mjs --check"
+    "check:web": "node scripts/build-site.mjs --check && node --test scripts/test-guide-examples.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

@@ -101,7 +101,7 @@ oce search "auth middleware"</pre>
     <div class="doc-card">
       <span class="tag">MCP</span>
       <h2>Plug into Claude Code, Cursor, or any MCP client</h2>
-      <p>One command writes your client's MCP config. Retrieval, symbol, repo-map and memory tools become your assistant's ground truth.</p>
+      <p>Choose the <a href="/mcp-server#configuration">configuration for your client</a> and check the project path before starting a server.</p>
       <pre>oce mcp install claude-code
 # or: cursor · vscode · windsurf · claude-desktop
 oce mcp install          # list them</pre>
@@ -138,18 +138,20 @@ oce index</pre>
     <p>Voyage-code-3 gives the best code-retrieval numbers; it needs a key.</p>
 
     <h2 id="connect">Connect your MCP client</h2>
-    <p>Run this in the project you want indexed. It merges an <code>open-context</code> server into the client's own config (keeping the servers already there) and never overwrites a file it can't read:</p>
+    <p>For an installer command, start in the project folder and add <code>--print</code> to preview the change. For the two manual setups, follow the linked guide. Keep other entries in the same file. Check for an existing <code>open-context</code> entry first.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>client</th><th>command</th><th>writes</th></tr></thead>
       <tbody>
         <tr><td><a href="/claude-code">Claude Code</a></td><td><code>oce mcp install claude-code</code></td><td><code>.mcp.json</code> — or <code>--scope user</code> for every project</td></tr>
         <tr><td><a href="/cursor">Cursor</a></td><td><code>oce mcp install cursor</code></td><td><code>.cursor/mcp.json</code></td></tr>
-        <tr><td><a href="/vscode#copilot">VS Code (Copilot)</a></td><td><code>oce mcp install vscode</code></td><td><code>.vscode/mcp.json</code></td></tr>
-        <tr><td><a href="/windsurf">Windsurf</a></td><td><code>oce mcp install windsurf</code></td><td><code>~/.codeium/windsurf/mcp_config.json</code></td></tr>
+        <tr><td><a href="/vscode#copilot">VS Code with Copilot</a></td><td><a href="/vscode#copilot">Manual Copilot configuration</a></td><td>Workspace-root <code>.mcp.json</code> using <code>mcpServers</code></td></tr>
+        <tr><td><a href="/vscode#editor">VS Code editor format</a></td><td><code>oce mcp install vscode</code></td><td><code>.vscode/mcp.json</code> using <code>servers</code></td></tr>
+        <tr><td><a href="/windsurf#step-2">Devin Local</a></td><td><a href="/windsurf#step-2">Manual Devin configuration</a></td><td><code>.devin/mcp_config.json</code> for a project</td></tr>
+        <tr><td><a href="/windsurf#legacy-cascade">Legacy Windsurf Cascade</a></td><td><code>oce mcp install windsurf</code></td><td><code>~/.codeium/windsurf/mcp_config.json</code></td></tr>
         <tr><td><a href="/claude-desktop">Claude Desktop</a></td><td><code>oce mcp install claude-desktop</code></td><td><code>claude_desktop_config.json</code></td></tr>
       </tbody>
     </table></div>
-    <p><code>--print</code> previews the change, <code>--remove</code> undoes it, and <code>--npx</code> starts the server through npx when <code>oce</code> isn't on the client's PATH. The client then gets <code>codebase-retrieval</code>, <code>repo-map</code>, <code>find-symbol-definition</code>, <code>find-symbol-references</code>, <code>read-file</code>, <code>list-files</code>, <code>index-status</code> and the memory tools — all served from the local index. The first start indexes the workspace; after that, indexing is incremental.</p>
+    <p>For <code>oce mcp install</code> entries, <code>--remove</code> removes the named server. Review the client’s command and source folder before starting. Ask the assistant to call <code>index-status</code>, then <code>codebase-retrieval</code> for a known feature. <a href="/mcp-server#example">Compare with a recorded search</a>.</p>
 
     <h2>One endpoint for a whole team</h2>
     <p>Serve one index over Streamable HTTP with a bearer token, and point any HTTP-capable client at it:</p>

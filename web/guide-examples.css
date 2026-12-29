@@ -1,0 +1,87 @@
+/* Interactive guide examples follow the editor palette in oce.css. */
+section.doc [id], .hero [id] { scroll-margin-top: 92px; }
+section.doc a.btn-primary { color: #06222c; }
+section.doc a.btn-ghost { color: var(--ink); }
+section.doc :is(td, th), .hero :is(code, h1) { overflow-wrap: anywhere; }
+.hero .updated { color: var(--ink-2); }
+section.doc :is(h2, h3, code, p, li), .guide-example { overflow-wrap: anywhere; }
+section.doc pre { max-width: 100%; }
+section.doc pre code { overflow-wrap: inherit; }
+section.doc .guide-example [hidden] { display: none; }
+.guide-example {
+  margin-block: 18px;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  padding: clamp(12px, 3vw, 22px);
+  border-radius: var(--r-m);
+  min-width: 0;
+}
+.guide-example label, .guide-example legend { font-size: 15px; font-weight: 500; }
+.guide-example fieldset { padding: 0; border: none; min-width: 0; margin: 0; }
+.guide-example legend { margin-bottom: 10px; padding: 0; }
+.guide-example select, .guide-example input[type=text], .guide-example button, .example-choices label {
+  color: var(--ink);
+  font: 500 15px/1.4 var(--sans);
+  background: var(--lift);
+  border: 1px solid #526477;
+  min-height: 44px;
+  border-radius: var(--r-s, 6px);
+  padding: 9px 13px;
+}
+.guide-example input[type=text], .guide-example select {
+  background: var(--void);
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+  color-scheme: dark;
+}
+.guide-example select { display: block; max-width: 430px; margin-top: 7px; }
+.guide-example input[aria-invalid] { border-color: var(--del); }
+.guide-example button, .guide-example select, .example-choices label, .example-choices input { cursor: pointer; }
+.guide-example button { color: var(--prompt); }
+.guide-example button:hover, .example-choices label:hover { border-color: var(--prompt); }
+.guide-example button:disabled { cursor: default; color: var(--ink-2); }
+.guide-example :focus-visible, .example-choices label:has(input:focus-visible) {
+  outline: 2px solid var(--prompt);
+  outline-offset: 3px;
+}
+.path-row, .example-top, .example-choices { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.path-row { margin: 7px 0; }
+.path-row input { flex: 1 1 260px; }
+.example-top { justify-content: space-between; }
+.example-top strong { font: 500 14px/1.55 var(--mono); color: var(--ink-2); }
+.guide-example label:not([hidden]) + [data-folder-picker] { margin-top: 16px; }
+.guide-example [data-enhance]:not([hidden]):has(> :not([hidden])) + .example-top { margin-top: 18px; }
+.guide-status:not(:empty) { font-size: 14px; margin-top: 10px; color: var(--ink); }
+.guide-example:has([aria-invalid]) .guide-status { color: var(--del); }
+section.doc .guide-example .guide-note { font-size: 14px; color: var(--ink-2); line-height: 1.55; }
+section.doc .guide-example pre, section.doc .worked-example pre {
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.55 var(--mono);
+  margin: 12px 0 0;
+  background: var(--void);
+  border: 1px solid var(--edge);
+}
+section.doc .guide-example pre code, section.doc .worked-example pre code { font-size: inherit; }
+.example-choices label { display: flex; gap: 9px; align-items: center; }
+.example-choices input { margin: 0; accent-color: var(--prompt); }
+.example-choices label:has(:checked) { border-color: var(--prompt); background: #102730; }
+section.doc .example-table table { font: 14px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
+.example-table caption { text-align: left; font: 500 15px/1.6 var(--sans); padding: 8px 0; }
+section.doc .example-table :is(td, th) { padding: 7px 8px; color: var(--ink); }
+section.doc .example-table [data-result=pass] { color: #66cf83; }
+section.doc .example-table [data-result=fail] { color: var(--del); }
+.example-verdict { margin-top: 17px; }
+.example-verdict strong { color: var(--prompt); font-family: var(--mono); font-size: 15px; }
+section.doc .example-verdict p { margin-top: 4px; color: var(--ink-2); }
+section.doc .worked-example summary { color: var(--prompt); cursor: pointer; padding: 14px 0; }
+section.doc .worked-example summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (max-width: 540px) {
+  section.doc .example-table :is(td, th) { padding: 7px 3px; }
+  section.doc .example-table table { font-size: 12px; }
+  .example-choices label { flex: 1 1 100%; }
+  section.doc .guide-example pre { padding: 9px; font-size: 12px; }
+  section.doc pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
