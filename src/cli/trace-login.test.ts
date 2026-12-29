@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loginEntry, loginEntryPath } from "./login-entry";
 import { loginOptions } from "./trace-login";
+
+const runShortcut = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  execFileSync: runShortcut,
+}));
 
 const id = "9".repeat(64),
   digest = "a".repeat(64);
@@ -100,6 +107,29 @@ describe("Sign-in launch", () => {
     expect(() => loginEntry(id, digest, "/bin/node", "%f", "linux")).toThrow("percent");
     expect(() => loginEntry(id, digest, "/bin/node\nExec=x", "y", "linux")).toThrow("arguments");
     expect(() => loginEntry(id, "invalid", "/bin/node", "y", "linux")).toThrow("arguments");
+  });
+  it("keeps a slow Windows shortcut bounded and discards a timed-out partial file", () => {
+    const previous = Object.getOwnPropertyDescriptor(process, "platform")!;
+    let partial = "";
+    runShortcut.mockImplementationOnce((_exe, _args, { timeout, env }) => {
+      expect(timeout).toBeGreaterThan(20_000);
+      expect(timeout).toBeLessThan(145_000); // outer service timeout in check-login
+      partial = env.TRACE_SHORTCUT;
+      writeFileSync(partial, "incomplete");
+      throw Object.assign(new Error("launcher timeout"), { code: "ETIMEDOUT" });
+    });
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    vi.stubEnv("SystemRoot", resolve("Windows"));
+    try {
+      expect(() => loginEntry(id, digest, "node.exe", "trace-login.js")).toThrow(
+        "Windows timed out creating the Trace shortcut. Sign-in launch was not enabled.",
+      );
+      expect(partial).toBeTruthy();
+      expect(existsSync(partial)).toBe(false);
+    } finally {
+      Object.defineProperty(process, "platform", previous);
+      vi.unstubAllEnvs();
+    }
   });
   it("uses literal launchd arguments without respawning a stopped supervisor", () => {
     const plist = loginEntry(id, digest, "/a & b/node", "/lib/<trace>.js", "darwin").toString();
