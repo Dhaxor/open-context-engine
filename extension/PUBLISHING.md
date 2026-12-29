@@ -84,6 +84,32 @@ under a specific Electron:
 ELECTRON_RUN_AS_NODE=1 npx electron@43.6.0 scripts/smoke-native.cjs .
 ```
 
+The VSIX contains the extension host and three webviews in `dist`. The
+OpenAI client is part of the host bundle. Only its license ships separately.
+The verifier rejects extra build outputs and runtime modules resolved from
+outside the extracted extension.
+
+To exercise the packaged files without installing in your working profile,
+unzip one trusted, locally generated VSIX into an empty directory outside
+the checkout. From `extension/`, run the tests with an installed VS Code.
+
+```sh
+OCE_TEST_EXTENSION_DIR=/absolute/path/to/unpacked/extension \
+  OCE_TEST_VSCODE=/absolute/path/to/code npm run test:e2e
+```
+
+Use the editor's executable, including the full path to `Code.exe` on
+Windows. The test uses an isolated workspace, a temporary profile, a local
+model fixture and the tests from the checkout. On headless Linux run the
+command under Xvfb. Stable VS Code uses the packaged files in CI.
+
+One rewind case uses VS Code's own file deletion. Choose a temporary
+directory on a volume that supports the editor's Trash. On Linux a
+temporary directory on the home filesystem is usually suitable. A second
+run with `OCE_E2E_EXPECT_TRASH_REFUSAL=1` on a mount known to refuse Trash
+must keep the original bytes, report zero restored files and warn about
+the skipped path. Keep the variable unset for the normal run.
+
 F5 (the dev host) needs no native step: `better-sqlite3` loads its prebuild
 straight from `node_modules`.
 

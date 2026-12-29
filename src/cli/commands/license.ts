@@ -1,3 +1,4 @@
+import { localInference, saveInference, savedInference } from "../../core/inference-policy";
 import { resolveActivationEmail } from "../config";
 import * as fs from "fs";
 import * as path from "path";
@@ -108,6 +109,9 @@ export function registerMiscCommands(program: import("commander").Command, io: C
     .option("-p, --provider <name>", "Configure this provider directly instead of listing options")
     .option("--llm-model <model>", "Model to record (default: the provider's)")
     .option("--embeddings <provider>", "Record the embedding provider for semantic search: local | ollama | voyage | openai | none")
+    .option("--zero-cost", "Persist local-only inference for all projects and block paid escalation")
+    .option("--allow-paid", "Explicitly disable the local-only inference guard for future sessions")
+    .option("--llm-base-url <url>", "Local inference endpoint for --zero-cost (e.g. llama.cpp at http://127.0.0.1:8080/v1)")
     .option("--global", "Save the choice for every project (~/.open-context/config.json) instead of this folder")
     .option("--json", "Emit the detected state as JSON")
     .action(async (opts: any, command: import("commander").Command) => {
@@ -115,6 +119,27 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       const { probeOllama } = await import("../../core/ollama");
       if (opts.global && command.getOptionValueSource("workspace") === "cli") {
         io.fatal("--global saves for every project and -w for one. Use one of them.");
+      }
+      if (opts.allowPaid && opts.zeroCost) io.fatal("Choose either --zero-cost or --allow-paid.");
+      if (opts.zeroCost) {
+        const setting=localInference({provider:opts.provider,model:opts.llmModel,address:opts.llmBaseUrl,embedding:opts.embeddings});
+        saveInference(setting);
+        text("Zero-cost mode enabled for all projects. "+setting.model+" · "+setting.address+" · embeddings "+setting.embedding+". Restart active sessions.");
+        return;
+      }
+      if (opts.allowPaid) {
+        if(opts.provider||opts.llmModel||opts.llmBaseUrl||opts.embeddings)io.fatal("Disable zero-cost mode separately before changing providers.");
+        saveInference(null);
+        text("Zero-cost mode disabled. Restart Trace to use configured providers. Hosted usage can incur charges.");
+        return;
+      }
+      if (opts.llmBaseUrl) io.fatal("Use --llm-base-url with --zero-cost.");
+      const guard=savedInference();
+      if (guard && (opts.provider || opts.embeddings))
+        io.fatal("Zero-cost mode is active. Use oce setup --zero-cost with a local provider or explicitly run oce setup --allow-paid.");
+      if (guard && !opts.json) {
+        text("Zero-cost mode · "+guard.model+" · "+guard.address+" · "+guard.embedding+" embeddings. Change using oce setup --zero-cost.");
+        return;
       }
       const target = setupTarget(opts);
 
@@ -135,7 +160,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
         if (!opts.provider) return;
       }
 
-      const ollama = await probeOllama();
+      const ollama = guard ? {up:false,models:[]} : await probeOllama();
       const detected = PROVIDER_PRESETS
         .map(p => ({ preset: p, key: keyFor(p) }))
         .filter(d => d.key || (d.preset.id === "ollama" && ollama.up));
@@ -143,6 +168,7 @@ export function registerMiscCommands(program: import("commander").Command, io: C
       if (opts.json) {
         json({
           ollama,
+          zeroCost: guard,
           ready: detected.map(d => d.preset.id),
           presets: PROVIDER_PRESETS.map(p => ({ id: p.id, label: p.label, cost: p.cost, model: p.model })),
         });
@@ -217,10 +243,19 @@ export function registerMiscCommands(program: import("commander").Command, io: C
     .option("--type <type>", "Only events of this type (run-start, tool-call, run-end, mcp, …)")
     .option("--since <date>", "Only events at/after this ISO date/time")
     .option("--limit <n>", "Show only the last N matching events", "50")
+    .option("--export-summary <file>", "Save aggregate counts, policy controls and the verified chain head, omitting event payloads")
     .option("--verify", "Verify the hash chain and report tampering")
     .option("--json", "Print raw JSONL events")
-    .action((opts: any) => {
+    .action(async (opts: any) => {
       const dir = defaultAuditDir(opts.workspace, opts.storePath);
+      if(opts.exportSummary!==undefined){
+        if(opts.type||opts.since||opts.json)throw Error("Summary export checks the complete local log. Omit filters and --json.");
+        const {exportAudit}=await import("../../core/audit-report");
+        const summary=exportAudit(opts.exportSummary,path.join(dir,"audit.jsonl"),loadPolicy(opts.workspace));
+        text("Audit summary saved · "+summary.chain.state+" · "+summary.chain.checked+" events verified.");
+        if(summary.chain.state!=="intact")io.fail("The audit file could not be fully verified.");
+        return;
+      }
       const all = readAuditEvents(dir);
       if (!all.length) { if (opts.json) json([]); else text(`No audit events found in ${dir}.`); return; }
       if (opts.verify) {

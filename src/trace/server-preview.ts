@@ -17,6 +17,8 @@ export interface ServerPreview {
   route: string;
 }
 export interface LaunchReview extends ServerPreview {
+  keep?: boolean;
+  reuse?: boolean;
   steps?: PreviewStep[];
   tree: string;
   ticket: string;
@@ -93,7 +95,7 @@ export async function previewCopy(
   return { cwd, tree, entries, bytes, excluded };
 }
 
-async function materialize(copy: PreviewCopy, root: string, signal: AbortSignal) {
+export async function materialize(copy: PreviewCopy, root: string, signal: AbortSignal) {
   let next = 0;
   while (next < copy.entries.length) {
     signal.throwIfAborted();
@@ -254,84 +256,213 @@ async function during<T>(
 }
 
 export type CaptureInput = {
+  keep?: boolean;
+  reuse?: string;
   viewport: boolean | "tablet";
   click?: string;
   expect?: string;
   steps?: PreviewStep[];
 };
-export async function runPreview(
+export type DevServerState =
+  | { running: false }
+  | { running: true; tree: string; expires: number; owner: boolean };
+type RunningServer = {
+  owner: object;
+  revision: string;
+  tree: string;
+  dir: string;
+  port: number;
+  child: ChildProcess;
+  ended: Promise<number | null>;
+  expires: number;
+  timer: NodeJS.Timeout;
+  generation: string;
+  paths: string;
+};
+const lifetime = 30 * 60 * 1000;
+async function prepare(
+  copy: PreviewCopy,
+  config: ServerPreview,
+  cwd: string,
+  home: string,
+  signal: AbortSignal,
+) {
+  await fs.mkdir(home, { mode: 0o700 });
+  await fs.mkdir(cwd, { mode: 0o700 });
+  await materialize(copy, cwd, signal);
+  if (config.build)
+    await during(config.build, cwd, childEnv(home, 0), signal, "Preview build", 120000, async (exit) => {
+      const code = await exit;
+      if (code !== 0)
+        throw Error(
+          "Preview build failed" +
+            (code === null ? "." : " (exit " + code + ").") +
+            " Check the command and dependencies.",
+        );
+    });
+}
+const cleanCopy = (dir: string) =>
+  fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+// One approved process per host. A live process may have its own mutable state.
+// Ticket the precise instance, even when two copies have the same tree.
+export class DevelopmentServer {
+  private current?: RunningServer;
+  private stopping?: Promise<void>;
+  state(owner: object): DevServerState {
+    const s = this.current;
+    return s
+      ? { running: true, tree: s.tree, expires: s.expires, owner: owner === s.owner }
+      : { running: false };
+  }
+  bind(owner: object, revision: string, copy: PreviewCopy, input: CaptureInput) {
+    const s = this.current;
+    if (!s) return input;
+    if (
+      s.owner !== owner ||
+      s.tree !== copy.tree ||
+      s.revision !== revision ||
+      s.paths !== evidence(copy, { viewport: false }) ||
+      !input.keep
+    )
+      throw Error(
+        "Another server is active or the snapshot changed. Stop the running server before launching a new one.",
+      );
+    return { ...input, reuse: s.generation };
+  }
+  async stop() {
+    const s = this.current;
+    if (!s) return this.stopping;
+    this.current = undefined;
+    clearTimeout(s.timer);
+    this.stopping = (async () => {
+      try {
+        await stop(s.child);
+      } finally {
+        await cleanCopy(s.dir);
+      }
+    })();
+    try {
+      await this.stopping;
+    } finally {
+      this.stopping = undefined;
+    }
+  }
+  async capture(
+    owner: object,
+    revision: string,
+    copy: PreviewCopy,
+    config: ServerPreview,
+    input: CaptureInput,
+    signal: AbortSignal,
+    capture = inspectApp,
+  ): Promise<Inspection> {
+    signal.throwIfAborted();
+    await this.stopping;
+    const started = Date.now();
+    let s = this.current;
+    if (input.reuse !== s?.generation) throw Error("The preview service changed. Review the launch again.");
+    if (!s) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "trace-preview-"));
+      try {
+        const cwd = path.join(dir, "app"),
+          home = path.join(dir, "home");
+        await prepare(copy, config, cwd, home, signal);
+        const port = await portNumber();
+        signal.throwIfAborted();
+        if (this.current) throw Error("Another preview started.");
+        const { child, ended } = start(config.command, cwd, childEnv(home, port));
+        const expire = () => {
+          if (this.current === s) void this.stop().catch(() => {});
+        };
+        const timer = setTimeout(expire, lifetime);
+        timer.unref();
+        s = this.current = {
+          owner,
+          tree: copy.tree,
+          revision,
+          dir,
+          port,
+          child,
+          ended,
+          expires: Date.now() + lifetime,
+          timer,
+          generation: randomUUID(),
+          paths: evidence(copy, { viewport: false }),
+        };
+        ended.then(expire, expire);
+      } catch (e) {
+        await cleanCopy(dir);
+        throw e;
+      }
+    } else this.bind(owner, revision, copy, input);
+    const session = s;
+    const local = new AbortController();
+    const running = AbortSignal.any([local.signal, signal]);
+    const timer = setTimeout(() => local.abort(Error("Preview server timed out.")), 90000);
+    const cancelled = new Promise<never>((_, reject) => {
+      if (running.aborted) reject(running.reason);
+      else running.addEventListener("abort", () => reject(running.reason), { once: true });
+    });
+    let keep = false;
+    try {
+      const address = new URL(config.route, "http://127.0.0.1:" + session.port);
+      const result = await Promise.race([
+        cancelled,
+        session.ended.then((code): never => {
+          throw Error(
+            "Preview server stopped" +
+              (code === null ? "." : " (exit " + code + ").") +
+              " Listen on HOST and PORT and keep the server in the foreground.",
+          );
+        }),
+        (async () => {
+          while (!(await connect(session.port, running))) await delay(120, undefined, { signal: running });
+          running.throwIfAborted();
+          return capture(
+            address.href,
+            input.viewport,
+            input.expect,
+            input.steps ?? (input.click ? [input.click] : []),
+            undefined,
+            running,
+          );
+        })(),
+      ]);
+      if (this.current !== session) throw Error("Preview server stopped.");
+      keep = !!input.keep;
+      return {
+        ...result,
+        snapshot: {
+          entry: config.route,
+          tree: copy.tree,
+          ...(input.steps ? { steps: input.steps } : { click: input.click, expected: input.expect }),
+          elapsedMs: Date.now() - started,
+        },
+      };
+    } finally {
+      clearTimeout(timer);
+      local.abort();
+      if (!keep) await this.stop();
+    }
+  }
+}
+export function runPreview(
   copy: PreviewCopy,
   config: ServerPreview,
   input: CaptureInput,
   signal: AbortSignal,
   capture = inspectApp,
 ): Promise<Inspection> {
-  signal.throwIfAborted();
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "trace-preview-"));
-  const cwd = path.join(dir, "app"),
-    home = path.join(dir, "home");
-  const started = Date.now();
-  try {
-    await fs.mkdir(home, { mode: 0o700 });
-    await fs.mkdir(cwd, { mode: 0o700 });
-    await materialize(copy, cwd, signal);
-    if (config.build)
-      await during(config.build, cwd, childEnv(home, 0), signal, "Preview build", 120000, async (exit) => {
-        const code = await exit;
-        if (code !== 0)
-          throw Error(
-            "Preview build failed" +
-              (code === null ? "." : " (exit " + code + ").") +
-              " Check the command and dependencies.",
-          );
-      });
-    const port = await portNumber();
-    const env = childEnv(home, port);
-    const address = new URL(config.route, "http://127.0.0.1:" + port);
-    const result = await during(
-      config.command,
-      cwd,
-      env,
-      signal,
-      "Preview server",
-      90000,
-      async (exit, running) => {
-        const stopped = exit.then((code): never => {
-          throw Error(
-            "Preview server stopped" +
-              (code === null ? "." : " (exit " + code + ").") +
-              " Listen on HOST and PORT and keep the server in the foreground.",
-          );
-        });
-        return Promise.race([
-          stopped,
-          (async () => {
-            while (!(await connect(port, running))) await delay(120, undefined, { signal: running });
-            running.throwIfAborted();
-            return capture(
-              address.href,
-              input.viewport,
-              input.expect,
-              input.steps ?? (input.click ? [input.click] : []),
-              undefined,
-              running,
-            );
-          })(),
-        ]);
-      },
-    );
-    return {
-      ...result,
-      snapshot: {
-        entry: config.route,
-        tree: copy.tree,
-        ...(input.steps ? { steps: input.steps } : { click: input.click, expected: input.expect }),
-        elapsedMs: Date.now() - started,
-      },
-    };
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
+  return new DevelopmentServer().capture(
+    {},
+    "",
+    copy,
+    config,
+    { ...input, keep: false, reuse: undefined },
+    signal,
+    capture,
+  );
 }
 // Tickets live in this server process only and cannot be transferred to
 // another session. A second review or an attempted launch replaces the first.
@@ -362,6 +493,7 @@ export class PreviewGate {
     });
     return {
       ...this.config,
+      ...(input.keep ? { keep: true, reuse: !!input.reuse } : {}),
       ...(input.steps ? { steps: input.steps } : {}),
       ticket,
       branch,
@@ -392,6 +524,7 @@ export class PreviewGate {
   }
 }
 export function previewInput(body: {
+  keep?: unknown;
   viewport?: unknown;
   click?: unknown;
   expected?: unknown;
@@ -399,6 +532,7 @@ export function previewInput(body: {
 }): CaptureInput {
   if (body.viewport !== "desktop" && body.viewport !== "tablet" && body.viewport !== "mobile")
     throw Error("Select a viewport.");
+  const mode = body.keep === true ? { keep: true } : {};
   const viewport = body.viewport === "tablet" ? "tablet" : body.viewport === "mobile";
   if (body.steps !== undefined) {
     if (body.click !== undefined || body.expected !== undefined)
@@ -410,8 +544,8 @@ export function previewInput(body: {
       if (!step.click && !step.expected) throw Error("Step " + (i + 1) + " is empty.");
       return step;
     });
-    return { viewport, steps };
+    return { viewport, steps, ...mode };
   }
   const step = readStep({ click: body.click, expected: body.expected });
-  return { viewport, click: step.click, expect: step.expected };
+  return { viewport, click: step.click, expect: step.expected, ...mode };
 }

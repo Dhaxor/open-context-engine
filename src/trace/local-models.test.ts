@@ -8,6 +8,8 @@ import {
   ModelTransfer,
   unloadLocal,
 } from "./local-models";
+import { localInference } from "../core/inference-policy";
+import { findPreset } from "../agent/presets";
 import { AgentHub } from "./hub";
 import { engineKey } from "./routing";
 import { startTraceServer } from "./server";
@@ -21,6 +23,13 @@ const entry = {
 };
 const tags = (...models: unknown[]) => Response.json({ models });
 afterEach(() => vi.restoreAllMocks());
+
+it("offers the exact Ollama setup model and keeps memory suggestions ordered by size", () => {
+  const { model } = localInference();
+  expect(model).toBe(findPreset("ollama")?.model);
+  expect(catalogue.find((entry) => entry.name === model)?.size).toBe(4_700_000_000);
+  expect(catalogue.every((entry, i) => !i || entry.size > catalogue[i - 1].size)).toBe(true);
+});
 
 it("keeps setup offline until enabled, and explains low-memory hosts without inventing capacity", async () => {
   const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("offline"));
@@ -187,6 +196,66 @@ it("checks tool shape and arguments without executing the synthetic tool or chan
   await expect(run()).resolves.toMatchObject({ tokens: 6 });
   expect(hub.selected).toBe("trace");
 });
+
+it("does not turn renderer approvals, concurrent prompts or late decisions into native downloads", async () => {
+  const transfer = new ModelTransfer();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(Error("no registry"));
+  let resolve!: (approved: boolean) => void;
+  const confirm = vi.fn(
+    () =>
+      new Promise<boolean>((done) => {
+        resolve = done;
+      }),
+  );
+  await expect(transfer.review("unlisted", undefined, confirm)).rejects.toThrow(/catalogue/);
+  await expect(transfer.review(name, "https://example.test", confirm)).rejects.toThrow();
+  expect(confirm).not.toHaveBeenCalled();
+  const first = transfer.review(name, "http://127.0.0.1:8123", confirm);
+  expect(confirm).toHaveBeenCalledWith({ name, size: catalogue[0].size, origin: "http://127.0.0.1:8123" });
+  await expect(transfer.review(name, undefined, confirm)).rejects.toThrow(/Wait/);
+  expect(() => transfer.start(name)).toThrow(/Wait/);
+  resolve(false);
+  expect(await first).toBeNull();
+  const second = transfer.review(name, "http://127.0.0.1:8123", confirm);
+  transfer.close();
+  resolve(true);
+  await expect(second).rejects.toThrow(/Wait/);
+  expect(transfer.status()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("requires the trusted review callback even with a renderer approval and a management flag", async () => {
+  const hub = new AgentHub({ hub: "ollama" }, "native");
+  const session = { hub, workspaceTools: {}, interrupt() {} } as any;
+  const review = vi.fn(async () => false);
+  const api = await startTraceServer({ session, manageModels: true, reviewModelDownload: review });
+  try {
+    const post = (control: string, model = name) =>
+      fetch("http://127.0.0.1:" + api.port + "/api/workspace", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + api.token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "modelTransfer",
+          name: model,
+          control,
+          approved: true,
+          size: 1,
+          origin: "https://example.test",
+        }),
+      });
+    expect((await post("start")).ok).toBe(false);
+    expect((await post("review", "not-listed")).ok).toBe(false);
+    expect(review).not.toHaveBeenCalled();
+    const denied = await post("review");
+    expect(denied.ok).toBe(true);
+    expect(await denied.json()).toBeNull();
+    expect(review).toHaveBeenCalledWith({ name, size: catalogue[0].size, origin: hub.ollama });
+    expect(await (await post("status")).json()).toBeNull();
+  } finally {
+    await api.close();
+  }
+});
+
 it("gates downloads by launch option, authenticated loopback and an explicit model review", async () => {
   for (const options of [
     { manageModels: false },

@@ -126,8 +126,9 @@ export async function serviceMap(
   signal?: AbortSignal,
   protocol: ServiceProtocol = "http",
   wide = false,
+  focus?: ReadonlySet<string>,
 ) {
-  const limits = wide
+  const limits = focus ? {files:64,bytes:1024*1024,sites:120} : wide
     ? { files: 1024, bytes: 16 * 1024 * 1024, sites: 1000 }
     : { files: 256, bytes: 4 * 1024 * 1024, sites: 500 };
   const reached = new Set<keyof typeof limits>();
@@ -174,7 +175,7 @@ export async function serviceMap(
         )
           ? 0
           : 1;
-      candidates.sort((a, b) => weight(a) - weight(b) || a.localeCompare(b));
+      candidates.sort((a, b) => Number(!!focus?.has(b))-Number(!!focus?.has(a)) || weight(a) - weight(b) || a.localeCompare(b));
       const hashes = tools.indexedHashes();
       let bytes = 0,
         hits = 0;

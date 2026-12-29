@@ -70,6 +70,12 @@ if (process.argv[1] === cli) {
     }
     if (u.hostname === "api.atlassian.com") {
       assert.equal(init.headers.authorization, "Bearer mock-jira-only");
+      if (init.method === "POST") {
+        assert.equal(u.pathname, "/ex/jira/" + team + "/rest/api/3/issue/80/comment");
+        const doc = JSON.parse(init.body).body;
+        assert.equal(doc.content[0].content[0].text, "Focus retained after verification.");
+        return Response.json({ id: "900" });
+      }
       return Response.json({
         issues: [
           {
@@ -138,6 +144,25 @@ if (process.argv[1] === cli) {
         );
         if (process.env.STUDIO_SCREENSHOTS)
           await p.screenshot({ path: path.join(process.env.STUDIO_SCREENSHOTS, name + ".png") });
+      }
+      if (!publicRead) {
+        const reply = p.getByRole("dialog", { name: "Issue comment" });
+        await button("Fleet mode").click();
+        await button("Issue comment").click();
+        await reply.getByLabel("Destination").selectOption({ label: "Jira · APP · " + team });
+        await reply.getByRole("combobox", {name:"Issue",exact:true}).selectOption("APP-42").catch(async e=>{console.error(await reply.innerText());throw e;});
+        await reply.getByLabel("Comment", { exact: true }).fill("Focus retained after verification.");
+        await button("Review comment").click();
+        await button("Post to Jira").waitFor();
+        await inspect("comment-review", reply);
+        await p.setViewportSize({ width: 375, height: 812 });
+        await inspect("comment-mobile", reply);
+        await button("Post to Jira").click();
+        await reply.getByText("Posted to Jira · APP-42.").waitFor();
+        await button("Done").click();
+        await p.setViewportSize({ width: 1440, height: 900 });
+        await button("Focus mode").click();
+        assert.equal(calls(), 0);
       }
       await button("Run task").click();
       await goal.fill("Keep the module public.");
@@ -251,7 +276,7 @@ if (process.argv[1] === cli) {
       assert.doesNotMatch(task.goal, /Keep the public API|excluded-actor|UX-4|APP-42/);
       assert.deepEqual(errors, []);
       console.log(
-        "Live issue fixtures passed refresh, stale and closed checks, source isolation, removal, five accessibility scans, mobile and verified worktree.",
+        "Live issue fixtures passed refresh, stale and closed checks, source isolation, removal, seven accessibility scans, reviewed Jira comment, mobile and verified worktree.",
       );
     } finally {
       await b.close();

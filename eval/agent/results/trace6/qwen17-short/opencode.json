@@ -1,0 +1,73 @@
+{
+  "suite": "6d745bf17fc5ec61254e2bb361f1877fe3b373d7635494dd703f83d2d862ad9f",
+  "model": "qwen3:1.7b",
+  "modelDigest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "harness": "OpenCode 1.19.6",
+  "rates": {
+    "input": 0,
+    "output": 0
+  },
+  "results": [
+    {
+      "id": "fix-failing-test",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180007
+    },
+    {
+      "id": "create-module",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 7978,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 136774
+    },
+    {
+      "id": "rename-symbol",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180124
+    },
+    {
+      "id": "delete-dead-code",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180113
+    },
+    {
+      "id": "add-endpoint",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180067
+    },
+    {
+      "id": "test-driven-feature",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180155
+    },
+    {
+      "id": "cross-file-dependency",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180265
+    },
+    {
+      "id": "precision-edit",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180244
+    }
+  ]
+}

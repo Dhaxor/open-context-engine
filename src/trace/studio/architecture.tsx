@@ -2,7 +2,9 @@ import { CallerExplorer } from "./callers";
 import {ServiceExplorer} from "./services";
 import * as React from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Network, RotateCw, Search } from "lucide-react";
-import type { Architecture, Link } from "../architecture";
+import {Connections} from "./graph-view";
+import {leadFile,viewAt,type Location} from "../graph-view";
+import type { Architecture } from "../architecture";
 import { references, symbolPaths, type Reference } from "../symbol-paths";
 import type { EvidenceAnchor, TraceTransport } from "./transport";
 import { basename } from "../format";
@@ -21,7 +23,8 @@ export function ArchitectureView({
   const trigger = React.useRef<HTMLButtonElement | null>(null);
   const [services,showServices]=React.useState(false);
   const [data, load] = React.useState<Architecture>();
-  const [selection, select] = React.useState<number>();
+  const [selection, select] = React.useState<Location>();
+  const [visited, trail] = React.useState<Location[]>([]);
   const [query, filter] = React.useState("");
   const [version, refresh] = React.useReducer((n) => n + 1, 0);
   const [error, fail] = React.useState("");
@@ -34,6 +37,7 @@ export function ArchitectureView({
     load(undefined);
     fail("");
     select(undefined);
+    trail([]);
     by("all");
     more(30);
     filter("");
@@ -53,16 +57,18 @@ export function ArchitectureView({
     () => data?.modules.slice().sort((a, b) => b.degree - a.degree || a.folder.localeCompare(b.folder)) ?? [],
     [data],
   );
-  const current = data?.modules[selection ?? ordered[0]?.id];
+  const current = data?.modules[selection?.id ?? ordered[0]?.id];
   const name = (project: number) => {
     const root = data?.projects.find((p) => p.index === project)?.workspace;
     return project + 1 + " · " + (root ? basename(root.replaceAll("\\", "/")) : "Project");
   };
   const folder = (id: number) => (data!.modules[id].folder === "." ? "Root" : data!.modules[id].folder);
-  function focus(id: number) {
+  function focus(id:number,file?:string,back?:number) {
+    if(back!==undefined) trail(prev=>prev.slice(0,back));
+    else if(center && (id!==center.id||file!==center.file)) trail(prev=>[...prev.slice(-31),center]);
     location.current++;
     if (!results.some((item) => item.id === id)) filter("");
-    select(id);
+    select({id,file});
     more(30);
     expand(false);
     fail("");
@@ -91,36 +97,11 @@ export function ArchitectureView({
   // Keep the selected destination in view even in a very large map.
   const selectedIndex = current ? results.indexOf(current) : -1;
   const shown = selectedIndex >= 150 ? [results[selectedIndex], ...results.slice(0, 149)] : results.slice(0, 150);
-  const evidence = links.filter((l) => l.from === current?.id || l.to === current?.id);
-  function side(input: boolean) {
-    const others = new Map<number, Link[]>();
-    for (const link of evidence) {
-      const id = input ? link.from : link.to;
-      if (id === current!.id) continue;
-      const rows = others.get(id) ?? [];
-      rows.push(link);
-      others.set(id, rows);
-    }
-    return (
-      <section className="arch-side">
-        <h3>
-          {input ? "Used by" : "Depends on"} · {others.size}
-        </h3>
-        {[...others]
-          .sort((a, b) => b[1].length - a[1].length)
-          .map(([id, rows]) => (
-            <button key={id} onClick={() => focus(id)}>
-              <span>
-                <small>{name(data!.modules[id].project)}</small>
-                {folder(id)}
-              </span>
-              <small>{rows.length}</small>
-            </button>
-          ))}
-        {!others.size && <small>No mapped modules</small>}
-      </section>
-    );
-  }
+  const defaultFile = current && data?.modules.length===1&&!selection ? leadFile(links,current.id):undefined;
+  const center = current && (selection??{id:current.id,file:defaultFile});
+  const map = viewAt(links,center??{id:-1});
+  const evidence = map.related;
+  const primary = current && (leadFile(links,current.id)??current.files[0]);
   if(services)return <ServiceExplorer client={client} open={open} name={name} back={()=>showServices(false)}/>;
   return (
     <>
@@ -133,7 +114,7 @@ export function ArchitectureView({
           <ArrowLeft /> Search
         </button>
         <span>
-          {data ? data.projects.length + " projects · " + data.modules.length + " modules" : "Reading index…"}
+          {data ? data.projects.length + (data.projects.length===1?" project · ":" projects · ") + data.modules.length + (data.modules.length===1?" module":" modules") : "Reading index…"}
         </span>
         <button className="btn" disabled={!data} onClick={()=>{location.current++;showServices(true);}}>Service map</button>
         <Icon label="Refresh architecture" onClick={refresh}>
@@ -142,7 +123,7 @@ export function ArchitectureView({
       </div>
       {error && <p role="alert">{error}</p>}
       {data &&
-        (!current ? (
+        (!current || !center ? (
           <p>No indexed files. Index a project to see its architecture.</p>
         ) : (
           <div className="arch-grid">
@@ -166,10 +147,11 @@ export function ArchitectureView({
                 />
               </label>
               <div className="arch-modules">
+                {data.projects.length === 1 && <small className="graph-project">{name(data.projects[0].index)}</small>}
                 {shown.map((m) => (
                   <button key={m.id} aria-pressed={current.id === m.id} onClick={() => focus(m.id)}>
                     <span>
-                      <small>{name(m.project)}</small>
+                      {data.projects.length > 1 && <small>{name(m.project)}</small>}
                       {folder(m.id)}
                     </span>
                     <small>{m.files.length}</small>
@@ -179,7 +161,7 @@ export function ArchitectureView({
                 {results.length > 150 && <small>Showing 150 modules. Filter to narrow the list.</small>}
               </div>
             </aside>
-            <section className="arch-body" key={current.id + sort}>
+            <section className="arch-body" key={JSON.stringify([current.id,sort,center.file])}>
               <div className="arch-toolbar">
                 <strong>Dependency map</strong>
                 <button
@@ -190,6 +172,7 @@ export function ArchitectureView({
                     if (sort === "all") {
                       const edge = data.links.find((l) => l.kind === "package")!;
                       focus(edge.from);
+                      trail([]);
                       by("package");
                       filter("");
                     } else by("all");
@@ -208,21 +191,11 @@ export function ArchitectureView({
                 trigger.current = button;
                 trace(ref);
               }} />}
-              <div className="arch-flow">
-                {side(true)}
-                <ArrowRight aria-hidden="true" data-empty={!evidence.some((l) => l.from !== current.id)} />
-                <div className="arch-node" aria-live="polite">
-                  <Network />
-                  <small>{name(current.project)}</small>
-                  <strong>{folder(current.id)}</strong>
-                  <span>
-                    {current.files.length} {current.files.length === 1 ? "file" : "files"} · {evidence.length}{" "}
-                    {evidence.length === 1 ? "link" : "links"}
-                  </span>
-                </div>
-                <ArrowRight aria-hidden="true" data-empty={!evidence.some((l) => l.to !== current.id)} />
-                {side(false)}
-              </div>
+              <Connections map={map} center={center} visited={visited} files={current.files.length}
+                name={id=>name(data.modules[id].project)} title={loc=>loc.file??folder(loc.id)}
+                focus={loc=>focus(loc.id,loc.file)} back={i=>focus(visited[i].id,visited[i].file,i)}
+                open={()=>void jump(current.id,center.file!)} canZoom={sort==="all"&&!!primary}
+                zoom={()=>focus(current.id,center.file?undefined:primary)} />
               <h3>Source evidence · {evidence.length}</h3>
               {evidence.some((row) => row.kind === "package") && (
                 <p>

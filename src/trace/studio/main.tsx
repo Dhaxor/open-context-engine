@@ -11,6 +11,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./desk.css";
 import "./focus.css";
 import "./peer.css";
+import "./modes.css";
 
 const root = document.getElementById("root");
 if (root) mount(root);

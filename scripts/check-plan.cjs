@@ -23,7 +23,12 @@ async function checkPlan() {
   const profiles = process.env.TRACE_TEST_PROFILES === "1";
   const plugins = process.env.TRACE_TEST_PLUGINS === "1";
   const catalog = path.join(root, "checks.json");
-  const publish = version => fs.writeFileSync(catalog, JSON.stringify({format:"trace.checks/1",plugins:[{
+  const withSkills=plugins&&profiles;
+  const publish = version => fs.writeFileSync(catalog, JSON.stringify({format:"trace.market/1",
+    skills:[{id:"ledger-tests",version,description:"Exercise the public ledger from a separate client.",skill:{
+      name:"Ledger tests",stages:["tests"],text:"Load from the external consumer.",
+      references:[{name:"case.md",text:"Fixture C requires two independent imports."}]
+    }}],plugins:[{
     id:"release-review",title:"Release review",description:"Keep the patch small and check for unfinished work.",version,
     rules:[{type:"limit",metric:"files",max:6},...(version===2?[{type:"avoid",literals:["FIXME","TODO"]}]:[])]
   }]}));
@@ -140,6 +145,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     if(!q.includes("Current tests step"))process.exit(2);
     if(${profiles}&&!q.includes("Check the exported value twice."))process.exit(4);
     if(${profiles}&&/Preserve public exports|exact output example/.test(q))process.exit(5);
+    if(${withSkills}&&(!q.includes("Load from the external consumer.")||!q.includes("Fixture C requires two independent imports.")))process.exit(6);
     if(${parallel}){
       const fs=require("node:fs"),dir=require("node:path").dirname(process.argv[1]);
       fs.writeFileSync(dir+"/tests.started","");
@@ -308,6 +314,35 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
       await install.click();
       await market.getByText(/Installed · Run/).waitFor();
       await page.setViewportSize({width:1366,height:840});
+      if(withSkills){
+        await button("Agent skills").click();
+        await market.getByRole("button",{name:/Ledger tests/}).click();
+        assert(await button("Install skill").isDisabled());
+        await market.getByText("Fixture C requires two independent imports.").waitFor();
+        const reviewed=market.getByLabel(/reviewed the complete/);
+        const inspect=async label=>{
+          await shot(label);
+          const issues=await market.evaluate(async el=>{
+            const a=await window.axe.run(el,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});
+            const overflow=[el,...el.querySelectorAll(".market,section,nav,footer")].filter(node=>node.scrollWidth>node.clientWidth+1);
+            return [...a.violations.map(v=>[v.id,v.nodes.map(n=>n.target)]),...overflow.map(n=>n.className)];
+          });
+          assert.deepEqual(issues,[]);
+        };
+        await inspect("market-skills");
+        await page.setViewportSize({width:320,height:680});
+        await market.getByLabel("Choose skill").selectOption("ledger-tests");
+        await inspect("market-skills-mobile");
+        await reviewed.check();
+        await button("Install skill").click();
+        await button("Disable skill").click();
+        await button("Enable skill").waitFor();
+        assert(await button("Enable skill").isDisabled());
+        await reviewed.check();
+        await button("Enable skill").click();
+        await button("Disable skill").waitFor();
+        await page.setViewportSize({width:1366,height:840});
+      }
       await market.getByRole("button",{name:"Close",exact:true}).click();
       fs.unlinkSync(catalog);
     }
@@ -424,12 +459,24 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
       assert.equal(await page.locator("select[name=tests]").inputValue(),"acp");
       await button("Profiles and skills").click();
       await picker.selectOption({label:"Release engineering · 2 skills"});
+      if(withSkills){
+        await button("Edit profile").click();
+        await page.getByLabel("Add marketplace skill").selectOption("ledger-tests");
+        assert.equal(await page.getByLabel("Instructions 3").inputValue(),"Load from the external consumer.");
+        await button("Save changes").click();
+        await picker.selectOption({label:"Release engineering · 3 skills"});
+      }
       await button("Use profile").click();
       await page.setViewportSize({width:1366,height:840});
       await page.getByRole("region",{name:"Skill delivery"}).getByText("example.md").waitFor();
       await auditProfile();
       await shot("profile-active");
       assert.equal(requests.length,0);
+    }
+    const share=page.getByRole("checkbox",{name:"Approve sharing for this task"});
+    if(await share.isVisible()){
+      assert(await button("Create plan").isDisabled());
+      await share.check();
     }
     await button("Create plan").click();
     await button("Review plan").waitFor();
@@ -540,10 +587,10 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
       await replay(["base"]);
     }
     await page
-      .locator(".wb-task summary")
+      .locator(".wb-task > div > details > summary")
       .filter({ hasText: /Checks passed|blocked/ })
       .waitFor({ timeout: 90000 });
-    assert.match(await page.locator(".wb-task summary").innerText(), /Checks passed/);
+    assert.match(await page.locator(".wb-task > div > details > summary").innerText(), /Checks passed/);
     if(plugins){
       await button(/^Review( · [0-9]+)?$/).click();
       await page.locator(".review").getByText("Checks passed").waitFor();
@@ -604,7 +651,7 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
         await exit;
         await page.goto(await launch());
         await page.getByText("Reattach worktree", { exact: true }).click();
-        await page.locator(".wb-task summary").filter({ hasText: "paused" }).waitFor();
+        await page.locator(".wb-task > div > details > summary").filter({ hasText: "paused" }).waitFor();
       };
       const prior = read("index.js");
       fs.writeFileSync(path.join(worktree, "index.js"), "// someone else's edit\n");
@@ -651,7 +698,7 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
     fs.writeFileSync(path.join(worktree, "index.js"), saved);
     await button("Roll back task").click();
     await page
-      .locator(".wb-task summary")
+      .locator(".wb-task > div > details > summary")
       .filter({ hasText: /original Git tree verified/ })
       .waitFor();
     assert.equal(read("index.js"), "module.exports = 1;\n");
@@ -689,7 +736,7 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
       const picker=page.getByLabel("Profile version",{exact:true});
       await picker.selectOption({index:1});
       assert.match(await page.locator(".report-profile").innerText(),/1 task · 1 rolled back/);
-      await page.getByText("Skills · Contract checks · Documentation",{exact:true}).waitFor();
+      await page.getByText("Skills · Contract checks · Documentation"+(withSkills?" · Ledger tests":""),{exact:true}).waitFor();
     }
     const group = page.locator(".agent-stats button").filter({ hasText: "Plan · trace + acp" });
     await group.click();
@@ -711,6 +758,7 @@ h1{font-size:52px;letter-spacing:-2px;margin:28px 0}
       for(const req of requests){
         const messages=JSON.stringify(req.messages);
         assert.match(messages,/Check the exported value twice/);
+        assert.doesNotMatch(messages,/external consumer|two independent imports/);
         if(messages.includes("Current docs step")){
           assert.match(messages,/Preserve public exports/);
           assert.match(messages,/exact output example/);

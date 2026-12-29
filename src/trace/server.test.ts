@@ -539,6 +539,35 @@ describe("Trace observer SDK",()=>{
       await once(redirect,"close");
     }
   });
+  it("repairs an expired Studio cursor with clipped text frames, without repeating a model call",async()=>{
+    await server.close();
+    await start({bufferSize:4});
+    let invocations=0;
+    agent.script = async emit => {
+      invocations++;
+      for (let i=0;i<2900;i++)emit({type:"text",text:"x"});
+    };
+    await session.prompt("one very long reply");
+    const snapshot:TraceEnvelope[]=[];
+    session.subscribe(e=>snapshot.push(e),1,true)();
+    expect(snapshot[0]).toMatchObject({seq:0,presentation:"complete"});
+    expect(snapshot.at(-1)?.seq).toBe(session.cursor());
+    expect(snapshot.length).toBeLessThan(30);
+    const res=await fetch(base()+"/api/events?token="+TOKEN+"&view=studio&since=1");
+    const frames=await readEvents(res,snapshot.length);
+    expect(frames.map(e=>e.seq)).toEqual(snapshot.map(e=>e.seq));
+    expect(frames.flatMap(e=>e.event.type==="turn_start"?[e.event.prompt]:[])).toEqual(["one very long reply"]);
+    expect(frames.flatMap(e=>e.event.type==="text"?[e.event.text]:[]).join("")).toBe("x".repeat(2900));
+    const last:TraceEnvelope[]=[];
+    session.subscribe(e=>last.push(e),session.cursor()-2,true)();
+    expect(last).toEqual(session.since(session.cursor()-2));
+    expect(session.since(0)).toHaveLength(4);
+    session.reset();
+    const empty:TraceEnvelope[]=[];
+    session.subscribe(e=>empty.push(e),undefined,true)();
+    expect(JSON.stringify(empty)).not.toContain("one very long reply");
+    expect(invocations).toBe(1);
+  });
   it("detects missing replay history but permits a fresh subscription",async()=>{
     await server.close();
     await start({bufferSize:2});

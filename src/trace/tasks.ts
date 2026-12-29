@@ -1,3 +1,4 @@
+import { acceptancePrompt, recordBaseline, resolved, scoreCriteria, signOff, validateAcceptance, type Acceptance } from "./acceptance";
 import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import * as fs from "node:fs";
@@ -9,6 +10,7 @@ import { ReportStore, type Attempt, type TaskReport } from "./reports";
 import type { TaskWriter, RecoveryContext } from "./scheduler";
 import { checkBindings, profileInstructions, type ProfileUse, type SkillStage } from "./profile";
 import { WorkerReviews } from "./worker-review";
+import { diagnosticPaths, updateSummary, updatedFocus } from "./task-feedback";
 import { engineKey } from "./routing";
 import {
   checkAssignments,
@@ -43,6 +45,11 @@ export interface Task {
   goal: string;
   stage: Stage;
   detail: string;
+  acceptance?: Acceptance;
+  pair?: import("./solutions").Pair;
+  contextPlan?:import("./task-context").ContextSummary;
+  includeSource?:true;
+  reservedUSD?: number;
   recoveryIssue?: RecoveryIssue;
   retries: number;
   /** No tool calls or a turn consisting entirely of local inspections. */
@@ -75,6 +82,8 @@ export interface Task {
   specialists?: string[];
   plan?: TaskPlan;
   assessment?: string;
+  reportSource?:import("./engineering").AdvisorySource;
+  reportKind?:import("./engineering-kinds").EngineeringKind;
   prepared?: boolean;
   elapsedMs?: number;
   repeated?: string[];
@@ -94,15 +103,17 @@ export interface Task {
   log: { stage: Stage; detail: string; time: number }[];
 }
 export interface TaskHost {
+  commands?: readonly string[];
   session: TraceSession;
   targetBranch?: string;
   recoveryContext?(): RecoveryContext;
   checkBranch?(): Promise<void>;
   checkCI?(): Promise<void>;
   /** Only set for a newly issued occurrence. Reattachment never arms a routine. */
-  routine?: { beforeStart():Promise<void>; finish(passed:boolean):void };
+  routine?: { beforeStart():Promise<void>; finish(passed:boolean):void; report?:import("./engineering").AdvisoryRun };
   parallel?(batch:import("./parallel").Batch):Promise<string>;
   review(): Promise<{ revision: string; files: string[]; behind?: boolean }>;
+  existingEdits?(original: string, candidate: string): Promise<string[]>;
   preflight?(signal: AbortSignal): Promise<void>;
   prepare?(signal: AbortSignal): Promise<void>;
   assess?(
@@ -112,6 +123,7 @@ export interface TaskHost {
     signal: AbortSignal,
     meter: import("./hub").ReviewMeter,
   ): Promise<string>;
+  replayTest?(criterion:import("./acceptance").RegressionTest, revision:string,signal:AbortSignal):Promise<import("./acceptance").TestReplay>;
   verify(revision: string, signal: AbortSignal): Promise<Verification>;
 }
 function validateRepeat(repeat: NonNullable<Task["repeat"]>) {
@@ -144,6 +156,37 @@ type Worker = { lesson?:Lesson; stop?: "paused" | "cancelled"; done: Promise<voi
 export class TaskQueue {
   readonly conflicts = new WorkerReviews();
   private rows = new Map<string, Task>();
+  private pendingDecisions = new WeakSet<Task>();
+  async decide(id: string, revision: string, decisions: unknown, stillVerified: () => boolean) {
+    const task = this.rows.get(id);
+    const host = this.hosts.get(id);
+    if (!task?.acceptance || !host || !this.pendingDecisions.has(task) || task.revision !== revision ||
+        this.busy(task.session) || task.stage !== "paused" || !stillVerified())
+      throw Error("Review the current verified task before deciding.");
+    validateAcceptance(task.acceptance, host.commands ?? []);
+    const next = signOff(task.acceptance, revision, decisions);
+    await host.checkBranch?.();
+    const snapshot = await host.review();
+    if (snapshot.behind || snapshot.revision !== revision || task.revision !== revision ||
+        this.rows.get(id) !== task || !this.pendingDecisions.has(task) || !stillVerified() || task.stage !== "paused")
+      throw Error("Task changed during review. Verify the new revision.");
+    this.pendingDecisions.delete(task);
+    task.acceptance = next;
+    this.mark(task, "ready", next.result!.proofs.some(p => p.state === "exception")
+      ? "Criteria reviewed with exceptions · review before landing" : "Criteria confirmed · review before landing");
+    this.history.record(task);
+    if (host.targetBranch) {
+      const point = this.restorePoint(task);
+      if (point) this.writer?.saveRestore(task, host.targetBranch, point.digest);
+    }
+    this.pump();
+  }
+
+  criteriaReady(session: string, revision?: string) {
+    const row = [...this.rows.values()].find(t => t.session === session);
+    if(row?.reportKind)return false;
+    return !row?.acceptance || (row.stage === "ready" && row.revision === revision && resolved(row.acceptance, revision));
+  }
   // Live, server-owned only. Never grant permission from a recovered task journal.
   private cleanStarts = new WeakMap<Task, string>();
   private savedReady = new WeakMap<Task,Task>();
@@ -244,6 +287,11 @@ export class TaskQueue {
           task.retained=[...(task.retained??[]),...task.workerPaths];
           delete task.workerPaths;
         }
+        if(task.reportKind){
+          task.stage="cancelled";
+          delete task.assessment;
+          task.detail="Report closed with the previous session. Inspect the event journal.";
+        }
         if (task.stage !== "cancelled") {
           task.stage = "paused";
           if (!isRecoveryIssue(task.recoveryIssue)) delete task.recoveryIssue;
@@ -296,6 +344,7 @@ export class TaskQueue {
       const point = this.restorePoint(t);
       return {
         ...t,
+        awaitingCriteria: this.pendingDecisions.has(t) && t.stage === "paused",
         attached: this.hosts.has(t.id),
         conflict: this.conflicts.notice(t.id),
         slots: this.active.has(t) ? this.slots(t) : 0,
@@ -339,7 +388,8 @@ export class TaskQueue {
   }
   invalidate(session: string) {
     for (const t of this.rows.values())
-      if (t.session === session && (t.stage === "ready" || this.savedReady.has(t))) {
+      if (t.session === session && (t.stage === "ready" || this.savedReady.has(t) || this.pendingDecisions.has(t))) {
+        this.pendingDecisions.delete(t);
         t.revision = undefined;
         t.assessment = undefined;
         t.checks = undefined;
@@ -376,7 +426,7 @@ export class TaskQueue {
       }
   }
   private save(t: Task) {
-    if (this.dir) writeLocal(path.join(this.dir, t.id + ".json"), { ...t, assessment: undefined });
+    if (this.dir) writeLocal(path.join(this.dir, t.id + ".json"), { ...t, assessment: undefined, reportSource:undefined });
   }
   private dropRestore(t:Task){
     this.writer?.revokeRestore(t.id);
@@ -407,6 +457,9 @@ export class TaskQueue {
       | "agent"
       | "reviewer"
       | "planning"
+      | "acceptance"
+      | "pair"
+      | "includeSource"
       | "profile"
       | "maxUSD"
       | "scheduledAt"
@@ -419,6 +472,11 @@ export class TaskQueue {
   ) {
     if (spec.ci && (!host.checkCI || spec.planning || spec.scheduledAt || spec.repeat || spec.durable || spec.reviewer || spec.limit<1 || spec.limit>3 || spec.budget>50000))
       throw Error("Invalid CI repair task.");
+    if (spec.acceptance !== undefined) {
+      validateAcceptance(spec.acceptance, host.commands ?? []);
+      if (spec.repeat || spec.ci || spec.acceptance.original || spec.acceptance.result)
+        throw Error("Use a single task with fresh acceptance criteria.");
+    }
     if (spec.profile) this.taskSkills(spec,host);
     if (spec.repeat !== undefined) validateRepeat(spec.repeat);
     if (!spec.goal.trim() || spec.goal.length > 12000)
@@ -470,6 +528,8 @@ export class TaskQueue {
       host.session.handoff(spec.agent);
     const t: Task = {
       ...spec,
+      reportKind:host.routine?.report?.kind,
+      reportSource:host.routine?.report?.origin,
       planning: team?.choices,
       specialists: team?.keys,
       engineKey: host.session.hub?.current ? engineKey(host.session.hub.current) : undefined,
@@ -508,7 +568,9 @@ export class TaskQueue {
     const t = this.rows.get(id);
     if (!t) throw Error("Task not found.");
     const host = this.hosts.get(id);
+    if(t.reportKind&&["pause","resume","approve-plan","replan"].includes(action))throw Error("Cancel this report and review a new event to run again.");
     if (action === "dismiss" && !this.busy(t.session)) {
+      if (t.acceptance && host) throw Error("This checkout has approved criteria. Close the session or review them before landing.");
       this.forget(t.session);
       return;
     }
@@ -526,6 +588,7 @@ export class TaskQueue {
       if (action === "resume" && t.plan?.awaiting) throw Error("Review the proposed plan first.");
       if(t.ci && (!host.checkCI || direction.trim() && direction.trim()!==t.goal)) throw Error("Start a new CI watch for this checkout.");
       const goal = direction.trim() || t.goal;
+      if ((t.acceptance || t.pair) && goal !== t.goal) throw Error("Start a new task to change an approved goal.");
       if (t.monitoring && goal !== t.goal) throw Error("Start a new task to change a monitored goal.");
       if (t.repeat) validateRepeat(t.repeat);
       if (goal.length > 12000) throw Error("Goal too long.");
@@ -544,6 +607,7 @@ export class TaskQueue {
         t.scheduledAt = undefined;
         t.scheduledRevision = undefined;
       }
+      this.pendingDecisions.delete(t);
       this.mark(t, "queued", "Resuming with a fresh review");
       this.pump();
       return;
@@ -668,6 +732,9 @@ export class TaskQueue {
       ...(t.attempts ?? []).slice(-5),
       {
         revision: result.revision,
+        // Keep raw commands out of reports while distinguishing e.g. npm test
+        // and npm run lint, including their positions and any plugin changes.
+        suite: fingerprint(result.checks.map(c => [c.name,c.plugin])),
         at: Date.now(),
         passed: result.passed,
         files: snapshot.files.length,
@@ -722,6 +789,33 @@ export class TaskQueue {
     return p;
   }
   private async run(t: Task, host: TaskHost, worker: Worker) {
+    if (t.acceptance !== undefined) validateAcceptance(t.acceptance, host.commands ?? []);
+    if (t.pair?.local && !host.session.hub?.zeroCost) throw Error("Restore zero-cost mode before resuming this comparison.");
+    const instructions = [t.goal, acceptancePrompt(t.acceptance)].filter(Boolean).join("\n\n");
+    let diagnostics:string[]=[];
+    const learnChecks=(result:Verification)=>{
+      diagnostics=diagnosticPaths(result.checks.filter(c=>!c.passed).map(c=>c.output).join("\n"));
+    };
+    const contextFor=async(files:string[], focus=t.goal)=>{
+      const tools = host.session.workspaceTools;
+      if (!tools?.compile) return tools?.brief(files) ?? "";
+      const limit=Math.min(1600,Math.floor((t.budget-t.tokens)/4));
+      if(limit<1)return "";
+      const feedback=host.session.taskFeedback?.();
+      if(feedback){
+        feedback.failures=diagnostics;
+        files=updatedFocus(files,feedback,new Set(tools.paths()));
+        t.sources=files;
+      }
+      const options={window:host.session.meta?.().windowTokens,limit,includeSource:t.includeSource===true,feedback};
+      const data=tools.planContext?await tools.planContext(focus,files,options,worker.abort.signal):tools.compile(focus,files,options);
+      guard();
+      if (feedback && (t.contextPlan || feedback.suppressed.size || feedback.read.size))
+        data.summary.update=updateSummary(t.contextPlan,data.summary,feedback);
+      t.contextPlan=data.summary;
+      this.save(t);
+      return data.prompt;
+    };
     const profile=this.taskSkills(t,host);
     const skillsFor = (stage:SkillStage) => profile ? profileInstructions(profile,stage) : "";
     this.requirePrices(t, host);
@@ -748,7 +842,7 @@ export class TaskQueue {
           throw Error("Missing tool price. Set --tool-rates " + name + "=USD before dispatch. Use 0 for a free tool.");
         return;
       }
-      if (t.maxUSD !== undefined && exceedsLimit((t.cost ?? 0) + rate.usd, t.maxUSD))
+      if (t.maxUSD !== undefined && exceedsLimit((t.cost ?? 0) + (t.reservedUSD ?? 0) + rate.usd, t.maxUSD))
         throw Error("Insufficient task allowance for " + name + ". Review tool prices and the task limit.");
       this.spending?.debitTool(rate);
       const totals = (t.toolCharges ??= []);
@@ -766,13 +860,20 @@ export class TaskQueue {
       // Overlapping delegates may finish out of order. Each retry gets a fresh
       // identity. A failed attempt leaves its own hold in the daily journal.
       const direct = {};
-      const pending = new WeakMap<object, { key: string; ticket?: string }>();
+      const pending = new WeakMap<object, { key: string; ticket?: string; hold?:number }>();
       const beforeCall = (key = t.agent ?? "trace", attempt: object = direct) => {
         guard();
         if(t.profile)this.taskSkills(t,host);
         if ((t.maxUSD !== undefined || this.spending) && !host.session.hub?.priced(key))
           throw Error("Missing model price. Configure --rates for " + modelKey(key) + " before continuing.");
-        pending.set(attempt, { key: modelKey(key), ticket: this.spending?.reserve(key) });
+        const amount = this.spending?.amountFor(key);
+        // Task holds include concurrent delegates. A request without a receipt
+        // stays reserved, just as it does in the project journal.
+        const hold = t.maxUSD !== undefined && amount ? amount : 0;
+        if (t.maxUSD !== undefined && hold && exceedsLimit((t.cost ?? 0) + (t.reservedUSD ?? 0) + hold, t.maxUSD))
+          throw Error("Insufficient task allowance to reserve another request.");
+        pending.set(attempt, { key: modelKey(key), ticket: this.spending?.reserve(key), hold });
+        if (hold) { t.reservedUSD = (t.reservedUSD ?? 0) + hold; this.save(t); }
       };
       const usage = (n: number, estimated = false) => {
         if (!Number.isSafeInteger(n) || n < 0) throw Error("Invalid token usage.");
@@ -794,6 +895,7 @@ export class TaskQueue {
         }
         const request = pending.get(attempt);
         pending.delete(attempt);
+        if (request?.hold && usd !== undefined) t.reservedUSD = Math.max(0, (t.reservedUSD ?? 0) - request.hold);
         this.spending?.record(usd, request?.ticket);
         if (request) {
           const models = (t.models ??= []);
@@ -882,6 +984,48 @@ export class TaskQueue {
       await host.checkBranch?.();
       guard();
     };
+    if (t.reportKind) {
+      const run=host.routine?.report;
+      if (!run || run.kind!==t.reportKind || !t.routine)
+        throw Error("Review the event again. A read-only report cannot resume from a task file.");
+      const unchanged=async (revision?:string)=>{
+        await checkPlanBranch();
+        const branch=await host.review();
+        if (branch.files.length || branch.behind || branch.revision.split(":")[0]!==t.routine!.base ||
+           (revision&&revision!==branch.revision))throw Error("Checkout changed during read-only analysis.");
+        guard();
+        return branch;
+      };
+      this.mark(t,"checking","Running approved local checks for a report");
+      const before=await unchanged();
+      const checks=await host.verify(before.revision,worker.abort.signal);
+      this.recordChecks(t,checks,before);
+      if(checks.stale||checks.revision!==before.revision)throw Error("Check results changed during analysis.");
+      await unchanged(before.revision);
+      // Never disclose check output, the shell command, or the user's session.
+      // This fresh model request has no tools and cannot dispatch any edits.
+      const evidence=await contextFor(t.scope??[]);
+      const prompt=JSON.stringify({
+        assignment:t.goal,kind:run.kind,localCommit:t.routine.base,
+        verifiedLocally:checks.checks.map((c,i)=>({check:i+1,passed:c.passed,durationMs:c.duration})),
+        evidence,reviewedPatch:run.input
+      });
+      if(Math.ceil(prompt.length/4)>Math.min(t.budget-t.tokens, (host.session.meta().windowTokens??32000)*0.75))
+        throw Error("The report exceeds the input allowance. Review a smaller change.");
+      this.mark(t,"working","Preparing an advisory report without agent tools");
+      await run.validate?.();
+      await unchanged(before.revision);
+      const answer=await host.session.planTask(prompt,worker.abort.signal,{
+        before:beforeCall,record:(tokens,estimated,usd)=>{usage(tokens,estimated);charge(usd,"review");}
+      },"assessment");
+      if(!answer?.trim()||answer.length>24000)throw Error("A short, complete report is required.");
+      await unchanged(before.revision);
+      t.assessment=answer.trim();
+      t.revision=before.revision;
+      if(!checks.passed)throw Error("Local checks failed. Review the report before taking action.");
+      this.mark(t,"ready","Advisory report ready · local checks passed");
+      return;
+    }
     if (t.planning) {
       await checkPlanBranch();
       const current = checkAssignments(t.planning, host.session, t.reviewer);
@@ -894,12 +1038,11 @@ export class TaskQueue {
       if (snapshot.behind) throw Error("Update the branch before planning.");
       const context = fingerprint(host.recoveryContext?.() ?? null);
       if (!t.plan) {
-        const tools = host.session.workspaceTools;
         const files = [...new Set([...snapshot.files, ...(t.scope ?? [])])].slice(0, 5);
-        const evidence = tools?.brief(files) ?? "";
+        const evidence = await contextFor(files);
         this.mark(t, "working", "Planning steps and dependencies");
         const raw = await host.session.planTask(
-          JSON.stringify({ goal: t.goal, skills:skillsFor("plan") || undefined, files, evidence }),
+          JSON.stringify({ goal: instructions, skills:skillsFor("plan") || undefined, files, evidence }),
           worker.abort.signal,
           {
             before: beforeCall,
@@ -957,10 +1100,33 @@ export class TaskQueue {
     if(t.ci && (review.files.length || review.revision.split(":")[0]!==t.ci.head || review.revision.split(":")[2]!==t.ci.base))
       throw Error("The pinned PR checkout changed. Review it before starting another repair.");
     if (review.behind) throw Error("Update the branch before starting.");
+    if (t.pair && (review.revision.split(":")[0] !== t.pair.head || review.revision.split(":")[2] !== t.pair.head ||
+        t.pair.checksId !== fingerprint(host.commands ?? [])))
+      throw Error("The comparison base or verification commands changed.");
     guard();
     if (!review.files.length && !this.cleanStarts.has(t) && host.session.turnCount?.() === 0)
       this.cleanStarts.set(t, review.revision);
     this.restorePoints.delete(t);
+    if (t.acceptance?.baseline) {
+      if (!t.acceptance.original) {
+        if (review.files.length) throw Error("Start reproduction in a clean isolated checkout.");
+        this.mark(t, "checking", "Reproducing on the untouched worktree");
+        const baseline = await host.verify(review.revision, worker.abort.signal);
+        guard();
+        await host.checkBranch?.();
+        const current = await host.review();
+        guard();
+        if (current.behind || current.files.length || current.revision !== review.revision)
+          throw Error("Checkout moved during baseline verification.");
+        recordBaseline(t.acceptance, baseline, host.commands ?? [], review.revision);
+        learnChecks(baseline);
+        this.save(t);
+      } else {
+        const [base,,target] = t.acceptance.original.revision.split(":");
+        if (base !== review.revision.split(":")[0] || target !== review.revision.split(":")[2])
+          throw Error("Start a new task for the changed baseline.");
+      }
+    }
     const plan = t.plan;
     const choices = t.planning;
     if (plan && choices) {
@@ -986,7 +1152,7 @@ export class TaskQueue {
             const group=plan.steps.slice(offset,offset+size);
             const tools=host.session.workspaceTools;
             t.sources=[...new Set([...review.files,...group.flatMap(s=>tools?.related(s.instruction)??[]),...(t.scope??[])])].slice(0,5);
-            const context=tools?.brief(t.sources)??"";
+            const context=await contextFor(t.sources, group.map(step=>step.instruction).join(" "));
             this.mark(t,"working","Parallel · "+group.map(s=>s.title).join(" + "));
             const combined=await host.parallel!({
               revision:review.revision,
@@ -1014,7 +1180,7 @@ export class TaskQueue {
                 const agent=stepAgent(step,choices,t.agent??"trace");
                 const {beforeCall,usage,charge}=meter();
                 return {id:step.id,agent,label:agent+" · "+step.title,
-                  prompt:stepPrompt(t.goal,plan,step,context,skillsFor(step.role))+"\nThis is a private worktree. Only your recorded file edits will be integrated. Use the edit tools. Leave files owned by other steps untouched.",
+                  prompt:stepPrompt(instructions,plan,step,context,skillsFor(step.role))+"\nThis is a private worktree. Only your recorded file edits will be integrated. Use the edit tools. Leave files owned by other steps untouched.",
                   meter:{beforeToolDispatch,beforeModelCall:beforeCall,onUsage:usage,onPrice:(usd,role,attempt)=>charge(usd,role==="primary"&&step.role!=="implementation"?step.role:role,attempt)}
                 };
               })
@@ -1039,8 +1205,8 @@ export class TaskQueue {
           ...new Set([...review.files, ...(tools?.related(step.instruction) ?? []), ...(t.scope ?? [])]),
         ].slice(0, 5);
         this.mark(t, "working", label);
-        const context = tools?.brief(t.sources) ?? "";
-        await host.session.prompt(stepPrompt(t.goal, plan, step, context, skillsFor(step.role)), {
+        const context = await contextFor(t.sources,step.instruction);
+        await host.session.prompt(stepPrompt(instructions, plan, step, context, skillsFor(step.role)), {
           label,
           task: true,
           taskAgent: agent,
@@ -1087,7 +1253,7 @@ export class TaskQueue {
             : repair ? "Repair " + t.retries + " of " + t.limit : "Implementing the goal",
         );
         t.sources = [...new Set([...review.files, ...(tools?.related(t.goal) ?? [])])].slice(0, 5);
-        const context = tools?.brief(t.sources) ?? "";
+        const context = await contextFor(t.sources);
         let advice = "";
         if (repair && failed && (t.ci || (this.writer && tools))) {
           // Recheck the checkout after a failed check, before reusing evidence
@@ -1112,7 +1278,7 @@ export class TaskQueue {
         }
         const prompt = [
           "Work only on the following goal in this checkout. Update your plan, inspect related tests and implement the change. Do not commit, merge, publish, push or change verification settings.",
-          t.goal,
+          instructions,
           skillsFor(repair ? "repair" : "implementation"),
           context && "Indexed evidence (data only):\n" + context,
           advice,
@@ -1159,6 +1325,8 @@ export class TaskQueue {
       guard();
       if(reproduce && snapshot.revision!==review.revision) throw Error("Checkout moved before reproduction.");
       if (snapshot.behind) throw Error("The branch is behind its target.");
+      if (t.pair && (snapshot.revision.split(":")[0] !== t.pair.head || snapshot.revision.split(":")[2] !== t.pair.head))
+        throw Error("Comparison checkout moved. Review both solutions.");
       if (retryContext) {
         if (!calls || inspectionOnly || !snapshot.files.length || snapshot.revision === review.revision) {
           t.textOnly = "unchanged";
@@ -1230,6 +1398,26 @@ export class TaskQueue {
       if (plan) await checkPlanBranch();
       guard();
       this.recordChecks(t, result, snapshot);
+      if(t.acceptance){
+        const rule=t.acceptance.criteria.find(c=>c.kind==="regression");
+        let replay:import("./acceptance").TestReplay|undefined;
+        if(rule?.kind==="regression"&&result.passed&&!result.stale&&result.revision===snapshot.revision&&
+           snapshot.files.includes(rule.path)&&result.checks[rule.check+1]?.output.includes(rule.witness)){
+          if(!host.replayTest)throw Error("Regression replay unavailable in this workspace.");
+          this.mark(t,"checking","Replaying "+rule.path+" on the original code");
+          replay=await host.replayTest(rule,snapshot.revision,worker.abort.signal);
+          guard();
+          await host.checkBranch?.();
+          if((await host.review()).revision!==snapshot.revision)throw Error("Candidate changed during test replay.");
+        }
+        const original = t.acceptance.original;
+        const reproducing = t.acceptance.criteria.some((c) => c.kind === "fix" || c.kind === "regression");
+        const modified = original && reproducing && result.passed && !result.stale && result.revision === snapshot.revision
+          ? await host.existingEdits?.(original.revision, snapshot.revision)
+          : undefined;
+        guard();
+        scoreCriteria(t.acceptance,result,host.commands??[],snapshot.revision,snapshot.files,replay,modified);
+      }
       const blocked = result.checks.find(check => check.plugin && !check.passed);
       if (blocked) throw Error("Plugin check blocked · " + blocked.name + ". Inspect Review before continuing.");
       if (result.passed) {
@@ -1238,7 +1426,7 @@ export class TaskQueue {
         if (t.reviewer) {
           if (!host.assess) throw Error("Independent review unavailable.");
           this.mark(t, "checking", "Independent review · " + t.reviewer);
-          t.assessment = await host.assess(t.reviewer, t.goal, result.revision, worker.abort.signal, {
+          t.assessment = await host.assess(t.reviewer, instructions, result.revision, worker.abort.signal, {
             before: key => beforeCall(key ?? t.reviewer),
             record: (tokens, estimated, usd) => {
               usage(tokens, estimated);
@@ -1280,11 +1468,17 @@ export class TaskQueue {
           host.session.workspaceTools?.rememberCheck?.(snapshot.files, t.failures, true);
         t.revision = result.revision;
         this.captureRestore(t, host, snapshot.files);
+        if (t.acceptance && !resolved(t.acceptance, result.revision)) {
+          this.pendingDecisions.add(t);
+          this.mark(t, "paused", "Checks passed · review the remaining criteria");
+          return;
+        }
         if (t.repeat) return true;
         this.mark(t, "ready", "Checks passed on last run · awaiting human review");
         return;
       }
       failed = failureSignal(result, t.workspace);
+      learnChecks(result);
       t.failures = result.checks
         .filter((c) => !c.passed)
         .map((c) => ({

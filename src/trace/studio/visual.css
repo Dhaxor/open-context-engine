@@ -1,0 +1,96 @@
+.visual-compare {
+  padding-block: var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+.visual-compare span {
+  color: var(--ok);
+}
+.visual-compare span[data-excess="true"] {
+  color: var(--warn);
+}
+.visual-compare input,
+.visual-sources select {
+  background: var(--void);
+  border: 1px solid var(--edge-hi);
+  color: var(--ink);
+  padding: var(--s2);
+  min-height: 40px;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+}
+.visual-sources > div,
+.visual-issues > div {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.visual-sources button {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.visual-issues code,
+.visual-sources code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.visual-sizes {
+  display: flex;
+  gap: var(--s2);
+  align-items: stretch;
+  justify-content: center;
+  padding: var(--s2) var(--s4);
+  background: var(--void);
+  max-height: 200px;
+  overflow: auto;
+  flex: none;
+}
+.visual-sizes button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  color: var(--ink2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  align-items: center;
+  text-align: center;
+  padding: var(--s2);
+  font: var(--type-small) var(--type-mono);
+}
+.visual-sizes button[aria-pressed="true"] {
+  border-color: var(--prompt);
+  color: var(--prompt);
+}
+.visual-sizes button:hover {
+  background: var(--lift);
+}
+.visual-sizes img {
+  width: 100%;
+  height: 96px;
+  object-fit: contain;
+}
+.desk-snapshot button[data-inspect="true"] {
+  background: var(--prompt-dim);
+  outline: 2px solid var(--prompt);
+  outline-offset: -2px;
+}
+.wb-modal:has(.desk-snapshot) .desk-snapshot {
+  min-height: 180px;
+}
+@media (max-width: 620px) {
+  .visual-sizes {
+    padding: var(--s1);
+    gap: var(--s1);
+  }
+  .visual-sizes img {
+    height: 56px;
+  }
+  .visual-sizes button {
+    padding: var(--s1);
+  }
+}

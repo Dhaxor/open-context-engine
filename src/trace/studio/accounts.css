@@ -1,0 +1,74 @@
+.account-tools,
+.account-entry strong,
+.account-entry small:has(svg),
+.hub-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.account-tools {
+  justify-content: space-between;
+}
+.account-room h2 {
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.account-room code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.account-room summary {
+  padding-block: var(--s3);
+  cursor: pointer;
+}
+.account-room .wb-path {
+  min-height: 40px;
+}
+.account-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  padding: var(--s4);
+}
+.account-entry code {
+  font-size: var(--type-body);
+  font-family: var(--type-mono);
+}
+.account-entry a,
+.account-entry svg {
+  color: var(--prompt);
+}
+.account-entry svg,
+.account-tools svg,
+.hub-tools svg {
+  width: 16px;
+  height: 16px;
+}
+.account-entry .wb-primary svg {
+  color: inherit;
+}
+.account-entry :is(button, .desk-dependency) {
+  min-height: 40px;
+  white-space: normal;
+}
+.desk .hub-tools button {
+  min-height: 40px;
+  justify-content: center;
+  flex: 1;
+  min-width: 144px;
+}
+.hub-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  overflow-wrap: anywhere;
+}
+.hub-confirm .btn,
+.hub-confirm .wb-primary {
+  min-height: 40px;
+}

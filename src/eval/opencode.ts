@@ -77,13 +77,16 @@ export function openCodeBinary(input: string) {
     const version = execFileSync(bin, ["--version"], {
       cwd: home,
       env: environment(home),
-      timeout: 12000,
+      // A cold start can take longer than a warm task launch under CPU pressure.
+      timeout: 45000,
       killSignal: "SIGKILL",
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
     if (version === cliVersion) return bin;
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ETIMEDOUT")
+      throw Error("OpenCode version check timed out after 45s. Retry on an idle host.");
     throw Error("Could not run the selected OpenCode executable.");
   } finally {
     rmSync(home, { recursive: true, force: true });

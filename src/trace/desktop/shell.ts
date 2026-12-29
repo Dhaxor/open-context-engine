@@ -226,7 +226,7 @@ export function attentionFor(
 ): AttentionNotice | null {
   if (focused) return null;
   if (event.type === "approval_request") {
-    return { title: "Trace needs approval", body: String(event.request?.title ?? "A change is waiting for you.") };
+    return { title: "Trace needs approval", body: "A change is waiting for you." };
   }
   if (event.type === "turn_end") {
     const stats = event.stats ?? {};
@@ -234,7 +234,7 @@ export function attentionFor(
     return { title: "Trace finished a turn", body: `${stats.steps ?? 0} steps · ${tools} tool${tools === 1 ? "" : "s"}` };
   }
   if (event.type === "notice" && event.level === "error") {
-    return { title: "Trace hit an error", body: String(event.message ?? "") };
+    return { title: "Trace hit an error", body: "Open Studio for the error details." };
   }
   return null;
 }

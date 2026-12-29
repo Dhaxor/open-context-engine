@@ -117,16 +117,20 @@ async function test({ address, calls, sessions, cwd, crash, launch }) {
       await shot("daily-tools" + suffix, panel);
       await shot("task-tools" + suffix, item.getByLabel("Tools charged for this task"));
     }
-    for (const [goal, maxUSD, reason] of [
-      ["Check task allowance", 0.05, /Insufficient task/],
-      ["Check missing price", undefined, /Missing tool price/],
-      ["Check daily allowance", undefined, /Insufficient daily/],
+    // A task smaller than the model reservation is blocked before a model
+    // can request a tool. Exercise both ceilings and count real dispatches.
+    for (const [goal, maxUSD, reason, modelCalls] of [
+      ["Check reservation", 0.05, /Insufficient task allowance to reserve/, 4],
+      ["Check task allowance", 0.5, /Insufficient task allowance for mcp__docs__large/, 5],
+      ["Check missing price", undefined, /Missing tool price/, 6],
+      ["Check daily allowance", undefined, /Insufficient daily allowance for mcp__docs__large/, 7],
     ]) {
       const e = await sessions({ action: "create", title: goal });
       await sessions({ action: "task", control: "start", id: e.id, goal, maxUSD });
       const t = await complete(goal);
       assert.equal(t.stage, "blocked", t.detail);
       assert.match(t.detail, reason);
+      assert.equal(calls(), modelCalls, goal);
       assert.equal(t.toolCharges, undefined);
       assert.deepEqual(received(), ["fail", "free", "lookup"]);
     }
@@ -162,7 +166,7 @@ else
       const names = {
         1: ["write"],
         2: ["lookup", "free", "fail"],
-        5: ["lookup"],
+        5: ["large"],
         6: ["unpriced"],
         7: ["large"],
       }[turn];

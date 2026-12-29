@@ -2,7 +2,7 @@ import * as React from "react";
 import { ArrowDown, ArrowUp, Check, GitBranch, Play, Plus, Square, X } from "lucide-react";
 import { MAX_PREVIEW_STEPS, stepsOf, type PreviewStep } from "../preview-steps";
 import { Icon } from "./workbench";
-import type { LaunchReview } from "../server-preview";
+import type { LaunchReview, DevServerState } from "../server-preview";
 import type { Inspection } from "../browser";
 import type { TraceTransport } from "./transport";
 
@@ -49,6 +49,8 @@ export function ServerCapture({
   const [viewport, size] = React.useState("desktop");
   const [rows, edit] = React.useState([blank(0)]);
   const next = React.useRef(1);
+  const [keep, persist] = React.useState(false);
+  const [service, updateService] = React.useState<DevServerState>({ running: false });
   const [approval, review] = React.useState<LaunchReview>();
   const [error, fail] = React.useState("");
   const [busy, wait] = React.useState(false);
@@ -58,6 +60,39 @@ export function ServerCapture({
   const form = React.useRef<HTMLFormElement>(null);
   const stage = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => () => controller.current?.abort(), []);
+  React.useEffect(() => {
+    const ctrl = new AbortController();
+    if (busy) return;
+    const refresh = () =>
+      void client.workspace!("preview-state", {}, ctrl.signal)
+        .then((value) => {
+          if (!ctrl.signal.aborted && value?.running !== undefined) {
+            updateService(value);
+            if (value.running && value.owner) persist(true);
+          }
+        })
+        .catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => {
+      ctrl.abort();
+      clearInterval(timer);
+    };
+  }, [client, busy]);
+  async function stopServer() {
+    if (busy) return;
+    wait(true);
+    review(undefined);
+    fail("");
+    try {
+      updateService(await client.workspace!("preview-stop", {}));
+      persist(false);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "Check the active preview server.");
+    } finally {
+      wait(false);
+    }
+  }
   React.useEffect(() => {
     if (approval && !busy) heading.current?.focus();
     if (approval || error) stage.current?.scrollIntoView({ block: "nearest" });
@@ -106,6 +141,7 @@ export function ServerCapture({
         approval ? "preview-start" : "preview-review",
         {
           viewport,
+          ...(keep ? { keep: true } : {}),
           ...(multiple ? { steps } : steps[0]),
           ticket: approval?.ticket,
         },
@@ -133,6 +169,21 @@ export function ServerCapture({
   const actual = result ? stepsOf(result) : [];
   return (
     <div className="server-preview">
+      {!busy && service.running && (
+        <aside className="dev-server">
+          <span>
+            <strong>Server running · {service.tree.slice(0, 8)}</strong>
+            <small>
+              {service.owner ? "This session" : "Another session"} · until{" "}
+              {new Date(service.expires).toLocaleTimeString()}
+            </small>
+          </span>
+          <button className="btn" onClick={() => void stopServer()}>
+            <Square />
+            Stop server
+          </button>
+        </aside>
+      )}
       {!busy && !approval && !result && (
         <form
           className="server-fields"
@@ -238,6 +289,12 @@ export function ServerCapture({
               Review launch
             </button>
           </div>
+          {!service.running && (
+            <label className="dev-keep">
+              <input type="checkbox" checked={keep} onChange={(e) => persist(e.target.checked)} />
+              Keep server running for 30 minutes
+            </label>
+          )}
           {multiple && empty && (
             <p role="status">Enter a button or visible text in each step, or remove empty steps.</p>
           )}
@@ -266,12 +323,19 @@ export function ServerCapture({
               {approval.excluded > 0 ? " · " + approval.excluded + " excluded" : ""}
             </div>
             <h3 tabIndex={-1} ref={heading}>
-              Run this snapshot locally?
+              {approval.reuse ? "Capture the running snapshot?" : "Run this snapshot locally?"}
             </h3>
             <p>
               These commands run with your user permissions in a temporary copy. They can access your computer
               and network. Only run code you trust.
             </p>
+            {approval.keep && (
+              <p>
+                {approval.reuse
+                  ? "Reuse this process without rebuilding. Server-side state from earlier captures may remain."
+                  : "After the first capture this server can run for up to 30 minutes, even when Studio is closed. Its temporary copy persists until it stops."}
+              </p>
+            )}
             <dl>
               {approval.build && (
                 <>
@@ -310,7 +374,7 @@ export function ServerCapture({
               </button>
               <button className="wb-primary" onClick={() => void run()}>
                 <Play />
-                Run and capture
+                {approval.reuse ? "Capture again" : "Run and capture"}
               </button>
             </div>
           </section>
@@ -322,7 +386,8 @@ export function ServerCapture({
               <div role="status">
                 <GitBranch />
                 Tree {result.tree.slice(0, 8)} · {capture.width}×{capture.height} ·{" "}
-                {((result.elapsedMs ?? 0) / 1000).toFixed(1)} s · Server stopped
+                {((result.elapsedMs ?? 0) / 1000).toFixed(1)} s ·{" "}
+                {service.running ? "Server running" : "Server stopped"}
                 {actual.length > 1 ? (
                   <span>
                     <Check />
@@ -361,7 +426,10 @@ export function ServerCapture({
           </>
         ) : (
           <p>
-            Review the current Git tree and commands before running. Trace stops the server after capture.
+            Review the current Git tree and commands before running.{" "}
+            {keep
+              ? "Use the same snapshot to repeat a capture. Stop the server to use newer files."
+              : "Trace stops the server after capture."}
           </p>
         )}
       </div>

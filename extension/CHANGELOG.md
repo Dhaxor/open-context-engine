@@ -1,5 +1,12 @@
 # Change Log
 
+## Unreleased
+
+- Trace Studio 6.0 adds a five-mode workspace, task evidence, revision-aware source navigation, project memories and an interactive timeline in the editor tab.
+- Trusted Git workspaces can approve a check for the current window, verify a task in an isolated checkout and inspect the result before landing. Save modified editor buffers first.
+- A saved zero-cost inference policy applies to the extension's model and embedding configuration.
+- The extension bundles the OpenAI client and excludes stale webview builds and source maps from its install package.
+
 ## 0.13.0 — Trace workspace edits and shell controls
 
 - Trace disables shell commands and explains why when a required sandbox is unavailable on the extension host.

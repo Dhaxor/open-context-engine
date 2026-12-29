@@ -995,7 +995,7 @@ function MemoryItem({ memory, onEdit, onForget }: { memory: MemoryRow; onEdit: (
   );
 }
 
-export interface SessionReview { files: string[]; untracked: string[]; diff: string; stat: { files: number; added: number; removed: number } }
+export interface SessionReview { revision?:string; commands?:string[]; verification?:import("../../../src/trace/verification").Verification; files: string[]; untracked: string[]; diff: string; stat: { files: number; added: number; removed: number } }
 
 export function ReviewSheet({ title, review, busy, onLand, onAskReview, onClose }: {
   title: string;
@@ -1020,12 +1020,16 @@ export function ReviewSheet({ title, review, busy, onLand, onAskReview, onClose 
       {empty && <p className="muted">This session hasn't changed anything yet.</p>}
       {lines.length > 0 && <div className="diff tall">{lines.map((l, i) => <div key={i} className={l.kind}>{l.text || " "}</div>)}</div>}
       <footer className="card-actions">
+        {review?.verification&&<p role="status" className={review.verification.passed&&!review.verification.stale?"add":"del"}>
+          {review.verification.stale?"Files changed. Refresh the review.":review.verification.passed?"Checks passed": "Checks failed"}
+          {review.verification.checks.filter(c=>!c.passed).map((c,i)=><code key={i}>{c.name} · {c.output.slice(-240)}</code>)}
+        </p>}
         <span className="muted small">Landing commits the work, merges the branch, and closes the session.</span>
         <span className="spacer" />
         <button type="button" className="btn secondary" disabled={busy || !review || !!empty} title="Have the agent review this session's changes first" onClick={onAskReview}>
           <Icon name="sparkle" /> Get review
         </button>
-        <button type="button" className="btn" disabled={busy || !review || !!empty} onClick={onLand}>{busy ? "Landing…" : "Land it"}</button>
+        <button type="button" className="btn" disabled={busy || !review || !!empty} onClick={onLand}>{busy ? "Working…" : review?.revision && (!review.verification?.passed || review.verification.stale) ? "Run checks" : "Land it"}</button>
       </footer>
     </Sheet>
   );

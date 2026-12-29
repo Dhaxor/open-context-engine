@@ -9,6 +9,10 @@
 
 import "../../../src/trace/studio/styles.css";
 import "../../../src/trace/studio/workbench.css";
+import "../../../src/trace/studio/desk.css";
+import "../../../src/trace/studio/focus.css";
+import "../../../src/trace/studio/peer.css";
+import "../../../src/trace/studio/modes.css";
 import "./studio-vscode.css";
 import { mount } from "../../../src/trace/studio/app";
 import { cssVariables } from "../../../src/trace/tokens";
@@ -27,6 +31,6 @@ mount(document.getElementById("root")!, {
   host: {
     confirm: message => transport!.confirm(message),
     ask: (message, placeholder) => transport!.ask(message, placeholder),
-    openFile: (path, line) => void transport!.openFile(path, line),
+    openFile: (path, line, anchor) => void transport!.openFile(path, line, anchor),
   },
 });

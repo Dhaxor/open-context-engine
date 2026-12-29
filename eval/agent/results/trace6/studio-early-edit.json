@@ -1,0 +1,123 @@
+{
+  "format": "trace.experience/1",
+  "scripted": true,
+  "at": "2026-12-29T05:17:52.290Z",
+  "environment": {
+    "node": "v22.22.2",
+    "chromium": "145.0.7632.6",
+    "headless": true,
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 4,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    }
+  },
+  "firstEdit": {
+    "readyMs": 1142,
+    "verifiedMs": 1377,
+    "hiddenAssertions": 5
+  },
+  "modes": {
+    "coldMs": {
+      "Build": 33.2,
+      "Review": 22.3,
+      "Explore": 34.6,
+      "Fleet": 26.7,
+      "Focus": 33.4
+    },
+    "warmMs": {
+      "count": 100,
+      "p50": 33.3,
+      "p95": 33.6,
+      "p99": 34.3,
+      "max": 37.6
+    },
+    "each": {
+      "Build": {
+        "count": 20,
+        "p50": 33.5,
+        "p95": 33.7,
+        "p99": 34.3,
+        "max": 34.3
+      },
+      "Review": {
+        "count": 20,
+        "p50": 33.1,
+        "p95": 33.3,
+        "p99": 33.6,
+        "max": 33.6
+      },
+      "Explore": {
+        "count": 20,
+        "p50": 33.3,
+        "p95": 33.5,
+        "p99": 33.5,
+        "max": 33.5
+      },
+      "Fleet": {
+        "count": 20,
+        "p50": 33.3,
+        "p95": 33.4,
+        "p99": 33.5,
+        "max": 33.5
+      },
+      "Focus": {
+        "count": 20,
+        "p50": 33.4,
+        "p95": 33.5,
+        "p99": 37.6,
+        "max": 37.6
+      }
+    }
+  },
+  "source": {
+    "coldMs": 33.3,
+    "warmMs": {
+      "count": 20,
+      "p50": 33.5,
+      "p95": 33.8,
+      "p99": 34.3,
+      "max": 34.3
+    }
+  },
+  "editor": {
+    "coldMs": 737,
+    "warmMs": {
+      "count": 20,
+      "p50": 33.5,
+      "p95": 33.8,
+      "p99": 34.3,
+      "max": 34.3
+    }
+  },
+  "frames": {
+    "intervalMs": {
+      "count": 299,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 16.8
+    },
+    "meanHz": 60,
+    "over20ms": 0
+  },
+  "recovery": {
+    "attempts": 100,
+    "passed": 100,
+    "forcedHistoryResets": 18,
+    "missedEvents": 2408,
+    "failures": [],
+    "milliseconds": {
+      "count": 100,
+      "p50": 9.6,
+      "p95": 21,
+      "p99": 26.3,
+      "max": 36.8
+    },
+    "liveBrowserDisconnects": 1
+  },
+  "requests": 3,
+  "browserErrors": 0
+}

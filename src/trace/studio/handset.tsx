@@ -88,6 +88,19 @@ function Progress({
         </div>
         <h1>{phases[data.phase]}</h1>
       </section>
+      {data.work && (
+        <section className="hand-work">
+          <div className="hand-row">
+            <h2>Task · {data.work.stage}</h2>
+            <small>{data.work.needsReview ? "Review in Studio" : "Worktree"}</small>
+          </div>
+          {data.work.passed + data.work.failed > 0 && (
+            <p>
+              {data.work.passed} checks passed · {data.work.failed} failed
+            </p>
+          )}
+        </section>
+      )}
       {data.edit && <Proposal key={data.edit.ticket} edit={data.edit} disabled={disabled} decide={decide} />}
       {data.desktop && (
         <div className="hand-inline">
@@ -128,7 +141,8 @@ function Progress({
       </section>
       <small className="hand-inline">
         <ShieldCheck size={16} />
-        Live status{data.answers ? " · Replies" : ""}
+        Live status{data.monitor ? " · Reconnect until expiry" : ""}
+        {data.answers ? " · Replies" : ""}
         {data.edits ? " · Edit decisions" : ""}
       </small>
     </>
@@ -143,12 +157,14 @@ function Phone() {
   const [notice, say] = React.useState("");
   const [busy, wait] = React.useState(false);
   const key = React.useRef("");
+  const backgroundUntil = React.useRef(0);
   const current = React.useRef<AbortController | undefined>(undefined);
   const last = React.useRef(0);
   const stop = React.useCallback((message: string) => {
     current.current?.abort();
     current.current = undefined;
     key.current = "";
+    backgroundUntil.current = 0;
     show(undefined);
     end(true);
     say(message);
@@ -196,6 +212,7 @@ function Phone() {
           show({ state: "pending", code: data.code, until: data.until });
         } else if (data.state === "pending" || data.state === "active") show(data);
         else return stop("Connection ended.");
+        backgroundUntil.current = data.monitor === true ? data.until : 0;
         last.current = Date.now();
         disconnect(document.hidden);
         if (route === "decide") say("Decision received.");
@@ -230,7 +247,8 @@ function Phone() {
   React.useEffect(() => {
     const tick = () => {
       if (!key.current) return;
-      if (Date.now() - last.current >= 25000) return stop("Connection timed out. Pair again from Studio.");
+      if (Date.now() - last.current >= 25000 && Date.now() >= backgroundUntil.current)
+        return stop("Connection timed out. Pair again from Studio.");
       if (!document.hidden) void send("state");
     };
     const visibility = () => {

@@ -1,0 +1,823 @@
+{
+  "format": "trace.reconnect/1",
+  "scripted": true,
+  "at": "2026-12-29T09:22:25.643Z",
+  "chromium": "145.0.7632.6",
+  "node": "v22.22.2",
+  "platform": "linux",
+  "arch": "x64",
+  "sessions": 10,
+  "turns": 10,
+  "planned": 100,
+  "passed": 100,
+  "overRing": 20,
+  "recoveryMs": {
+    "count": 100,
+    "p50": 804,
+    "p95": 822,
+    "p99": 842,
+    "max": 865
+  },
+  "rows": [
+    {
+      "session": 1,
+      "turn": 1,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 816
+    },
+    {
+      "session": 1,
+      "turn": 2,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 865
+    },
+    {
+      "session": 1,
+      "turn": 3,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 813
+    },
+    {
+      "session": 1,
+      "turn": 4,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 811
+    },
+    {
+      "session": 1,
+      "turn": 5,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 815
+    },
+    {
+      "session": 1,
+      "turn": 6,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 808
+    },
+    {
+      "session": 1,
+      "turn": 7,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 806
+    },
+    {
+      "session": 1,
+      "turn": 8,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 834
+    },
+    {
+      "session": 1,
+      "turn": 9,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 804
+    },
+    {
+      "session": 1,
+      "turn": 10,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 806
+    },
+    {
+      "session": 2,
+      "turn": 1,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 801
+    },
+    {
+      "session": 2,
+      "turn": 2,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 800
+    },
+    {
+      "session": 2,
+      "turn": 3,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 800
+    },
+    {
+      "session": 2,
+      "turn": 4,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 802
+    },
+    {
+      "session": 2,
+      "turn": 5,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 801
+    },
+    {
+      "session": 2,
+      "turn": 6,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 801
+    },
+    {
+      "session": 2,
+      "turn": 7,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 805
+    },
+    {
+      "session": 2,
+      "turn": 8,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 813
+    },
+    {
+      "session": 2,
+      "turn": 9,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 807
+    },
+    {
+      "session": 2,
+      "turn": 10,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 816
+    },
+    {
+      "session": 3,
+      "turn": 1,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 802
+    },
+    {
+      "session": 3,
+      "turn": 2,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 801
+    },
+    {
+      "session": 3,
+      "turn": 3,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 809
+    },
+    {
+      "session": 3,
+      "turn": 4,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 802
+    },
+    {
+      "session": 3,
+      "turn": 5,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 799
+    },
+    {
+      "session": 3,
+      "turn": 6,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 801
+    },
+    {
+      "session": 3,
+      "turn": 7,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 804
+    },
+    {
+      "session": 3,
+      "turn": 8,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 803
+    },
+    {
+      "session": 3,
+      "turn": 9,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 812
+    },
+    {
+      "session": 3,
+      "turn": 10,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 812
+    },
+    {
+      "session": 4,
+      "turn": 1,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 805
+    },
+    {
+      "session": 4,
+      "turn": 2,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 801
+    },
+    {
+      "session": 4,
+      "turn": 3,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 799
+    },
+    {
+      "session": 4,
+      "turn": 4,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 800
+    },
+    {
+      "session": 4,
+      "turn": 5,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 803
+    },
+    {
+      "session": 4,
+      "turn": 6,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 801
+    },
+    {
+      "session": 4,
+      "turn": 7,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 800
+    },
+    {
+      "session": 4,
+      "turn": 8,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 806
+    },
+    {
+      "session": 4,
+      "turn": 9,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 808
+    },
+    {
+      "session": 4,
+      "turn": 10,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 802
+    },
+    {
+      "session": 5,
+      "turn": 1,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 808
+    },
+    {
+      "session": 5,
+      "turn": 2,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 806
+    },
+    {
+      "session": 5,
+      "turn": 3,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 799
+    },
+    {
+      "session": 5,
+      "turn": 4,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 807
+    },
+    {
+      "session": 5,
+      "turn": 5,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 808
+    },
+    {
+      "session": 5,
+      "turn": 6,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 816
+    },
+    {
+      "session": 5,
+      "turn": 7,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 807
+    },
+    {
+      "session": 5,
+      "turn": 8,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 804
+    },
+    {
+      "session": 5,
+      "turn": 9,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 800
+    },
+    {
+      "session": 5,
+      "turn": 10,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 808
+    },
+    {
+      "session": 6,
+      "turn": 1,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 799
+    },
+    {
+      "session": 6,
+      "turn": 2,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 804
+    },
+    {
+      "session": 6,
+      "turn": 3,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 801
+    },
+    {
+      "session": 6,
+      "turn": 4,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 801
+    },
+    {
+      "session": 6,
+      "turn": 5,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 800
+    },
+    {
+      "session": 6,
+      "turn": 6,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 798
+    },
+    {
+      "session": 6,
+      "turn": 7,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 809
+    },
+    {
+      "session": 6,
+      "turn": 8,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 803
+    },
+    {
+      "session": 6,
+      "turn": 9,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 806
+    },
+    {
+      "session": 6,
+      "turn": 10,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 802
+    },
+    {
+      "session": 7,
+      "turn": 1,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 805
+    },
+    {
+      "session": 7,
+      "turn": 2,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 820
+    },
+    {
+      "session": 7,
+      "turn": 3,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 800
+    },
+    {
+      "session": 7,
+      "turn": 4,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 802
+    },
+    {
+      "session": 7,
+      "turn": 5,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 802
+    },
+    {
+      "session": 7,
+      "turn": 6,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 807
+    },
+    {
+      "session": 7,
+      "turn": 7,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 808
+    },
+    {
+      "session": 7,
+      "turn": 8,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 803
+    },
+    {
+      "session": 7,
+      "turn": 9,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 805
+    },
+    {
+      "session": 7,
+      "turn": 10,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 803
+    },
+    {
+      "session": 8,
+      "turn": 1,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 800
+    },
+    {
+      "session": 8,
+      "turn": 2,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 807
+    },
+    {
+      "session": 8,
+      "turn": 3,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 821
+    },
+    {
+      "session": 8,
+      "turn": 4,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 819
+    },
+    {
+      "session": 8,
+      "turn": 5,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 806
+    },
+    {
+      "session": 8,
+      "turn": 6,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 827
+    },
+    {
+      "session": 8,
+      "turn": 7,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 842
+    },
+    {
+      "session": 8,
+      "turn": 8,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 292
+    },
+    {
+      "session": 8,
+      "turn": 9,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 823
+    },
+    {
+      "session": 8,
+      "turn": 10,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 811
+    },
+    {
+      "session": 9,
+      "turn": 1,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 819
+    },
+    {
+      "session": 9,
+      "turn": 2,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 822
+    },
+    {
+      "session": 9,
+      "turn": 3,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 807
+    },
+    {
+      "session": 9,
+      "turn": 4,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 803
+    },
+    {
+      "session": 9,
+      "turn": 5,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 801
+    },
+    {
+      "session": 9,
+      "turn": 6,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 804
+    },
+    {
+      "session": 9,
+      "turn": 7,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 805
+    },
+    {
+      "session": 9,
+      "turn": 8,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 2205,
+      "recoveredMs": 807
+    },
+    {
+      "session": 9,
+      "turn": 9,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 805
+    },
+    {
+      "session": 9,
+      "turn": 10,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 800
+    },
+    {
+      "session": 10,
+      "turn": 1,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 803
+    },
+    {
+      "session": 10,
+      "turn": 2,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 803
+    },
+    {
+      "session": 10,
+      "turn": 3,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 803
+    },
+    {
+      "session": 10,
+      "turn": 4,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 800
+    },
+    {
+      "session": 10,
+      "turn": 5,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 811
+    },
+    {
+      "session": 10,
+      "turn": 6,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 801
+    },
+    {
+      "session": 10,
+      "turn": 7,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 804
+    },
+    {
+      "session": 10,
+      "turn": 8,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 2210,
+      "recoveredMs": 800
+    },
+    {
+      "session": 10,
+      "turn": 9,
+      "phase": "after edit",
+      "passed": true,
+      "missedEvents": 5,
+      "recoveredMs": 803
+    },
+    {
+      "session": 10,
+      "turn": 10,
+      "phase": "before edit",
+      "passed": true,
+      "missedEvents": 10,
+      "recoveredMs": 800
+    }
+  ]
+}

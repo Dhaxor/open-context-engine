@@ -1,0 +1,113 @@
+{
+  "format": "trace.experience/1",
+  "scripted": true,
+  "at": "2026-12-29T03:36:35.997Z",
+  "environment": {
+    "node": "v22.22.2",
+    "chromium": "145.0.7632.6",
+    "headless": true,
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 4,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    }
+  },
+  "firstEdit": {
+    "readyMs": 14307,
+    "verifiedMs": 15108,
+    "hiddenAssertions": 5
+  },
+  "modes": {
+    "coldMs": {
+      "Build": 127.6,
+      "Review": 71.8,
+      "Explore": 60.3,
+      "Fleet": 48.4,
+      "Focus": 62.1
+    },
+    "warmMs": {
+      "count": 100,
+      "p50": 38.7,
+      "p95": 161.7,
+      "p99": 216.5,
+      "max": 1892.2
+    },
+    "each": {
+      "Build": {
+        "count": 20,
+        "p50": 49.9,
+        "p95": 165.6,
+        "p99": 1892.2,
+        "max": 1892.2
+      },
+      "Review": {
+        "count": 20,
+        "p50": 34.7,
+        "p95": 48.8,
+        "p99": 216.5,
+        "max": 216.5
+      },
+      "Explore": {
+        "count": 20,
+        "p50": 47.2,
+        "p95": 163.4,
+        "p99": 166.2,
+        "max": 166.2
+      },
+      "Fleet": {
+        "count": 20,
+        "p50": 33.3,
+        "p95": 50.5,
+        "p99": 61.6,
+        "max": 61.6
+      },
+      "Focus": {
+        "count": 20,
+        "p50": 33.5,
+        "p95": 80.5,
+        "p99": 81.7,
+        "max": 81.7
+      }
+    }
+  },
+  "editor": {
+    "coldMs": 4209.7,
+    "warmMs": {
+      "count": 20,
+      "p50": 87.9,
+      "p95": 217.7,
+      "p99": 1892.2,
+      "max": 1892.2
+    }
+  },
+  "frames": {
+    "intervalMs": {
+      "count": 319,
+      "p50": 16.7,
+      "p95": 50,
+      "p99": 266.6,
+      "max": 1399.9
+    },
+    "meanHz": 33,
+    "over20ms": 59
+  },
+  "recovery": {
+    "attempts": 100,
+    "passed": 100,
+    "forcedHistoryResets": 18,
+    "missedEvents": 2408,
+    "failures": [],
+    "milliseconds": {
+      "count": 100,
+      "p50": 18.5,
+      "p95": 91.6,
+      "p99": 111.6,
+      "max": 145.5
+    },
+    "liveBrowserDisconnects": 1
+  },
+  "requests": 3,
+  "browserErrors": 0
+}

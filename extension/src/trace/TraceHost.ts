@@ -1,4 +1,5 @@
 import * as path from "path";
+import { EditorStudio } from "./EditorStudio";
 import * as vscode from "vscode";
 import type { OpenContext } from "../../../src/core/context";
 import { AuditLogger, defaultAuditDir } from "../../../src/core/audit";
@@ -97,6 +98,7 @@ export interface Attention {
  * turns into "drop your view state and resubscribe".
  */
 export class TraceHost implements vscode.Disposable {
+    studio?: EditorStudio;
     private registry: SessionRegistry | null = null;
     private starting: Promise<SessionRegistry> | null = null;
     private builds = new Map<string, Built>();
@@ -105,6 +107,7 @@ export class TraceHost implements vscode.Disposable {
     private disposables: vscode.Disposable[] = [];
     private refreshing: Promise<void> | null = null;
     private refreshAgain = false;
+    private readonly stackUpdates = new Map<string, Promise<void>>();
     /** One memory store per repository root, shared by every session in it. */
     private memoryStores = new Map<string, SessionMemory>();
     /** Connected MCP hubs by config digest. A hub stays open while any built
@@ -185,9 +188,12 @@ export class TraceHost implements vscode.Disposable {
         const sessionId = id ?? registry.activeId_();
         if (!sessionId) throw new Error("No session.");
         // The agent's tools read the index as it is; a parallel session fills its own.
+        const current=registry.get(sessionId);
+        if(current && registry.busy(current))throw Error("Wait for the current task or checks.");
         if (this.builds.get(sessionId)?.primary) await ContextService.getInstance().searchable().catch(() => {});
         await this.rebuildIfStale(sessionId);
-        const session = this.session(this.currentId(sessionId));
+        const session = registry.get(sessionId);
+        if (session && registry.busy(session)) throw Error("Wait for the current task or checks.");
         if (!session) throw new Error("That session is no longer open.");
         return session;
     }
@@ -416,12 +422,13 @@ export class TraceHost implements vscode.Disposable {
         const sessionId = id ?? registry.activeId_();
         const built = sessionId ? this.builds.get(sessionId) : undefined;
         if (!sessionId || !built) return;
+        if (registry.busy(built.session)) throw Error("Wait for the current task or checks.");
         if (built.session.isRunning()) built.session.interrupt();
         // A rebuild, never an in-place reset: the TraceSession's buffer would
         // keep the old transcript, and every reconnect would replay it next
         // to the new conversation. The new id also keeps the old one saved.
         if (built.primary) this.review.clear();
-        await this.rebuild(sessionId, { newId: built.store.newId() });
+        await this.updateStack(sessionId, () => this.rebuild(sessionId, { newId: built.store.newId() }));
     }
 
     /** Continue a saved conversation in the primary checkout. */
@@ -429,16 +436,18 @@ export class TraceHost implements vscode.Disposable {
         await this.ready();
         const primary = this.primary();
         if (!primary) throw new Error("No primary session.");
-        if (primary.session.isRunning()) throw new Error("Stop the running turn first.");
+        if (primary.session.isRunning() || this.registry?.busy(primary.session)) throw new Error("Stop the running turn first.");
         const saved = primary.store.load(savedId);
         if (!saved) throw new Error("That conversation is no longer saved.");
         this.review.clear();
-        await this.rebuild(this.primaryId()!, { newId: saved.id, restore: restoreOf(saved) });
+        const id = this.primaryId()!;
+        await this.updateStack(id, () => this.rebuild(id, { newId: saved.id, restore: restoreOf(saved) }));
     }
 
     async setMode(id: string | null, mode: ApprovalMode): Promise<void> {
         // Every open session follows, so the mode the composer shows is the
         // mode any session you switch to is in.
+        if([...this.builds.values()].some(b=>this.registry?.busy(b.session)))throw Error("Wait for the current task before changing permissions.");
         for (const built of this.builds.values()) built.session.setMode(mode);
         void id;
         await saveApprovalMode(mode);
@@ -512,7 +521,7 @@ export class TraceHost implements vscode.Disposable {
     private applyConfiguredMode(): void {
         const mode = configuredApprovalMode();
         for (const built of this.builds.values()) {
-            if (built.session.meta().mode !== mode) built.session.setMode(mode);
+            if (!this.registry?.busy(built.session) && built.session.meta().mode !== mode) built.session.setMode(mode);
         }
     }
 
@@ -537,7 +546,11 @@ export class TraceHost implements vscode.Disposable {
         this.parallel = await worktrees.isRepo();
         const mainBranch = this.parallel ? (await worktrees.list()).find(w => w.main)?.branch : undefined;
 
+        const storage=this.extCtx?.globalStorageUri?.fsPath;
+        const trusted=()=>vscode.workspace.isTrusted && ContextService.getInstance().getIndexWorkspaceRoot()===root;
+        this.studio=storage&&trusted()?new EditorStudio(root,storage,trusted):undefined;
         const registry = new SessionRegistry({
+            ...this.studio?.config(ctx),
             ...(this.parallel ? { worktrees } : {}),
             build: spec => this.buildSibling(spec),
         });
@@ -569,6 +582,7 @@ export class TraceHost implements vscode.Disposable {
     private async buildSibling(
         spec: { id: string; workspace: string; branch?: string; title: string },
     ): Promise<BuiltSessionHandle> {
+        if(!spec.workspace)throw Error("Open a Git checkout to start an isolated session.");
         const settings = await readAgentSettings();
         const svc = ContextService.getInstance();
         const { ctx } = await openIndex(await svc.getConfigForPath(spec.workspace));
@@ -679,6 +693,7 @@ export class TraceHost implements vscode.Disposable {
                 ...(input.branch ? { branch: input.branch } : {}),
             },
         });
+        this.studio?.attach(stack.trace!,ctx,input.store,settings);
         // The changes tray of a restored turn diffs and undoes through the
         // review service, which only knows edits it has seen. A rebuild of a
         // live session carries edits it already has; leave those as they are.
@@ -724,14 +739,20 @@ export class TraceHost implements vscode.Disposable {
         // A settings rebuild carries the whole conversation, checkpoints
         // included — it used to keep only the messages, so changing a setting
         // silently took Rewind away.
+        const cursor = old.session.cursor();
         const carried: Restore | undefined = opts.newId === undefined
             ? { session: old.agent.exportSession(), title: old.session.meta().title || "", trace: old.session.exportTrace(), turns: old.session.turnCount() }
             : opts.restore;
         const extraTools = await this.mcpTools(settings);
+        if (registry.busy(old.session) || registry.get(id) !== old.session ||
+            (!opts.newId && (old.session.isRunning() || old.session.cursor() !== cursor))) {
+            throw Error("Session changed during refresh.");
+        }
         const built = this.buildStack({
             id: nextId, ctx, workspace, store, settings, primary: old.primary, branch: old.branch, extraTools,
             ...(carried && carried.session ? { restore: carried } : {}),
         });
+
         const close = old.primary ? async () => {} : async () => { this.forget(nextId); ctx.close(); };
         // Swap without forget(): its MCP release would run before the new
         // stack is registered and close the hub that stack was just given.
@@ -746,9 +767,23 @@ export class TraceHost implements vscode.Disposable {
         this.stateEmitter.fire();
     }
 
-    private async rebuildIfStale(id: string): Promise<void> {
+    // A configuration event and the first prompt after it can arrive together.
+    // Re-read settings after the previous update, even if that update failed.
+    private async updateStack(id: string, run: () => Promise<void>): Promise<void> {
+        const previous = this.stackUpdates.get(id);
+        const update = previous ? previous.then(run, run) : Promise.resolve().then(run);
+        this.stackUpdates.set(id, update);
+        try { await update; }
+        finally { if (this.stackUpdates.get(id) === update) this.stackUpdates.delete(id); }
+    }
+
+    private rebuildIfStale(id: string): Promise<void> {
+        return this.updateStack(id, () => this.checkStack(id));
+    }
+
+    private async checkStack(id: string): Promise<void> {
         const built = this.builds.get(id);
-        if (!built || built.session.isRunning()) return;
+        if (!built || built.session.isRunning() || this.registry?.busy(built.session)) return;
         // Throws when a provider without a key was picked: going on would send
         // the turn to the provider the user just left.
         const settings = await readAgentSettings();
@@ -793,12 +828,6 @@ export class TraceHost implements vscode.Disposable {
         this.releaseMcp();
     }
 
-    private currentId(id: string): string {
-        // A rebuild may have handed the entry a new id; the active one is the
-        // best answer for a caller still holding the old.
-        return this.builds.has(id) ? id : this.registry?.activeId_() ?? id;
-    }
-
     private primary(): Built | undefined {
         for (const built of this.builds.values()) if (built.primary) return built;
         return undefined;
@@ -815,6 +844,7 @@ export class TraceHost implements vscode.Disposable {
     }
 
     async dispose(): Promise<void> {
+        this.studio=undefined;
         for (const d of this.disposables) d.dispose();
         this.disposables = [];
         for (const built of this.builds.values()) {

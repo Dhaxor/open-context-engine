@@ -23,8 +23,10 @@ const external = [
   // Tree-sitter WASM runtime needs access to its own assets
   "web-tree-sitter",
   "tree-sitter-wasms",
+  // Bundle the OpenAI client imported from ../src/. Shipping its separate
+  // source, ESM, CommonJS and type trees adds thousands of small files.
+  // The Apache license remains in the VSIX.
   // Additional runtime deps imported from ../src/
-  "openai",
   "minimatch",
   "ignore",
   "commander",

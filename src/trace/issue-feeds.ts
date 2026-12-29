@@ -7,6 +7,7 @@ import {
   type IssueReceipt,
 } from "./issue-intake";
 
+import { staleIssue, type CommentChannel } from "./issue-comments";
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -131,7 +132,7 @@ async function boundedReply(response: Response) {
 
 // Reject cross-account or mixed-source responses even when their text looks usable.
 // No comments, account fields or original response envelopes leave this process.
-function normalize(feed: Binding, data: unknown) {
+function normalize(feed: Binding, data: unknown, ids?: Map<string, string>) {
   const { source, scope } = feed;
   const bad = (): never => {
     throw new FeedError(invalid);
@@ -202,6 +203,7 @@ function normalize(feed: Binding, data: unknown) {
     )
       return bad();
     seen.add(issue.ref);
+    ids?.set(issue.ref, String(row.id));
     const version = createHash("sha256")
       .update(JSON.stringify([source.id, row.id, updated, issue]))
       .digest("hex");
@@ -214,7 +216,7 @@ export function issueFeeds(options: Options, env: NodeJS.ProcessEnv = process.en
   const bindings = bind(options, env);
   if (!bindings.length) return;
   const busy = new Set<string>();
-  async function read(id: unknown, signal: AbortSignal) {
+  async function read(id: unknown, signal: AbortSignal, ids?: Map<string, string>) {
     const binding = bindings.find((f) => f.source.id === id);
     if (!binding) throw Error("Issue source changed. Reopen the issue picker.");
     const key = binding.source.id;
@@ -227,7 +229,7 @@ export function issueFeeds(options: Options, env: NodeJS.ProcessEnv = process.en
         redirect: "error",
         cache: "no-store",
       });
-      return normalize(binding, await boundedReply(response));
+      return normalize(binding, await boundedReply(response), ids);
     } catch (e) {
       throw Error(e instanceof FeedError ? e.message : unavailable);
     } finally {
@@ -236,6 +238,95 @@ export function issueFeeds(options: Options, env: NodeJS.ProcessEnv = process.en
   }
   return {
     sources: bindings.map((b) => b.source),
+    identity(id: string) {
+      const b = bindings.find((f) => f.source.id === id);
+      if (!b) throw Error(moved);
+      return createHash("sha256")
+        .update(JSON.stringify([b.source.tracker, b.scope, b.url.split("?")[0]]))
+        .digest("hex");
+    },
+    commentChannels(): CommentChannel[] {
+      return bindings
+        .filter((b) => (b.request.headers as Record<string, string>).authorization)
+        .map((binding) => {
+          const { source } = binding;
+          const base = binding.url.split("?")[0];
+          const label =
+            source.tracker === "Linear"
+              ? "Team " + binding.scope
+              : source.tracker === "Jira"
+                ? binding.scope + " · " + base.split("/")[5]
+                : source.label;
+          return {
+            source: { ...source, label },
+            list: async (signal) =>
+              (await read(source.id, signal)).issues.map(({ ref, title, version, updated }) => ({
+                ref,
+                title,
+                version,
+                updated,
+              })),
+            prepare: async (target, signal) => {
+              const ids = new Map<string, string>();
+              const { issues } = await read(source.id, signal, ids);
+              const id = ids.get(target.ref);
+              if (!id || !issues.some((i) => i.ref === target.ref && i.version === target.version))
+                throw Error(staleIssue);
+              if (source.tracker === "Linear" ? !uuid.test(id) : !/^[1-9]\d{0,15}$/.test(id))
+                throw Error(invalid);
+              return async (text) => {
+                let url = base,
+                  payload: unknown;
+                if (source.tracker === "GitLab") {
+                  url += "/" + target.ref.split("#")[1] + "/notes";
+                  payload = { body: text };
+                } else if (source.tracker === "Jira") {
+                  url = base.replace(/\/search\/jql$/, "/issue/" + id + "/comment");
+                  payload = {
+                    body: {
+                      type: "doc",
+                      version: 1,
+                      content: text
+                        .split("\n")
+                        .map((line) => ({
+                          type: "paragraph",
+                          content: line ? [{ type: "text", text: line }] : [],
+                        })),
+                    },
+                  };
+                } else {
+                  payload = {
+                    query:
+                      "mutation TraceComment($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id } } }",
+                    variables: { input: { issueId: id, body: text } },
+                  };
+                }
+                const reply = await boundedReply(
+                  await request(url, {
+                    method: "POST",
+                    headers: { ...binding.request.headers, "content-type": "application/json" },
+                    body: JSON.stringify(payload),
+                    signal: AbortSignal.timeout(12000),
+                    cache: "no-store",
+                    redirect: "error",
+                  }),
+                );
+                if (!record(reply) || reply.errors) throw Error(invalid);
+                if (source.tracker === "Linear") {
+                  const result = record(reply.data) && reply.data.commentCreate;
+                  if (
+                    !record(result) ||
+                    result.success !== true ||
+                    !record(result.comment) ||
+                    !result.comment.id
+                  )
+                    throw Error(invalid);
+                } else if (!reply.id) throw Error(invalid);
+              };
+            },
+          };
+        });
+    },
     read,
     async verify(proofs: unknown, signal: AbortSignal) {
       if (!Array.isArray(proofs) || !proofs.length || proofs.length > 6)

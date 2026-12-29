@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ListFilter, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type { Access, Marketplace, Package, PluginChange } from "../check-plugins";
 import type { TraceTransport } from "./transport";
+import { SkillBrowser } from "./skill-market";
 import { Modal, Icon } from "./workbench";
 import "./plugins.css";
 
@@ -33,8 +34,8 @@ function Rules({ pkg }: { pkg: Package }) {
             </>
           ) : r.type === "syntax" ? (
             <>
-              Parse up to <b>64</b> changed source files locally. Limit each file to <b>128&nbsp;KiB</b> and the
-              total to <b>2&nbsp;MiB</b>. Report the first error line in each file.
+              Parse up to <b>64</b> changed source files locally. Limit each file to <b>128&nbsp;KiB</b> and
+              the total to <b>2&nbsp;MiB</b>. Report the first error line in each file.
             </>
           ) : (
             <>
@@ -47,7 +48,32 @@ function Rules({ pkg }: { pkg: Package }) {
   );
 }
 
-export function PluginMarket({ client, close }: { client: TraceTransport; close: () => void }) {
+export function PluginMarket({
+  client,
+  close,
+  initial = "checks",
+}: {
+  client: TraceTransport;
+  close: () => void;
+  initial?: "checks" | "skills";
+}) {
+  const [section, pick] = React.useState(initial);
+  return (
+    <Modal wide title="Plugin marketplace" close={close}>
+      <div className="market-section" role="group" aria-label="Package type">
+        <button aria-pressed={section === "checks"} onClick={() => pick("checks")}>
+          Verification checks
+        </button>
+        <button aria-pressed={section === "skills"} onClick={() => pick("skills")}>
+          Agent skills
+        </button>
+      </div>
+      {section === "checks" ? <CheckBrowser client={client} /> : <SkillBrowser client={client} />}
+    </Modal>
+  );
+}
+
+function CheckBrowser({ client }: { client: TraceTransport }) {
   const [state, set] = React.useState<Marketplace>();
   const [error, fail] = React.useState("");
   const [busy, wait] = React.useState(false);
@@ -160,7 +186,7 @@ export function PluginMarket({ client, close }: { client: TraceTransport; close:
     return saved.enabled ? "Enabled" : "Disabled";
   };
   return (
-    <Modal wide title="Plugin marketplace" close={close}>
+    <>
       <div className="market" aria-busy={busy}>
         <nav aria-label="Verification plugins">
           <div>
@@ -313,6 +339,6 @@ export function PluginMarket({ client, close }: { client: TraceTransport; close:
           </button>
         )}
       </footer>
-    </Modal>
+    </>
   );
 }

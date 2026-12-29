@@ -96,6 +96,60 @@ function snapshot(key: string) {
   if (p?.state !== "active") throw Error();
   return p;
 }
+it("lets a read-only device return after a long background interval, but never extends edit or response access", () => {
+  const joined = phone.join(invite(), "Pocket")!;
+  const pending = phone.view();
+  if (pending.state !== "pending") throw Error();
+  const change = {
+    op: "approve" as const,
+    ticket: pending.ticket,
+    minutes: 5,
+    monitor: true,
+    edits: false,
+    answers: false,
+  };
+  expect(() => phone.manage(t, { ...change, edits: true })).toThrow(/original session/);
+  expect(() => phone.manage(t, { ...change, answers: true })).toThrow(/original session/);
+  expect(() => phone.manage(t, { ...change, monitor: 1 as any })).toThrow();
+  expect(phone.manage(t, change)).toMatchObject({ state: "active", monitor: true });
+  vi.advanceTimersByTime(290000);
+  request(edit());
+  expect(phone.read(joined.key)).toMatchObject({
+    state: "active",
+    desktop: true,
+    edits: false,
+    answers: false,
+    monitor: true,
+  });
+  expect(phone.decide(joined.key, "request", "allow")).toBe(false);
+  vi.advanceTimersByTime(10000);
+  expect(phone.read(joined.key)).toBeUndefined();
+  expect(phone.state().state).toBe("off");
+});
+it("reports check counts for the paired task only, without leaking check output or stale verdicts", () => {
+  const { key } = grant();
+  const task = {
+    session: "entry",
+    stage: "ready",
+    attached: true,
+    awaitingCriteria: true,
+    title: "private",
+    checks: [
+      { name: "private", passed: true, output: "sensitive" },
+      { name: "private", passed: false, output: "sensitive" },
+    ],
+  };
+  Object.defineProperty(t.registry, "tasks", {
+    value: { list: () => [{ ...task, session: "other", stage: "blocked" }, task] },
+  });
+  expect(snapshot(key).work).toEqual({ stage: "ready", passed: 1, failed: 1, needsReview: true });
+  expect(JSON.stringify(snapshot(key))).not.toMatch(/private|sensitive|entry|other/);
+  task.stage = "repairing";
+  expect(snapshot(key).work).toMatchObject({ passed: 0, failed: 0 });
+  task.attached = false;
+  expect(snapshot(key).work).toBeUndefined();
+});
+
 it("requires a separate, unprivileged port and restricts remote origins to bare HTTPS", () => {
   expect(phoneConfig("8877")).toEqual({ port: 8877, origin: "http://127.0.0.1:8877" });
   expect(phoneConfig(8888, "https://my.example:3456/").origin).toBe("https://my.example:3456");

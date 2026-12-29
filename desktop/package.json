@@ -8,11 +8,14 @@
     "start": "node package.cjs start",
     "pack": "node package.cjs pack",
     "dist": "node package.cjs dist",
+    "dist:signed": "node package.cjs signed",
+    "check:updates": "node --test updates.test.cjs",
     "test:pack": "node package.cjs test"
   },
   "devDependencies": {
     "electron": "42.3.0",
     "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
     "playwright": "1.58.2"
   }
 }

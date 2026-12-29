@@ -7,15 +7,17 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./styles.css";
 import "./reviewer.css";
 import { DiscussionView, EndControls, useRoom } from "./live";
+import { GuestSession } from "./collaboration";
 import type { LiveState } from "../live-review";
 const params = new URLSearchParams(location.hash.slice(1));
 const invite = params.get("invite");
+const sessionLink = params.get("pair");
 const group = params.get("group") === "1";
 history.replaceState(null, "", location.pathname);
 // A second invitation opened in this tab is a fragment navigation. Start
 // with a fresh in-memory session even if the previous room just closed.
 window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#invite=")) location.reload();
+  if (/^#(?:pair|invite)=/.test(location.hash)) location.reload();
 });
 type Connected = Extract<LiveState, { state: "pending" }> & { key: string };
 async function post(route: string, body: unknown = {}, key?: string) {
@@ -24,11 +26,12 @@ async function post(route: string, body: unknown = {}, key?: string) {
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
-    keepalive: route === "leave",
+    keepalive: route === "leave" || route === "pair/leave",
     signal: AbortSignal.timeout(7000),
     headers: { "Content-Type": "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) },
     body: JSON.stringify(body),
   });
+  if (!response.ok && route.startsWith("pair/")) throw Error(response.status===409 ? "Check for new messages. Use a single line without sensitive text." : "Could not join this session. Check the invitation or name.");
   if (!response.ok)
     throw Error(
       "Could not send. Check for new replies, sensitive text or a closed thread. Each review allows 60 messages.",
@@ -133,4 +136,4 @@ function Viewer() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<Viewer />);
+createRoot(document.getElementById("root")!).render(sessionLink ? <GuestSession invite={sessionLink} request={post}/> : <Viewer />);

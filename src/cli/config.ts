@@ -1,5 +1,7 @@
 import { OpenContextConfig, DEFAULT_MODEL_FOR_PROVIDER, findEmbeddingModel } from "../core/types";
 import { SqliteStore, StoreIdentity, readStoreIdentity } from "../core/sqlite-store";
+import { localServer, requireLocalEmbeddings, savedInference } from "../core/inference-policy";
+import { type ActiveIndex, keywordIndexFor } from "../core/keyword-index";
 import { defaultStorePath } from "../core/context";
 import { describeRun } from "../core/index-run";
 import { localEmbeddingsInstalled, semanticSearchHint, transformersInstall, transformersInstallSize } from "../core/embedder";
@@ -57,7 +59,7 @@ export interface ResolveOptions {
  * environment, config file); what the existing index was built with; local
  * embeddings, when their package is installed; keyword search.
  */
-export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): OpenContextConfig {
+export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): ActiveIndex {
   const workspace = opts.workspace || process.cwd();
   // File config: user (~/.open-context/config.json) then workspace
   // (.open-context/config.json). Flags and env vars always win over files.
@@ -66,7 +68,8 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const storePath = opts.storePath ?? file.storePath;
   const recorded = readStoreIdentity(storePath || defaultStorePath(workspace));
 
-  const named: string | undefined = (opts.provider || process.env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
+  const zero = savedInference();
+  const named: string | undefined = (opts.provider || zero?.embedding || process.env.OCE_EMBEDDING_PROVIDER || file.embedding?.provider)?.toLowerCase();
   let modelKey: string | undefined = opts.model || fileModel("embedding", named);
   const chosen: string | undefined = named
     || (modelKey && (recorded?.model === modelKey ? recorded.provider : findEmbeddingModel(modelKey)?.provider ?? "local"));
@@ -111,7 +114,10 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
       return undefined;
     }
   };
-  if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
+  if (zero) {
+    if (provider==="ollama") baseUrl=opts.baseUrl||localServer;
+    requireLocalEmbeddings(provider,model,baseUrl);
+  } else if (provider === "openai") { apiKey = opts.apiKey || process.env.OPENAI_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "voyage") { apiKey = opts.apiKey || process.env.VOYAGE_API_KEY; baseUrl = opts.baseUrl || urlFromFile(); }
   else if (provider === "ollama") { baseUrl = opts.baseUrl || process.env.OLLAMA_BASE_URL || urlFromFile() || "http://localhost:11434"; }
   else if (guessed) {
@@ -127,7 +133,7 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
   const num = (v: unknown): number | undefined => (v === undefined || v === null || v === "" ? undefined : Number(v));
   const config: OpenContextConfig = {
     workspaceRoot: workspace,
-    embedding: { provider, model, apiKey, baseUrl, dimension, batchSize },
+    embedding: { provider, model, apiKey, baseUrl, dimension, batchSize, ...(zero?{offline:true}:{}) },
     storePath,
     onMismatch: o.mayRebuild ? "verify" : "refuse",
     onWait: (run) => io.diagnosticsFor(opts).warn(`Waiting for ${describeRun(run)}, which is indexing this folder.`),
@@ -152,6 +158,12 @@ export function resolveConfig(opts: any, io: CliIo, o: ResolveOptions = {}): Ope
     // would take that as somebody's word.
     const why = chosen ? "explicit" : kept?.keywordOnly ?? "fallback";
     config.keywordOnly = !chosen && kept?.keywordOnlyAssumed ? "fallback" : why;
+    if (zero && opts.provider !== "none") {
+      config.keywordOnly = "fallback";
+      const active = keywordIndexFor(config, recorded);
+      if (active.primaryStore) notice("Using a separate keyword index. The original vector index is preserved.");
+      return active;
+    }
     if (chosen || keywordNoticeShown) return config;
     if (why === "fallback") {
       keywordNoticeShown = true;

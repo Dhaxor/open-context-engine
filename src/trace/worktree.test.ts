@@ -61,6 +61,24 @@ describe("branchNameFor", () => {
 });
 
 describe("WorktreeManager", () => {
+  it("compares the actual trees to find changes to existing tests, even across a rename", async () => {
+    if (!gitAvailable) return;
+    const dir = await repo();
+    const trees = manager(dir);
+    fs.writeFileSync(path.join(dir, "old test.js"), "pass()\n");
+    fs.writeFileSync(path.join(dir, "gone.js"), "gone()\n");
+    const before = (await trees.snapshot(dir,true)).revision;
+    fs.renameSync(path.join(dir,"old test.js"),path.join(dir,"renamed.js"));
+    fs.unlinkSync(path.join(dir,"gone.js"));
+    fs.writeFileSync(path.join(dir,"a.ts"), "export const a = 2;\n");
+    fs.writeFileSync(path.join(dir,"added.test.js"), "newTest()\n");
+    const candidate = (await trees.snapshot(dir,true)).revision;
+    // Reading only the current Git index or disk would miss the original files.
+    fs.writeFileSync(path.join(dir,"old test.js"), "pass()\n");
+    expect(await trees.existingEdits(dir,before,candidate)).toEqual(["a.ts","gone.js","old test.js"]);
+    expect(await trees.existingEdits(dir,before,before)).toEqual([]);
+    await expect(trees.existingEdits(dir,before,"head:--unknown:target")).rejects.toThrow(/revision/i);
+  });
   it("checks both directions of the Git registration even for relative pointers", async () => {
     if (!gitAvailable) return;
     const root = await repo();

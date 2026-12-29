@@ -1,0 +1,64 @@
+.control-view section {
+  display: grid;
+  gap: var(--s2);
+  border-top: 1px solid var(--edge);
+  padding-top: var(--s3);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.control-view :is(h2, h3, dl, p, dd) {
+  margin: 0;
+}
+.control-view h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font: 600 var(--type-mid) var(--type-sans);
+}
+.control-view h3 svg {
+  color: var(--prompt);
+}
+.control-view :is(p, small) {
+  color: var(--ink2);
+  line-height: 1.55;
+}
+.control-view dl {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  row-gap: var(--s2);
+  padding: var(--s3);
+  background: var(--void);
+  border-radius: var(--radius-md);
+}
+.control-view dt {
+  color: var(--ink2);
+}
+.control-view dd {
+  font-weight: 500;
+  text-align: right;
+}
+.control-view [data-state="intact"] {
+  color: var(--ok);
+}
+.control-view :is([role="alert"], [data-state="invalid"]) {
+  color: var(--warn);
+}
+.control-view .btn,
+.control-view summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: fit-content;
+  min-height: 40px;
+  cursor: pointer;
+}
+.control-view summary {
+  color: var(--prompt);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.control-actions {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}

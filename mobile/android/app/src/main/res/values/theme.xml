@@ -1,0 +1,9 @@
+<resources>
+    <style name="Trace" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/trace_void</item>
+        <item name="android:navigationBarColor">@color/trace_void</item>
+        <item name="android:colorAccent">@color/trace_prompt</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

@@ -1,3 +1,4 @@
+import type { VisualTarget, VisualIssue } from "./visual-review";
 import type { PreviewStep } from "./preview-steps";
 
 /** Explicitly opted-in local browser inspection. No shared cookies or storage. */
@@ -28,14 +29,8 @@ export interface Inspection {
   console: { type: string; text: string }[];
   requests: { method: string; path: string; status: number | "failed"; resource: string }[];
   problems: string[];
-  targets: {
-    description: string;
-    selector: string;
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  }[];
+  targets: VisualTarget[];
+  diagnostics?: VisualIssue[];
 }
 
 export async function inspectApp(
@@ -152,6 +147,13 @@ export async function inspectApp(
         new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
     );
     const result = await page.evaluate(() => {
+      const diagnostics: VisualIssue[] = [];
+      const note = (kind: VisualIssue["kind"], description: string, selector?: string) => {
+        if (diagnostics.length < 64) diagnostics.push({ kind, description, selector });
+      };
+      if (!document.documentElement.lang) note("language", "Define a document language.");
+      if (!document.querySelector("h1,[role=heading][aria-level='1']"))
+        note("heading", "No primary heading found.");
       const targets = Array.from(
         document.querySelectorAll(
           "a,button,textarea,input,select,label,h1,h2,h3,[role=button],img,[data-testid]",
@@ -186,10 +188,55 @@ export async function inspectApp(
             const index = parent ? Array.prototype.indexOf.call(parent.children, node) + 1 : 1;
             path.unshift(node.localName + ":nth-child(" + index + ")");
           }
+          const selector = path.join(" > ").slice(0, 350);
+          const element = el as HTMLElement;
+          const tag = el.tagName.toLowerCase();
+          const interactive = el.matches("button,a[href],input,textarea,select,[role=button]");
+          const text =
+            tag === "textarea" || tag === "input" || tag === "select"
+              ? ""
+              : (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+          const visible = el.getAttribute("aria-label") || el.getAttribute("alt") || text;
+          if (
+            interactive &&
+            !visible.trim() &&
+            !el.getAttribute("aria-labelledby") &&
+            !el.getAttribute("title") &&
+            !(el as HTMLInputElement).labels?.length &&
+            !el.querySelector("img[alt],svg title") &&
+            !el.matches('input[type="submit"],input[type="reset"],input[type="button"]')
+          )
+            note("name", "Check the accessible name of this " + tag + ".", selector);
+          if (tag === "img" && !el.hasAttribute("alt") && el.getAttribute("role") !== "presentation")
+            note("alt", "Image lacks alternate text.", selector);
+          if (interactive && (b.width < 24 || b.height < 24))
+            note(
+              "hit-area",
+              "Small target · " + Math.round(b.width) + "×" + Math.round(b.height) + " px.",
+              selector,
+            );
+          if (b.right > innerWidth + 1 || b.left < -1)
+            note("overflow", "Element extends beyond the viewport.", selector);
+          if (
+            element.scrollWidth > element.clientWidth + 2 &&
+            getComputedStyle(element).overflowX === "hidden" &&
+            visible
+          )
+            note("clipped", "Content may be horizontally clipped.", selector);
           return [
             {
-              selector: path.join(" > ").slice(0, 350),
-              description: el.tagName.toLowerCase() + " " + label.trim().slice(0, 80),
+              selector,
+              tag,
+              label: visible.slice(0, 80),
+              id: el.id?.slice(0, 100) || undefined,
+              testId: el.getAttribute("data-testid")?.slice(0, 100) || undefined,
+              source: el.getAttribute("data-trace-source")?.slice(0, 160) || undefined,
+              description:
+                tag +
+                " " +
+                (tag === "textarea" || tag === "input"
+                  ? el.getAttribute("aria-label") || el.getAttribute("data-testid") || ""
+                  : label.trim().slice(0, 80)),
               left: b.left,
               top: b.top,
               width: b.width,
@@ -197,7 +244,7 @@ export async function inspectApp(
             },
           ];
         });
-      return { targets, overflow: document.documentElement.scrollWidth - innerWidth };
+      return { targets, diagnostics, overflow: document.documentElement.scrollWidth - innerWidth };
     });
     if (result.overflow > 0) problems.push("Horizontal overflow · " + result.overflow + "px");
     const capture = () => page.screenshot({ type: "jpeg", quality: 84, animations: "disabled" });
@@ -219,6 +266,7 @@ export async function inspectApp(
       console: logs,
       requests,
       targets: result.targets,
+      diagnostics: result.diagnostics,
       problems,
     };
   } finally {

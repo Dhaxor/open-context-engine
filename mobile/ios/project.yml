@@ -1,0 +1,60 @@
+name: TracePhone
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  TracePhone:
+    type: application
+    platform: iOS
+    sources: [TracePhone]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opencontextengine.trace
+        PRODUCT_NAME: TracePhone
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+        SUPPORTS_MACCATALYST: NO
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Trace
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSCameraUsageDescription: Scan a one-time QR code from Trace Studio to connect a session.
+        NSLocalNetworkUsageDescription: Connect to your own Trace server when you choose a private network address.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.opencontextengine.trace.refresh
+        UIBackgroundModes: [fetch]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortraitUpsideDown
+  TracePhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [TracePhoneUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opencontextengine.trace.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TracePhone
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: TracePhone
+schemes:
+  TracePhone:
+    build:
+      targets:
+        TracePhone: all
+    test:
+      targets:
+        - TracePhoneUITests

@@ -1,5 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { Collaboration } from "./collaboration";
 import { listenCompanion, type CompanionConfig } from "./companion";
 import { privateLine, type ReviewLine } from "./review-file";
 import { reviewSelection, type Discussion, type ReviewBoard } from "./review-book";
@@ -338,14 +339,19 @@ export class LiveReviews {
 
 export async function listenReview(config: CompanionConfig, dir: string) {
   const reviews = new LiveReviews(config.origin);
+  const pair = new Collaboration(config.origin);
   const listener = await listenCompanion(
     config,
     dir,
     "live.html",
-    ["/join", "/state", "/leave", "/post"],
+    ["/join", "/state", "/leave", "/post", "/pair/join", "/pair/state", "/pair/leave", "/pair/post"],
     8192,
-    () => reviews.close(),
-    (path, key, body) => reviews.guest(path, key, body),
+    () => {
+      reviews.close();
+      pair.close();
+    },
+    async (path, key, body) =>
+      path.startsWith("/pair/") ? pair.guest(path, key, body) : reviews.guest(path, key, body),
   );
-  return { reviews, ...listener };
+  return { reviews, pair, ...listener };
 }

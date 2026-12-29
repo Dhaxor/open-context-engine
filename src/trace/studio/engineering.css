@@ -1,0 +1,100 @@
+.engineering form,
+.engineering section,
+.engineering .run-details {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.engineering .eng-row,
+.eng-project {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+  min-width: 0;
+}
+.eng-row .wb-path {
+  flex: 0 1 auto;
+  width: auto;
+}
+.engineering :is(p, code, small) {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--ink2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.engineering [data-stage="ready"] {
+  color: var(--ok);
+}
+.engineering [data-stage="blocked"],
+.engineering [role="alert"] {
+  color: var(--warn);
+}
+.engineering .eng-row > small:last-child {
+  margin-left: auto;
+}
+.eng-project > small {
+  width: 100%;
+}
+.eng-project svg,
+.engineering section svg {
+  color: var(--prompt);
+}
+.engineering section {
+  border-top: 1px solid var(--edge);
+  padding-top: var(--s4);
+  gap: var(--s2);
+}
+.engineering summary {
+  color: var(--prompt);
+  cursor: pointer;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+.eng-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.eng-inputs label {
+  min-width: 0;
+}
+.engineering .run-details {
+  background: var(--void);
+  padding: var(--s3);
+  border-radius: var(--radius-md);
+}
+
+.engineering .eng-changes {
+  max-height: 36vh;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--s2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s1);
+  scroll-margin-block: var(--s3);
+  overflow-wrap: anywhere;
+}
+.engineering .eng-changes pre [data-prefix="+"] {
+  color: var(--ok);
+}
+.engineering .eng-changes pre [data-prefix="-"] {
+  color: var(--del);
+}
+.engineering .eng-changes pre [data-prefix="@"] {
+  color: var(--prompt);
+}
+.engineering .eng-evidence pre {
+  overflow: auto;
+  background: var(--void);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  padding: var(--s3);
+  font: var(--type-body) / 1.6 var(--type-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,13 +1,21 @@
 import * as os from "node:os";
 import { randomUUID } from "node:crypto";
 
-const base = "http://127.0.0.1:11434";
+import { defaultOllamaModel, localAddress, localServer, savedInference } from "../core/inference-policy";
+export function ollamaOrigin(explicit?:string){
+ const guard=savedInference();
+ const fallback=guard?.provider==="ollama"?guard.address:localServer;
+ const base=localAddress(explicit??(guard?fallback:process.env.OLLAMA_BASE_URL??localServer));
+ if(guard && base!==localAddress(fallback))throw Error("The selected Ollama endpoint differs from the approved local server.");
+ return base;
+}
 const GB = 1_000_000_000;
 // Published sizes are approximate. Only these literal tags may trigger a pull.
 export const catalogue = [
   { name: "qwen3:0.6b", size: 523_000_000 },
   { name: "qwen3:1.7b", size: 1.4 * GB },
   { name: "qwen3:4b", size: 2.5 * GB },
+  { name: defaultOllamaModel, size: 4.7 * GB },
   { name: "qwen3:8b", size: 5.2 * GB },
   { name: "qwen3:14b", size: 9.3 * GB },
 ];
@@ -22,14 +30,8 @@ export function fit(size: number, free: number) {
   const required = Math.ceil(size * 1.25) + 2 * GB;
   return { required, fits: size > 0 && free >= required };
 }
-export function isLocalTag(name: unknown): name is string {
-  return (
-    typeof name === "string" &&
-    name.length <= 160 &&
-    /^[\w][\w.-]*(?:\/[\w][\w.-]*)?(?::[\w][\w.-]*)?$/.test(name) &&
-    !/(?:^|[-.:/])cloud(?:$|[-.:/])/i.test(name)
-  );
-}
+import {localTag as isLocalTag} from "../core/inference-policy";
+export { isLocalTag };
 const bytes = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0);
 const digest = (s: unknown) => (typeof s === "string" && /^[a-f0-9]{64}$/i.test(s) ? s : undefined);
 const label = (s: unknown) => (typeof s === "string" && /^[\w. +_-]{1,48}$/.test(s) ? s : undefined);
@@ -50,8 +52,8 @@ type Download = {
   received: number;
   total: number;
 };
-async function request(endpoint: string, body?: object, signal = AbortSignal.timeout(4500)) {
-  const res = await fetch(base + "/api/" + endpoint, {
+async function request(endpoint: string, body?: object, signal = AbortSignal.timeout(4500),origin?:string) {
+  const res = await fetch(ollamaOrigin(origin) + "/api/" + endpoint, {
     redirect: "error",
     signal,
     ...(body
@@ -84,13 +86,13 @@ async function* records(res: Response, stream = false) {
     await reader.cancel().catch(() => {});
   }
 }
-async function read(endpoint: string, body?: object, signal?: AbortSignal) {
-  for await (const value of records(await request(endpoint, body, signal))) return value;
+async function read(endpoint: string, body?: object, signal?: AbortSignal,origin?:string) {
+  for await (const value of records(await request(endpoint, body, signal,origin))) return value;
   throw Error("Empty Ollama response.");
 }
 
-async function inventory(endpoint: "tags" | "ps"): Promise<Row[]> {
-  const data = await read(endpoint);
+async function inventory(endpoint: "tags" | "ps",origin?:string,signal?:AbortSignal): Promise<Row[]> {
+  const data = await read(endpoint,undefined,signal,origin);
   if (!Array.isArray(data?.models)) throw Error("Invalid Ollama inventory.");
   const rows: Row[] = [];
   for (const item of data.models) {
@@ -108,10 +110,10 @@ async function inventory(endpoint: "tags" | "ps"): Promise<Row[]> {
   return rows;
 }
 
-export async function modelInfo(name: string, signal?: AbortSignal) {
+export async function modelInfo(name: string, signal?: AbortSignal,origin?:string) {
   if (!isLocalTag(name)) throw Error("Choose a local model.");
   const timeout = AbortSignal.timeout(8000);
-  const data = await read("show", { model: name }, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  const data = await read("show", { model: name }, signal ? AbortSignal.any([signal, timeout]) : timeout,origin);
   if (
     !data ||
     data.error ||
@@ -127,39 +129,43 @@ export async function modelInfo(name: string, signal?: AbortSignal) {
     context: bytes(context),
     tools: caps.includes("tools"),
     vision: caps.includes("vision"),
+    ...(caps.includes("thinking") ? {thinking:true} : {}),
     chat: caps.includes("completion"),
   };
 }
 
-export async function unloadLocal(name: string, expected: string) {
+export async function unloadLocal(name: string, expected: string,origin?:string) {
   if (!isLocalTag(name) || !digest(expected)) throw Error("Choose an installed local model.");
-  const running = await inventory("ps");
+  const running = await inventory("ps",origin);
   if (!running.some((row) => row.name === name && row.digest === expected))
     throw Error("Model changed. Refresh before releasing memory.");
-  await modelInfo(name);
+  await modelInfo(name,undefined,origin);
   const result = await read(
     "generate",
     { model: name, keep_alive: 0, stream: false },
-    AbortSignal.timeout(15000),
+    AbortSignal.timeout(15000),origin,
   );
   if (result?.done !== true) throw Error("Ollama did not confirm the unload. Refresh to check memory.");
 }
 
-export async function installedModels() {
-  const tags = await inventory("tags");
+export async function installedModels(origin?:string,signal?:AbortSignal) {
+  const tags = await inventory("tags",origin,signal);
   return tags.slice(0, 100);
 }
 
 export type LocalSnapshot = Awaited<ReturnType<typeof localSnapshot>>;
-export async function localSnapshot(enabled: boolean, managed: boolean) {
-  const host = hardware();
-  const choices = catalogue.map((c) => ({ ...c, ...fit(c.size, host.free) }));
-  const recommended = choices.filter((c) => c.fits).at(-1)?.name;
+export async function localSnapshot(enabled: boolean, managed: boolean,origin?:string) {
+  const {devices,gpuFit}=await import("./hardware");
+  const cards=await devices();
+  const host = {...hardware(),devices:cards};
+  const choices = catalogue.map((c) => ({ ...c, ...fit(c.size, host.free),gpu:gpuFit(c.size,cards) }));
+  const suitable=choices.filter(c=>c.fits);
+  const recommended = (suitable.filter(c=>c.gpu?.fits).at(-1)??suitable.at(-1))?.name;
   let online = false,
     loadedKnown = false;
   let models: Row[] = [];
   if (enabled) {
-    const [tags, running] = await Promise.allSettled([installedModels(), inventory("ps")]);
+    const [tags, running] = await Promise.allSettled([installedModels(origin), inventory("ps",origin)]);
     online = tags.status === "fulfilled";
     loadedKnown = running.status === "fulfilled";
     if (tags.status === "fulfilled") models = tags.value;
@@ -180,14 +186,20 @@ export async function localSnapshot(enabled: boolean, managed: boolean) {
     online,
     loadedKnown,
     recommended,
+    setupModel: defaultOllamaModel,
     choices,
-    models: models.map((m) => ({ ...m, ...fit(m.size, host.free) })),
+    models: models.map((m) => ({ ...m, ...fit(m.size, host.free),gpu:gpuFit(m.size,cards) })),
   };
 }
+
+export type ReviewModelDownload = (
+  selection: Readonly<{ name: string; size: number; origin: string }>,
+) => Promise<boolean>;
 
 // One transfer per server, independent of the browser that started it.
 // A stale tab can only cancel the specific job it has seen.
 export class ModelTransfer {
+  private reviewing = false;
   private current?: Download;
   private abort?: AbortController;
   private closed = false;
@@ -202,10 +214,27 @@ export class ModelTransfer {
     this.closed = true;
     this.abort?.abort();
   }
-  start(name: string) {
-    if (this.closed || this.abort) throw Error("Wait for the current download.");
+  private selection(name: string, origin?: string) {
+    if (this.closed || this.abort || this.reviewing) throw Error("Wait for the current download.");
     const item = catalogue.find((row) => row.name === name);
     if (!item) throw Error("Choose a model from the catalogue.");
+    return { ...item, origin: ollamaOrigin(origin) };
+  }
+  // Keep the tag, estimate and loopback destination in the host process. A
+  // second window cannot start a transfer while the native prompt is open.
+  async review(name: string, origin: string | undefined, confirm: ReviewModelDownload) {
+    const choice = this.selection(name, origin);
+    this.reviewing = true;
+    try {
+      if (!(await confirm(Object.freeze(choice)))) return null;
+    } finally {
+      this.reviewing = false;
+    }
+    return this.start(choice.name, choice.origin);
+  }
+  start(name: string, origin?: string) {
+    const item = this.selection(name, origin);
+    origin = item.origin;
     const job: Download = {
       id: randomUUID(),
       name,
@@ -217,13 +246,13 @@ export class ModelTransfer {
     const controller = new AbortController();
     this.abort = controller;
     this.current = job;
-    void this.run(job, controller);
+    void this.run(job, controller,origin);
     return this.status();
   }
-  private async run(job: Download, controller: AbortController) {
+  private async run(job: Download, controller: AbortController,origin:string) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45 * 60_000)]);
     try {
-      const tags = await inventory("tags");
+      const tags = await inventory("tags",origin);
       if (tags.some((m) => m.name === job.name)) {
         job.phase = "Already installed";
         job.state = "complete";
@@ -231,7 +260,7 @@ export class ModelTransfer {
       }
       signal.throwIfAborted();
       job.phase = "Requesting model";
-      const res = await request("pull", { model: job.name, stream: true }, signal);
+      const res = await request("pull", { model: job.name, stream: true }, signal,origin);
       let success = false;
       const layers = new Map<string, { total: number; received: number }>();
       for await (const message of records(res, true)) {
@@ -256,7 +285,7 @@ export class ModelTransfer {
           }
         } else if (job.received) job.phase = "Verifying files";
       }
-      if (!success || !(await inventory("tags")).some((m) => m.name === job.name)) throw Error();
+      if (!success || !(await inventory("tags",origin)).some((m) => m.name === job.name)) throw Error();
       job.state = "complete";
       job.phase = "Installed";
     } catch {

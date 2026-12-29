@@ -12,6 +12,7 @@ import {
   type InstalledProfile,
   type Skill,
 } from "../profile";
+import { InstalledSkills } from "./skill-market";
 import type { Engine } from "../hub";
 import type { TraceTransport } from "./transport";
 import { Modal, Icon } from "./workbench";
@@ -597,6 +598,7 @@ export function ProfileLibrary({
                           }}
                         />
                       </div>
+                      {!client.editor && <InstalledSkills client={client} profile={draft} insert={skill=>modify(draft.skills.length,skill)}/>}
                       {items?.some((x) => x.body.skills.length > 0) && (
                         <label>
                           Copy an installed skill

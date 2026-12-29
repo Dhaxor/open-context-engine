@@ -101,6 +101,11 @@ jobs:
         run: |
           $env:NODE_PATH = Join-Path $env:RUNNER_TEMP "preview-deps/node_modules"
           node scripts/check-studio.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/check-studio6.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:TRACE_TEST_SESSION = "1"
+          node scripts/check-studio6.cjs
       - name: Verify command interruption in worktrees
         run: node scripts/check-task-controls.cjs
       - name: Verify detached worker cleanup and hard restart
@@ -183,6 +188,7 @@ jobs:
       - run: npm run build
       - run: npm --prefix desktop ci --ignore-scripts --no-audit --no-fund
       - run: node desktop/node_modules/electron/install.js
+      - run: npm --prefix desktop run check:updates
       - name: Package, relaunch, approve and verify a task in a Git worktree
         if: runner.os != 'Linux'
         run: npm --prefix desktop run test:pack -- --dist
@@ -217,6 +223,46 @@ jobs:
             node scripts/check-call-accuracy.cjs "--$corpus" --indexed
           done
           node scripts/check-indexed-callers.cjs
+
+  trace-outcomes:
+    name: Studio outcomes and remote worker recovery
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+      - run: npm ci
+      - run: npm run build
+      - name: Install Bubblewrap for the offline start check
+        run: command -v bwrap || (sudo apt-get update && sudo apt-get install -y bubblewrap)
+      - name: Exercise onboarding, outcomes, recovery and companions
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright@1.58.2 axe-core@4.10.3 jsqr@1.4.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          node scripts/check-studio6.cjs
+          for mode in bare empty memory unknown offline; do
+            TRACE_TEST_START="$mode" node scripts/check-studio6.cjs
+          done
+          TRACE_TEST_SESSION=1 node scripts/check-studio6.cjs
+          TRACE_TEST_BUILD=1 node scripts/check-studio6.cjs
+          TRACE_TEST_REPORT=1 node scripts/check-studio6.cjs
+          TRACE_TEST_VOICE=1 node scripts/check-studio6.cjs
+          TRACE_TEST_PAIRS=1 node scripts/check-studio6.cjs
+          TRACE_TEST_ALERTS=1 node scripts/check-studio6.cjs
+          node scripts/check-live-review.cjs --collaboration --forwarded
+          node scripts/check-visual.cjs
+          node scripts/check-worker.cjs
+          node scripts/check-zero-cost.cjs
+          node scripts/check-device-sync.cjs
+          node eval/agent/check-results.cjs
+          node --test eval/agent/check-results.test.cjs
+          npm run bench:context
+          TRACE_CONTEXT_VALIDATION=1 npm run bench:context
+          TRACE_RECOVERY_TRIALS=10 npm run bench:studio
+          TRACE_RECOVERY_SESSIONS=1 TRACE_RECOVERY_TURNS=4 node eval/agent/recovery.cjs
 
   studio-browser:
     name: Studio agent and verified landing
@@ -323,7 +369,15 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: extension
       - run: node build.js
+        if: matrix.vscode != 'stable'
         working-directory: extension
+      - name: Test the files shipped to stable VS Code
+        if: matrix.vscode == 'stable'
+        working-directory: extension
+        run: |
+          node scripts/package-vsix.mjs linux-x64 "$RUNNER_TEMP/editor-artifact"
+          unzip -q "$RUNNER_TEMP"/editor-artifact/*.vsix -d "$RUNNER_TEMP/editor-vsix"
+          echo "OCE_TEST_EXTENSION_DIR=$RUNNER_TEMP/editor-vsix/extension" >> "$GITHUB_ENV"
       # VS Code needs a display; the runner image ships Xvfb.
       - run: xvfb-run -a npm run test:e2e
         working-directory: extension

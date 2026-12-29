@@ -1,0 +1,120 @@
+{
+  "format": "trace-tool-check-v1",
+  "t3": "0.1.18",
+  "opencode": "1.19.6",
+  "results": [
+    {
+      "mode": "trace",
+      "offered": [
+        "codebase-retrieval",
+        "create-file",
+        "find-symbol-definition",
+        "find-symbol-references",
+        "list-files",
+        "read-file",
+        "remove-file",
+        "repo-map",
+        "str-replace",
+        "view-range"
+      ],
+      "read": "ran",
+      "edit": "ran",
+      "shell": "not-offered",
+      "web": "not-offered"
+    },
+    {
+      "mode": "opencode",
+      "offered": [
+        "edit",
+        "glob",
+        "grep",
+        "read",
+        "write"
+      ],
+      "read": "ran",
+      "edit": "ran",
+      "shell": "not-offered",
+      "web": "not-offered"
+    },
+    {
+      "mode": "t3-default",
+      "offered": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "skill",
+        "task",
+        "todowrite",
+        "webfetch",
+        "write"
+      ],
+      "read": "ran",
+      "edit": "ran",
+      "shell": "ran",
+      "web": "ran"
+    },
+    {
+      "mode": "t3-edit-shell",
+      "offered": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "skill",
+        "task",
+        "todowrite",
+        "webfetch",
+        "write"
+      ],
+      "read": "ran",
+      "edit": "ran",
+      "shell": "waiting",
+      "web": "not-tested"
+    },
+    {
+      "mode": "t3-edit-web",
+      "offered": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "skill",
+        "task",
+        "todowrite",
+        "webfetch",
+        "write"
+      ],
+      "read": "ran",
+      "edit": "ran",
+      "shell": "not-tested",
+      "web": "waiting"
+    },
+    {
+      "mode": "t3-ask-edit",
+      "offered": [
+        "bash",
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "skill",
+        "task",
+        "todowrite",
+        "webfetch",
+        "write"
+      ],
+      "read": "ran",
+      "edit": "waiting",
+      "shell": "not-tested",
+      "web": "not-tested"
+    }
+  ]
+}

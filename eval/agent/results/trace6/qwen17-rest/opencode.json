@@ -1,0 +1,54 @@
+{
+  "suite": "c48acea7343f26d11d55bbb07921fca19c56b4a56c3f9ceafd085f6c74416c64",
+  "model": "qwen3:1.7b",
+  "modelDigest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "harness": "OpenCode 1.19.6",
+  "rates": {
+    "input": 0,
+    "output": 0
+  },
+  "results": [
+    {
+      "id": "rename-symbol",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180069
+    },
+    {
+      "id": "delete-dead-code",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180105
+    },
+    {
+      "id": "add-endpoint",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180100
+    },
+    {
+      "id": "test-driven-feature",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180106
+    },
+    {
+      "id": "cross-file-dependency",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180099
+    },
+    {
+      "id": "precision-edit",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180200
+    }
+  ]
+}

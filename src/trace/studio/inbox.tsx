@@ -97,12 +97,14 @@ const shortTime = (time: number) =>
       : Math.floor(time / 60000) + "m " + Math.floor((time % 60000) / 1000) + "s";
 
 export function Activity({
+  alerts,
   rows,
   projects,
   open,
   offline,
   close,
 }: {
+  alerts?: React.ReactNode;
   rows: InboxItem[];
   projects: string[];
   open: (row: InboxItem) => void;
@@ -128,6 +130,7 @@ export function Activity({
           </small>
           <h1>Inbox</h1>
         </div>
+        {alerts}
         <Icon label="Close inbox" onClick={close}>
           <X />
         </Icon>

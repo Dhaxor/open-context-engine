@@ -277,7 +277,7 @@ button, input, textarea { font: inherit; color: inherit; }
   gap: var(--s2);
   font-family: var(--type-mono);
   font-size: var(--type-micro);
-  color: var(--ink3);
+  color: var(--ink2);
 }
 .toolline .ok { color: var(--ok); }
 .toolline .fail { color: var(--del); }

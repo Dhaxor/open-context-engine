@@ -6,6 +6,7 @@ import type { WorktreeManager } from "./worktree";
 
 export interface CheckResult {
   plugin?: string;
+  exitCode?:number|null;
   name: string;
   passed: boolean;
   output: string;
@@ -85,6 +86,7 @@ export async function runCheck(
   const policy = config?.agent?.shell;
   const at = Date.now();
   let passed = false;
+  let exitCode:number|null|undefined;
   let output: string;
   if (policy?.allowlist && !policy.allowlist.some((name) => name.trim())) {
     output = "Shell commands blocked by policy.";
@@ -98,13 +100,14 @@ export async function runCheck(
       maxTimeoutMs: policy?.maxTimeoutMs,
       timeoutMs: Math.min(policy?.maxTimeoutMs ?? 120000, 120000),
       onExit: (code) => {
+        exitCode=code;
         passed = code === 0;
       },
     });
     output = await tool.handler({ command }, signal);
     signal?.throwIfAborted();
   }
-  return { name: command, passed, output: output.slice(0, 8000), duration: Date.now() - at };
+  return { name: command, passed, exitCode, output: output.slice(0, 8000), duration: Date.now() - at };
 }
 
 export async function verifyChanges(

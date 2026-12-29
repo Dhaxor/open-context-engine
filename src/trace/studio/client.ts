@@ -11,9 +11,13 @@
  */
 
 import type { ApprovalDecision, ApprovalMode, TraceEnvelope } from "../protocol";
-import type { TraceTransport, TraceTransportHandlers } from "./transport";
+import type { StudioSessions, TraceTransport, TraceTransportHandlers } from "./transport";
 
 export type TraceClientHandlers = TraceTransportHandlers;
+
+/** The launch fragment is deliberately not persisted. A refresh without
+ * the original link needs a fresh navigation, not an infinite reconnect. */
+export class StudioAccessError extends Error {}
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 8000;
@@ -27,23 +31,38 @@ export class TraceClient implements TraceTransport {
   /** Null addresses the server's active session; an id pins this client to one. */
   private project = 0;
   private sessionId: string | null = null;
+  private choosing=new Set<(session:string|null)=>void>();
+  private settleScope(session:string|null){
+    for(const resolve of this.choosing) resolve(session);
+    this.choosing.clear();
+  }
+  private waitForScope(){
+    // At startup some readers (agent list, discovery) race the SSE greeting.
+    // They must not silently get the next project's or session's response.
+    return new Promise<string|null>(resolve=>{
+      if(this.stopped||!this.source)return resolve(null);
+      const done=(id:string|null)=>{clearTimeout(timer);this.choosing.delete(done);resolve(id);};
+      const timer=setTimeout(()=>done(null),8000);
+      this.choosing.add(done);
+    });
+  }
 
   constructor(private token: string, private handlers: TraceClientHandlers) {}
 
   /** Read the token from the fragment and remove it from the visible URL. */
   static tokenFromLocation(loc: { hash: string } = window.location): string {
-    const match = /token=([^&]+)/.exec(loc.hash ?? "");
+    const match = /(?:^|[#&])token=([^&]+)/.exec(loc.hash ?? "");
     if (!match) return "";
     try {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     } catch {}
-    return decodeURIComponent(match[1]);
+    try { return decodeURIComponent(match[1]); } catch { return ""; }
   }
 
   connect(from = this.cursor): void {
     this.stopped = false;
     this.close();
-    const params = new URLSearchParams({ token: this.token, project: String(this.project) });
+    const params = new URLSearchParams({ token: this.token, project: String(this.project), view: "studio" });
     if (from > 0) params.set("since", String(from));
     if (this.sessionId) params.set("session", this.sessionId);
     const source = new EventSource(`/api/events?${params.toString()}`);
@@ -59,8 +78,16 @@ export class TraceClient implements TraceTransport {
       try {
         if (source !== this.source) return;
         const envelope = JSON.parse((ev as MessageEvent).data) as TraceEnvelope;
+        if(!this.sessionId && envelope.seq===0 && envelope.event.type==="session"){
+          // Capture the actual address once. Another window can change the
+          // server default while this tab still shows the first checkout.
+          this.sessionId=envelope.routeSession ?? envelope.sessionId;
+          this.settleScope(this.sessionId);
+          this.handlers.onScope?.(this.sessionId);
+        }
         // Track the cursor here, not in the reducer: reconnect must resume from
         // what was RECEIVED even if the view chose to ignore something.
+        if (envelope.presentation && envelope.seq===0 && envelope.event.type==="session") this.cursor=0;
         if (envelope.seq > this.cursor) this.cursor = envelope.seq;
         this.handlers.onEvent(envelope);
       } catch {}
@@ -86,6 +113,7 @@ export class TraceClient implements TraceTransport {
 
   stop(): void {
     this.stopped = true;
+    this.settleScope(null);
     this.close();
   }
 
@@ -102,6 +130,7 @@ export class TraceClient implements TraceTransport {
    */
   switchTo(sessionId: string | null): void {
     if (this.sessionId === sessionId) return;
+    this.settleScope(null);
     this.sessionId = sessionId;
     this.cursor = 0;
     this.connect(0);
@@ -109,22 +138,25 @@ export class TraceClient implements TraceTransport {
 
   getSessionId(): string | null { return this.sessionId; }
 
-  async sessions() {
+  async sessions(): Promise<StudioSessions> {
     const res = await fetch(this.withSession("/api/sessions"), {
+      signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${this.token}` },
     });
+    if (res.status === 401 || res.status === 403) throw new StudioAccessError("Open the Studio link again.");
     if (!res.ok) throw Error("Cannot refresh sessions.");
     return res.json();
   }
 
-  workspace(action: string, fields: Record<string, unknown> = {}, signal?:AbortSignal) {
-    return this.post("/api/workspace", { ...fields, action }, !signal, signal);
+  workspace(action: string, fields: Record<string, unknown> = {}, signal?:AbortSignal, notify=!signal) {
+    return this.post("/api/workspace", { ...fields, action }, notify, signal);
   }
   task(control: string, id: string, fields: Record<string, unknown> = {}, notify = true) {
     // Keep review errors in the confirmation dialog for a retry.
     return this.post("/api/sessions", { ...fields, action: "task", control, id }, notify && control !== "rollback" && control !== "resolve-conflict");
   }
   switchProject(index: number,session:string|null=null) {
+    this.settleScope(null);
     this.project = index;
     this.sessionId = session;
     this.cursor = 0;
@@ -141,6 +173,14 @@ export class TraceClient implements TraceTransport {
   }
 
   private async post(route: string, body: unknown, notify = true, signal?:AbortSignal): Promise<any> {
+    if(route!=="/api/sessions" && !this.sessionId) {
+      const project=this.project, session=await this.waitForScope();
+      if(!session||session!==this.sessionId||project!==this.project||this.stopped){
+        const message="Select a connected session and try again.";
+        if(notify&&!this.stopped)this.handlers.onError?.(message);
+        throw Error(message);
+      }
+    }
     const res = await fetch(this.withSession(route), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.token}` },
@@ -167,6 +207,10 @@ export class TraceClient implements TraceTransport {
    *  empty menu rather than an error banner on every keystroke. */
   async files(query: string): Promise<string[]> {
     try {
+      if(!this.sessionId) {
+        const project=this.project, session=await this.waitForScope();
+        if(!session || project!==this.project || session!==this.sessionId || this.stopped) return [];
+      }
       const params = new URLSearchParams({ q: query, project: String(this.project) });
       if (this.sessionId) params.set("session", this.sessionId);
       const res = await fetch(`/api/files?${params.toString()}`, {

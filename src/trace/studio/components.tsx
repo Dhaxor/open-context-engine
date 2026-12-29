@@ -26,18 +26,8 @@ import {
 
 // ─── sessions ────────────────────────────────────────────────────────────────
 
-export interface SessionSummary {
-  existingBranch?: boolean;
-  id: string;
-  title: string;
-  status: "starting" | "ready" | "failed" | "closed";
-  branch?: string;
-  error?: string;
-  changedFiles: number;
-  running: boolean;
-  needsApproval?: boolean;
-  active: boolean;
-}
+import type { SessionSummary } from "./transport";
+export type { SessionSummary } from "./transport";
 
 /**
  * Parallel sessions, stacked at the top of the spine.
@@ -134,7 +124,8 @@ export function Spine({ checkpoints, currentTurn, onRewind, children }: {
 
 // ─── transcript ──────────────────────────────────────────────────────────────
 
-export function Transcript({ state, onCite, onApprove, onDraft }: {
+export function Transcript({ state, onCite, onApprove, onDraft, empty }: {
+  empty?: React.ReactNode;
   onDraft: (text: string) => void;
   state: ViewState;
   onCite: (path: string, line: number) => void;
@@ -163,7 +154,7 @@ export function Transcript({ state, onCite, onApprove, onDraft }: {
 
   return (
     <div className="transcript" ref={scrollRef}>
-      {state.turns.length === 0 && <EmptyTranscript meta={state.meta} onDraft={onDraft} />}
+      {state.turns.length === 0 && (empty ?? <EmptyTranscript meta={state.meta} onDraft={onDraft} />)}
       {state.turns.map(turn => (
         <TurnView key={turn.turn} turn={turn} onCite={onCite} />
       ))}
@@ -328,7 +319,7 @@ function EditSummary({ edit }: { edit: EditProposal }) {
 
 // ─── answer rendering ────────────────────────────────────────────────────────
 
-function Answer({ text, onCite }: { text: string; onCite: (p: string, l: number) => void }) {
+export function Answer({ text, onCite }: { text: string; onCite: (p: string, l: number) => void }) {
   const blocks = React.useMemo(() => parseMarkdown(text), [text]);
   return <div className="answer">{blocks.map((b, i) => <MdBlockView key={i} block={b} onCite={onCite} />)}</div>;
 }
@@ -768,7 +759,8 @@ export function Composer({ attach, disabled, onSubmit, onInterrupt, running, onL
   );
 }
 
-export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
+export function StatusBar({ state, awaitingAgent, onCycleMode, onOpenPalette, onToggleRail }: {
+  awaitingAgent?: boolean;
   state: ViewState;
   onCycleMode: () => void;
   onOpenPalette: () => void;
@@ -778,7 +770,7 @@ export function StatusBar({ state, onCycleMode, onOpenPalette, onToggleRail }: {
   const checkpoint = state.checkpoints[state.checkpoints.length - 1];
   return (
     <footer className="statusbar">
-      <span>{meta ? `${meta.provider}/${meta.model}` : "connecting…"}</span>
+      <span>{awaitingAgent ? "Search only" : meta ? `${meta.provider}/${meta.model}` : "connecting…"}</span>
       <span>
         <b>{tokens(state.usage.inputTokens)}</b> in · <b>{tokens(state.usage.outputTokens)}</b> out
       </span>

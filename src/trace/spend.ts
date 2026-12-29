@@ -185,12 +185,16 @@ export class DailySpend {
 
   // Reserve before *each* attempt, including retries. Without a response we
   // cannot prove zero cost. Its hold stays in the journal until UTC rollover.
-  reserve(key?: string) {
+  amountFor(key?: string) {
     const model = key && modelKey(key);
-    const amount =
-      this.overrides.find((row) => row.key === model)?.usd ??
+    return this.overrides.find((row) => row.key === model)?.usd ??
       this.overrides.find((row) => row.key === model?.split(":")[0])?.usd ??
       this.perCall;
+  }
+
+  reserve(key?: string) {
+    const model = key && modelKey(key);
+    const amount = this.amountFor(key);
     const result = this.use((db) =>
       db
         .transaction(() => {

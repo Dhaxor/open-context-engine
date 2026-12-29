@@ -4,7 +4,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { describePreview } from "./preview-steps";
-import { previewCommands, previewInput, previewCopy, PreviewGate, runPreview } from "./server-preview";
+import {
+  DevelopmentServer,
+  previewCommands,
+  previewInput,
+  previewCopy,
+  PreviewGate,
+  runPreview,
+} from "./server-preview";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -164,6 +171,51 @@ describe("server preview approvals", () => {
 });
 
 describe("temporary server", () => {
+  it("reuses only the approved process and removes its copy on explicit stop", async () => {
+    const copy = await fixture();
+    const owner = {},
+      dev = new DevelopmentServer(),
+      signal = new AbortController().signal;
+    const urlSeen: string[] = [];
+    let dir = "";
+    const inspect = async (url: string) => {
+      const reply = (await (await fetch(url)).json()) as { cwd: string };
+      urlSeen.push(url);
+      dir = reply.cwd;
+      return {
+        width: 390,
+        height: 844,
+        image: "",
+        capturedAt: Date.now(),
+        problems: [],
+        requests: [],
+        targets: [],
+        console: [],
+      };
+    };
+    try {
+      const first = dev.bind(owner, "r1", copy, { ...input, keep: true });
+      await dev.capture(owner, "r1", copy, config, first, signal, inspect);
+      expect(dev.state(owner)).toMatchObject({ running: true, owner: true, tree: copy.tree });
+      expect(dev.state({})).toMatchObject({ running: true, owner: false });
+      expect(() => dev.bind({}, "r1", copy, first)).toThrow(/active/);
+      expect(() => dev.bind(owner, "r2", copy, first)).toThrow(/changed/);
+      expect(() => dev.bind(owner, "r1", { ...copy, entries: copy.entries.slice(1) }, first)).toThrow(
+        /changed/,
+      );
+      const reuse = dev.bind(owner, "r1", copy, first);
+      expect(reuse.reuse).toBeTruthy();
+      await dev.capture(owner, "r1", copy, config, reuse, signal, inspect);
+      expect(urlSeen[1]).toBe(urlSeen[0]);
+      expect(fs.existsSync(dir)).toBe(true);
+      await dev.stop();
+      expect(fs.existsSync(dir)).toBe(false);
+      expect(dev.state(owner)).toEqual({ running: false });
+      await expect(dev.capture(owner, "r1", copy, config, reuse, signal, inspect)).rejects.toThrow(/changed/);
+    } finally {
+      await dev.stop();
+    }
+  }, 20000);
   it("builds the reviewed files, omits private paths and caller env, stops and cleans up", async () => {
     vi.stubEnv("TRACE_PREVIEW_TEST", "sentinel");
     const copy = await fixture();

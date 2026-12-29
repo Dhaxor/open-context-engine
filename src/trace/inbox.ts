@@ -44,7 +44,12 @@ const stages: Record<Stage, InboxKind> = {
 export function inboxItems(
   project: number,
   sessions: SessionSummary[],
-  tasks: (Task & { attached: boolean; waiting?: string; conflict?:import('./worker-resolution').ConflictNotice })[],
+  tasks: (Task & {
+    attached: boolean;
+    waiting?: string;
+    awaitingCriteria?: boolean;
+    conflict?: import("./worker-resolution").ConflictNotice;
+  })[],
 ): InboxItem[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const claimed = new Set<string>();
@@ -53,7 +58,9 @@ export function inboxItems(
     const s = task.attached ? byId.get(task.session) : undefined;
     if (s) claimed.add(s.id);
     const planReview = s && task.stage === "paused" && task.plan?.awaiting;
-    const kind = s?.needsApproval || planReview || task.conflict ? "approval" : stages[task.stage];
+    const criteriaReview = s && task.stage === "paused" && task.awaitingCriteria;
+    const kind =
+      s?.needsApproval || planReview || criteriaReview || task.conflict ? "approval" : stages[task.stage];
     if (!Object.hasOwn(inboxGroups, kind)) continue;
     const checks = task.stage === "ready" || task.stage === "blocked" ? task.checks : undefined;
     rows.push({
@@ -66,9 +73,11 @@ export function inboxItems(
       agent: task.agent,
       detail: s?.needsApproval
         ? "Review pending tool request"
-        : planReview
-          ? "Review proposed task plan"
-          : task.waiting || task.detail,
+        : criteriaReview
+          ? "Review acceptance criteria"
+          : planReview
+            ? "Review proposed task plan"
+            : task.waiting || task.detail,
       attached: !!s,
       time: task.log.at(-1)?.time ?? 0,
       failed: checks?.filter((c) => !c.passed).length ?? 0,
@@ -79,23 +88,33 @@ export function inboxItems(
   for (const s of sessions) {
     if (
       claimed.has(s.id) ||
-      (!s.running && !s.needsApproval && s.status !== "failed" && s.status !== "starting")
+      (!s.running &&
+        !s.needsApproval &&
+        s.attention?.event !== "error" &&
+        s.status !== "failed" &&
+        s.status !== "starting")
     )
       continue;
     rows.push({
       project,
       session: s.id,
-      kind: s.needsApproval ? "approval" : s.status === "failed" ? "blocked" : "working",
+      kind: s.needsApproval
+        ? "approval"
+        : s.status === "failed" || (!s.running && s.attention?.event === "error")
+          ? "blocked"
+          : "working",
       title: s.title,
       branch: s.branch,
       attached: s.status === "ready",
       detail: s.needsApproval
         ? "Review pending tool request"
-        : s.status === "failed"
-          ? "Session failed to start"
-          : s.status === "starting"
-            ? "Opening workspace"
-            : "Running turn",
+        : !s.running && s.attention?.event === "error"
+          ? "The last turn reported an error"
+          : s.status === "failed"
+            ? "Session failed to start"
+            : s.status === "starting"
+              ? "Opening workspace"
+              : "Running turn",
       time: Date.parse(s.createdAt) || 0,
       passed: 0,
       failed: 0,

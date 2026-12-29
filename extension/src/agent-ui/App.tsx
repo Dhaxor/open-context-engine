@@ -179,10 +179,21 @@ export function App({ transport, bindHandlers }: {
 
   const land = React.useCallback(async () => {
     if (!review) return;
+    const revision=review.data?.revision;
+    if(revision && (!review.data?.verification?.passed||review.data.verification.stale)){
+      const commands=["git diff --check",...(review.data?.commands??[])].join(" · ");
+      if(!await transport.confirm("Verify these changes before landing? "+commands,"Run checks"))return;
+      setReview(r=>r&&r.id===review.id?{...r,busy:true}:r);
+      try{
+        const verification=await transport.verifySession(review.id,revision);
+        setReview(r=>r?.data?.revision===revision&&r.id===review.id?{...r,busy:false,data:{...r.data,verification}}:r);
+      } catch { setReview(r=>r?.id===review.id?{...r,busy:false}:r); }
+      return;
+    }
     if (!await transport.confirm(`Land "${review.title}"? Its work is committed and merged into your current branch, and the session closes.`, "Land")) return;
     setReview(r => (r ? { ...r, busy: true } : r));
     try {
-      await transport.landSession(review.id);
+      await transport.landSession(review.id,revision);
       setSheet(null);
       setReview(null);
       if (viewedId === review.id) { dispatch({ type: "switch-session" }); setViewedId(null); transport.switchTo(null); }

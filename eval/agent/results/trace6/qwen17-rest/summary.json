@@ -1,0 +1,517 @@
+{
+  "runtime": "llama.cpp",
+  "build": "b13368-7b923e60a",
+  "context": 12288,
+  "digest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "settings": {
+    "temperature": 0,
+    "max_tokens": 512,
+    "reasoning_effort": "none"
+  },
+  "timeoutMs": 180000,
+  "repairs": 0,
+  "order": "Alternating, Trace first",
+  "summary": {
+    "runs": [
+      {
+        "harness": "Trace",
+        "passed": 0,
+        "firstPass": 0,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 1075297,
+        "tokens": null
+      },
+      {
+        "harness": "OpenCode 1.19.6",
+        "passed": 0,
+        "firstPass": 0,
+        "repairs": 0,
+        "spend": null,
+        "rates": {
+          "input": 0,
+          "output": 0
+        },
+        "time": 1080679,
+        "tokens": null
+      }
+    ],
+    "model": "qwen3:1.7b",
+    "tasks": [
+      {
+        "id": "rename-symbol",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "rename-symbol",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180176,
+            "repairs": 0
+          },
+          {
+            "id": "rename-symbol",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180069,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "delete-dead-code",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "delete-dead-code",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180341,
+            "repairs": 0
+          },
+          {
+            "id": "delete-dead-code",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180105,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "add-endpoint",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "add-endpoint",
+            "ok": false,
+            "failure": "verification",
+            "steps": 5,
+            "toolCalls": 6,
+            "durationMs": 174048,
+            "reportedTokens": 10929,
+            "estimatedTokens": 0,
+            "repairs": 0,
+            "modelUSD": 0
+          },
+          {
+            "id": "add-endpoint",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180100,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "test-driven-feature",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "test-driven-feature",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180219,
+            "repairs": 0
+          },
+          {
+            "id": "test-driven-feature",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180106,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "cross-file-dependency",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "cross-file-dependency",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180133,
+            "repairs": 0
+          },
+          {
+            "id": "cross-file-dependency",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180099,
+            "repairs": 0
+          }
+        ]
+      },
+      {
+        "id": "precision-edit",
+        "outcomes": [
+          false,
+          false
+        ],
+        "results": [
+          {
+            "id": "precision-edit",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180380,
+            "repairs": 0
+          },
+          {
+            "id": "precision-edit",
+            "ok": false,
+            "failure": "timeout",
+            "durationMs": 180200,
+            "repairs": 0
+          }
+        ]
+      }
+    ],
+    "shared": 0,
+    "different": 0,
+    "timeChange": null,
+    "tokenChange": null
+  },
+  "runs": [
+    {
+      "task": "rename-symbol",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1572,
+          "output": 22
+        },
+        {
+          "input": 1643,
+          "output": 30
+        },
+        {
+          "input": 1734,
+          "output": 30
+        },
+        {
+          "input": 1825,
+          "output": 53
+        },
+        {
+          "input": 1900,
+          "output": 54
+        },
+        {
+          "input": 1975,
+          "output": 54
+        },
+        {
+          "input": 2050,
+          "output": 32
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 259,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "rename-symbol",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 505,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "delete-dead-code",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3795,
+          "output": 152
+        },
+        {
+          "input": 3985,
+          "output": 53
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 762,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "delete-dead-code",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1564,
+          "output": 27
+        },
+        {
+          "input": 1607,
+          "output": 31
+        },
+        {
+          "input": 1658,
+          "output": 23
+        },
+        {
+          "input": 1738,
+          "output": 40
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 2525,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "add-endpoint",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1593,
+          "output": 68
+        },
+        {
+          "input": 1977,
+          "output": 42
+        },
+        {
+          "input": 2150,
+          "output": 128
+        },
+        {
+          "input": 2312,
+          "output": 89
+        },
+        {
+          "input": 2422,
+          "output": 148
+        }
+      ],
+      "idleWaitMs": 505,
+      "measured": 10929,
+      "consistent": true
+    },
+    {
+      "task": "add-endpoint",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3824,
+          "output": 50
+        },
+        {
+          "input": 3909,
+          "output": 35
+        },
+        {
+          "input": 3962,
+          "output": 20
+        },
+        {
+          "input": 4165,
+          "output": 76
+        },
+        {
+          "input": 4276,
+          "output": 41
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 254,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "test-driven-feature",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3860,
+          "output": 49
+        },
+        {
+          "input": 3927,
+          "output": 54
+        },
+        {
+          "input": 4048,
+          "output": 49
+        },
+        {
+          "input": 4115,
+          "output": 54
+        },
+        {
+          "input": 4236,
+          "output": 49
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 4549,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "test-driven-feature",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1654,
+          "output": 41
+        },
+        {
+          "input": 2253,
+          "output": 23
+        },
+        {
+          "input": 2333,
+          "output": 41
+        },
+        {
+          "input": 2932,
+          "output": 24
+        },
+        {
+          "input": 3111,
+          "output": 41
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 4805,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "cross-file-dependency",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1600,
+          "output": 151
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 759,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "cross-file-dependency",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3828,
+          "output": 53
+        },
+        {
+          "input": 3899,
+          "output": 53
+        },
+        {
+          "input": 3970,
+          "output": 53
+        },
+        {
+          "input": 4041,
+          "output": 53
+        },
+        {
+          "input": 4112,
+          "output": 53
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 755,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "precision-edit",
+      "harness": "OpenCode 1.19.6",
+      "requests": [
+        {
+          "input": 3863,
+          "output": 20
+        },
+        {
+          "input": 4109,
+          "output": 28
+        },
+        {
+          "input": 4155,
+          "output": 28
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 759,
+      "measured": null,
+      "consistent": false
+    },
+    {
+      "task": "precision-edit",
+      "harness": "Trace",
+      "requests": [
+        {
+          "input": 1631,
+          "output": 42
+        },
+        {
+          "input": 2250,
+          "output": 22
+        },
+        {
+          "input": 2381,
+          "output": 23
+        },
+        {
+          "failed": true
+        }
+      ],
+      "idleWaitMs": 4572,
+      "measured": null,
+      "consistent": false
+    }
+  ]
+}

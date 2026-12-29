@@ -1,0 +1,83 @@
+.task-overview {
+  width: 100%;
+  max-width: 680px;
+  margin: auto;
+  padding: var(--s5) var(--s4);
+  color: var(--ink);
+  font-size: var(--type-mid);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.task-overview > header,
+.task-overview > header > span,
+.task-overview > section h2,
+.outcome-check,
+.task-overview > footer {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.task-overview > header {
+  justify-content: space-between;
+  color: var(--prompt);
+  font-weight: 500;
+}
+.task-overview .task-source,
+.task-overview > header code,
+.task-overview > section span,
+.task-overview > footer p,
+.task-overview .task-latest {
+  color: var(--ink2);
+  font-size: var(--type-body);
+}
+.task-overview .task-latest {
+  margin-bottom: var(--s5);
+}
+.task-overview > h1 {
+  font-size: var(--type-h1);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: var(--s2) 0;
+}
+.task-overview > section h2 {
+  font-size: var(--type-mid);
+  font-weight: 500;
+  justify-content: space-between;
+  margin: var(--s5) 0 var(--s2);
+}
+.task-overview > section {
+  font-size: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+.task-overview svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.outcome-check {
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--edge-faint);
+}
+.outcome-check svg {
+  color: var(--ok);
+}
+.outcome-check svg.failure {
+  color: var(--del);
+}
+.outcome-check span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.task-overview > footer {
+  align-items: start;
+  flex-direction: column;
+  margin-top: var(--s5);
+}
+.task-overview p {
+  text-wrap: pretty;
+}
+@media (max-width: 560px) {
+  .task-overview {
+    padding: var(--s4) 0;
+  }
+}

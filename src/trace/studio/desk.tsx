@@ -16,6 +16,9 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { ExportMemory } from "./context-plan";
+import { SolutionPairs } from "./acceptance";
+import {Accounts} from "./accounts";
 import { LocalModels } from "./local-models";
 import { basename, modelUSD } from "../format";
 import {RepairMemory} from "./repair-memory";
@@ -155,17 +158,29 @@ export function HubDialog({
   set,
   close,
   disabled,
+  startLocal = false,
 }: {
   client: Client;
   hub: HubData;
   set: (h: HubData) => void;
   close: () => void;
   disabled: boolean;
+  startLocal?: boolean;
 }) {
   const [pending, wait] = React.useState("");
   const [error, fail] = React.useState("");
   const [tested, mark] = React.useState<string[]>([]);
-  const [local, manage] = React.useState(false);
+  const [accounts,account]=React.useState(false);
+  const [handoff,share]=React.useState<string>();
+  const [probing,test]=React.useState(false);
+  const confirm=(e:HubData["engines"][number])=>!hub.zeroCost&&!e.id.startsWith("local:")&&!e.id.startsWith("ollama:")&&e.provider!=="ollama";
+  const request=(e:HubData["engines"][number],probe=false)=>{
+    if(!confirm(e))return void act(probe?"probe":"handoff",e.id);
+    fail("");test(probe);share(e.id);
+  };
+  const destination=hub.engines.find(e=>e.id===handoff);
+  const [local, manage] = React.useState(startLocal);
+  if(accounts)return <Accounts client={client} set={set} back={()=>account(false)} disabled={disabled} close={close}/>;
   if (local) return <LocalModels client={client} set={set} close={close} disabled={disabled} back={()=>manage(false)}/>;
   async function act(action: string, id: string) {
     wait(action + id);
@@ -173,13 +188,20 @@ export function HubDialog({
     try {
       set(await client.workspace!(action, { agent: id }));
       if (action === "handoff") close();
-      if (action === "probe") mark((prev) => [...prev, id]);
+      if (action === "probe") {mark((prev) => [...prev, id]); share(undefined);}
     } catch (e) {
       fail(errorText(e));
     } finally {
       wait("");
     }
   }
+  if(destination)return <Modal title={probing?"Test connection":"Switch agent"} close={close}><div className="wb-form hub-confirm">
+    <h2>{destination.label}</h2>
+    <p>{probing?"Send a short test request without this conversation.":"The next turn will share this conversation, retrieved code and tool results with this provider."} Charges may apply.</p>
+    {error&&<p role="alert">{error}</p>}
+    <button className="wb-primary" disabled={disabled||!!pending} onClick={()=>void act(probing?"probe":"handoff",destination.id)}>{probing?"Send test":"Share and switch"}</button>
+    <button className="btn" disabled={!!pending} onClick={()=>share(undefined)}>Keep current agent</button>
+  </div></Modal>
   return (
     <Modal title="Agent hub" close={close}>
       <div className="wb-form desk">
@@ -188,9 +210,10 @@ export function HubDialog({
           Switching keeps this conversation, evidence and approvals. The next agent receives the session context,
           including tool output. Tests send a short request and can incur usage.
         </small>
+        <div className="hub-tools"><button className="btn" disabled={!!pending} onClick={()=>account(true)}>Accounts <ArrowUpRight/></button>
         <button className="btn local-launch" disabled={!!pending} onClick={()=>manage(true)}>
           <Layers3/> Local models <ArrowUpRight/>
-        </button>
+        </button></div>
         {hub.engines.filter(e=>e.id!=="ollama"&&(e.available||!e.id.startsWith("ollama:")||e.id===hub.selected)).map((e) => (
           <div className="desk-engine" key={e.id} data-active={e.id === hub.selected}>
             <Bot />
@@ -223,7 +246,7 @@ export function HubDialog({
                     <button
                       className="btn"
                       disabled={disabled || !!pending}
-                      onClick={() => void act("probe", e.id)}
+                      onClick={() => request(e,true)}
                     >
                       {pending === "probe" + e.id ? "Testing…" : "Test"}
                     </button>
@@ -234,7 +257,7 @@ export function HubDialog({
                     <button
                       className="btn"
                       disabled={disabled || !!pending}
-                      onClick={() => void act("handoff", e.id)}
+                      onClick={() => request(e)}
                     >
                       Use
                     </button>
@@ -307,6 +330,7 @@ export function Finder({
         <div className="repair-links">
           <button className="btn" onClick={()=>map(true)}><Network/> Explore architecture</button>
           <button className="btn" onClick={()=>review(true)}><Check/> Verified repairs</button>
+          <ExportMemory client={client}/>
         </div>
         <label className="desk-query">
           <Search />
@@ -323,7 +347,7 @@ export function Finder({
               }
             }}
             aria-label="Search projects"
-            placeholder="Symbol, file, session or decision…"
+            placeholder="Ask about the code, or find a symbol…"
           />
         </label>
         <small>
@@ -395,7 +419,7 @@ export function Finder({
                     <span>
                       {n.text}
                       <small>
-                        {n.path} · {n.current ? "Current" : "Outdated · excluded"}
+                        {n.path} · {n.current ? n.control?.approved===false?"Private":"Current" : "Outdated · excluded"}
                       </small>
                     </span>
                   </button>
@@ -455,6 +479,7 @@ export function TaskBoard({
           <X />
         </Icon>
       </header>
+      <SolutionPairs jobs={jobs} open={open}/>
       {!jobs.length && (
         <div className="board-empty">
           <Layers3 />
@@ -501,10 +526,10 @@ export function TaskBoard({
               <strong className="mono">{t.stopping ?? t.stage}</strong>
               {t.attached &&
                 (running ? (
-                  <button disabled={!!t.stopping} className="btn" onClick={() => control(t, "pause")}>
-                    Pause
+                  <button disabled={!!t.stopping} className="btn" onClick={() => control(t, t.reportKind?"cancel":"pause")}>
+                    {t.reportKind?"Cancel":"Pause"}
                   </button>
-                ) : !t.ciRearm && !t.plan?.awaiting && ["paused", "blocked"].includes(t.stage) ? (
+                ) : !t.reportKind && !t.ciRearm && !t.plan?.awaiting && ["paused", "blocked"].includes(t.stage) ? (
                   <button className="btn" onClick={() => control(t, "resume")}>
                     Resume
                   </button>

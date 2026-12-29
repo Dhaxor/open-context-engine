@@ -1,0 +1,103 @@
+{
+  "format": "trace.experience/1",
+  "scripted": true,
+  "at": "2026-12-29T03:25:42.694Z",
+  "environment": {
+    "node": "v22.22.2",
+    "chromium": "145.0.7632.6",
+    "headless": true,
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 4,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    }
+  },
+  "firstEdit": {
+    "readyMs": 4676,
+    "verifiedMs": 5360,
+    "hiddenAssertions": 5
+  },
+  "modes": {
+    "coldMs": {
+      "Build": 118.7,
+      "Review": 54.3,
+      "Explore": 28.6,
+      "Fleet": 24.8,
+      "Focus": 33.5
+    },
+    "warmMs": {
+      "count": 100,
+      "p50": 33.4,
+      "p95": 53.5,
+      "p99": 66.1,
+      "max": 68.3
+    },
+    "each": {
+      "Build": {
+        "count": 20,
+        "p50": 44,
+        "p95": 66.1,
+        "p99": 68.3,
+        "max": 68.3
+      },
+      "Review": {
+        "count": 20,
+        "p50": 29.5,
+        "p95": 33.4,
+        "p99": 43,
+        "max": 43
+      },
+      "Explore": {
+        "count": 20,
+        "p50": 35.8,
+        "p95": 44.7,
+        "p99": 53.5,
+        "max": 53.5
+      },
+      "Fleet": {
+        "count": 20,
+        "p50": 33.4,
+        "p95": 38.7,
+        "p99": 40.4,
+        "max": 40.4
+      },
+      "Focus": {
+        "count": 20,
+        "p50": 33.4,
+        "p95": 33.8,
+        "p99": 33.8,
+        "max": 33.8
+      }
+    }
+  },
+  "frames": {
+    "intervalMs": {
+      "count": 299,
+      "p50": 16.7,
+      "p95": 16.8,
+      "p99": 49.9,
+      "max": 50
+    },
+    "meanHz": 57,
+    "over20ms": 13
+  },
+  "recovery": {
+    "attempts": 100,
+    "passed": 100,
+    "forcedHistoryResets": 18,
+    "missedEvents": 2408,
+    "failures": [],
+    "milliseconds": {
+      "count": 100,
+      "p50": 19.2,
+      "p95": 49.1,
+      "p99": 68.3,
+      "max": 108.1
+    },
+    "liveBrowserDisconnects": 1
+  },
+  "requests": 3,
+  "browserErrors": 0
+}

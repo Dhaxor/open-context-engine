@@ -21,6 +21,7 @@
  * the chunk back exactly.
  */
 
+import {liveEvidence} from "./task-feedback";
 import { AgentMessage } from "../agent/types";
 import { estimateTokens, messageTokens } from "../agent/utils";
 import { SearchResult } from "../core/types";
@@ -176,6 +177,14 @@ export class ContextLedger {
     if (e.toolCallId && (e.evicted || flags.evicted)) this.touched.add(e.toolCallId);
     Object.assign(e, flags);
     return true;
+  }
+
+  feedback(messages:readonly AgentMessage[]){
+    const ids=new Set(messages.flatMap(m=>m.role==="tool"&&m.toolCallId?[m.toolCallId]:[]));
+    const live=new Set<string>();
+    for(const entry of this.entries.values())
+      if(entry.toolCallId&&ids.has(entry.toolCallId))live.add(entry.id);
+    return liveEvidence(this.entries.values(),this.turn,live);
   }
 
   getEntry(id: string): ContextEntry | undefined {

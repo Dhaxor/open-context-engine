@@ -1,3 +1,4 @@
+import { savedInference } from "../../../src/core/inference-policy";
 import { createHash } from "crypto";
 import * as vscode from "vscode";
 import type { ApprovalMode } from "../../../src/agent/permissions";
@@ -53,34 +54,35 @@ export interface AgentSettings {
 export async function readAgentSettings(): Promise<AgentSettings> {
     const cfg = vscode.workspace.getConfiguration("openContext");
     const svc = ContextService.getInstance();
-    const provider = cfg.get<LLMProvider>("llm.provider", "openai");
+    const local=savedInference();
+    const provider = local?.provider ?? cfg.get<LLMProvider>("llm.provider", "openai");
     // Not cfg.get: package.json's default ("gpt-5.4"), or a model saved for
     // another provider, would follow the user into a provider picked in
     // settings.json.
-    const model = resolveLLMModel(cfg, provider, svc.getLLMSelection()) || defaultModelFor("openai");
+    const model = local?.model ?? (resolveLLMModel(cfg, provider, svc.getLLMSelection()) || defaultModelFor("openai"));
     const userUrl = userSetting<string>(cfg, "llm.baseUrl");
     // Going on without the folder's address could send a team's code around
     // the proxy it chose, so stop unless it is the user's or the provider's own.
     const folderUrl = folderSetting<unknown>(cfg, "llm.baseUrl");
     const folderAddress = canonicalUrl(folderUrl);
-    if (folderUrl && (!folderAddress || (folderAddress !== canonicalUrl(userUrl) && folderAddress !== ownAddress(provider)))) {
+    if (!local && folderUrl && (!folderAddress || (folderAddress !== canonicalUrl(userUrl) && folderAddress !== ownAddress(provider)))) {
         throw new SetupError({
             kind: "error",
             message: `This folder's settings set openContext.llm.baseUrl to ${shown(folderUrl)}. Your API key and code go to that address, so only your user settings can choose it. Nothing was sent. If you trust the address, set it in your user settings. If not, remove it from .vscode/settings.json (or the .code-workspace file).`,
         });
     }
-    const baseUrl = await addressFor(provider, userUrl);
+    const baseUrl = local?.address ?? await addressFor(provider, userUrl);
     // Ollama and a custom server on this machine need no key; the SDK just wants a non-empty string.
     const keyless = provider === "ollama" || (provider === "custom" && isLoopback(baseUrl));
-    const apiKey = (await svc.getLLMApiKey(provider)) || envKey(provider) || (keyless ? "none" : "");
+    const apiKey = local ? "none" : (await svc.getLLMApiKey(provider)) || envKey(provider) || (keyless ? "none" : "");
     if (!apiKey) throw new SetupError({ kind: "llm-key", message: missingKeyMessage(provider) });
 
     const { enabled: shellEnabled, sandbox: shellSandbox, allowlist: shellAllowlist } = shellSettings();
     const shellTimeoutMs = limit(cfg, "agent.shell.timeoutMs", 60000);
-    const webSearch = allowed(cfg, "agent.webSearch.enabled");
+    const webSearch = !local && allowed(cfg, "agent.webSearch.enabled");
     const webSearchKey = webSearch ? await svc.getWebSearchApiKey() : undefined;
     const routing = {
-        enabled: cfg.get<boolean>("agent.routing.enabled", false),
+        enabled: !local && cfg.get<boolean>("agent.routing.enabled", false),
         fastModel: cfg.get<string>("agent.routing.fastModel", ""),
         reasoningModel: cfg.get<string>("agent.routing.reasoningModel", ""),
     };
@@ -98,13 +100,13 @@ export async function readAgentSettings(): Promise<AgentSettings> {
     // The other way round: a folder can ask for the log, not switch the user's off.
     const audit = userSetting<boolean>(cfg, "agent.audit.enabled") === true || folderSetting<boolean>(cfg, "agent.audit.enabled") === true;
     const mode = configuredApprovalMode();
-    const mcpServers = configuredMcpServers(svc.getIndexWorkspaceRoot());
+    const mcpServers = local ? {} : configuredMcpServers(svc.getIndexWorkspaceRoot());
     const mcpKey = Object.keys(mcpServers).length
         ? createHash("sha256").update(JSON.stringify(mcpServers)).digest("hex").slice(0, 16)
         : "";
 
     const fingerprint = [
-        provider, model, baseUrl ?? "", `edits=${includeEdits}`,
+        provider, model, baseUrl ?? "", ...(local ? ["zero-cost"] : []), `edits=${includeEdits}`,
         `sh=${shellEnabled}:${shellSandbox}:${shellAllowlist.join("\u0000")}:${shellTimeoutMs}`,
         `web=${webSearch && !!webSearchKey}`, `route=${routing.enabled}:${routing.fastModel}:${routing.reasoningModel}`,
         `mem=${memory}`, `audit=${audit}`,
@@ -114,7 +116,7 @@ export async function readAgentSettings(): Promise<AgentSettings> {
 
     return {
         provider, model, baseUrl, apiKey, webSearchKey, includeEdits,
-        shell: shellEnabled ? { enabled: true, allowlist: shellAllowlist, timeoutMs: shellTimeoutMs, sandbox: shellSandbox } : false,
+        shell: !local && shellEnabled ? { enabled: true, allowlist: shellAllowlist, timeoutMs: shellTimeoutMs, sandbox: shellSandbox } : false,
         webSearch: webSearch && !!webSearchKey,
         routing, memory, audit, limits, mode, mcpServers, mcpKey, fingerprint,
     };

@@ -1,0 +1,31 @@
+{
+  "suite": "1be31b59762b7c3ecb855fa71c4d1d9c8deedab54fc2a615390450ee405d6ab9",
+  "model": "qwen3:1.7b",
+  "modelDigest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "harness": "OpenCode 1.19.6",
+  "rates": {
+    "input": 0,
+    "output": 0
+  },
+  "results": [
+    {
+      "id": "fix-failing-test",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180104
+    },
+    {
+      "id": "create-module",
+      "ok": false,
+      "failure": "verification",
+      "repairs": 0,
+      "steps": 2,
+      "toolCalls": 1,
+      "reportedTokens": 7982,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 140713
+    }
+  ]
+}

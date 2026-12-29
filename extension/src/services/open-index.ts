@@ -1,4 +1,5 @@
 import * as path from "path";
+import { keywordDirectory } from "../../../src/core/keyword-index";
 import { OpenContext } from "../../../src/core/context";
 import { createEmbeddingProvider } from "../../../src/core/embedder";
 import { ollamaServer } from "../../../src/core/ollama";
@@ -92,7 +93,7 @@ export async function openIndex(config: OpenContextConfig, keep = false, waiting
         }
     }
     const kept = await readKeptIndex(config);
-    const storePath = path.join(storeDirOf(config), "keyword");
+    const storePath = keywordDirectory(storeDirOf(config));
     return { ctx: await OpenContext.create({ ...config, keywordOnly: "fallback", storePath }), kept };
 }
 

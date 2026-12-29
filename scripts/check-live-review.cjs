@@ -37,7 +37,7 @@ async function check() {
         const guest = await browser.newPage({ viewport: { width: 1320, height: 860 } });
         const other = await browser.newPage({ viewport: { width: 375, height: 812 } });
         const extra = await Promise.all([0, 1].map(() => browser.newPage()));
-        const owner = page.locator("dialog:has(.peer-panel)");
+        const owner = page.locator("dialog:has(.peer-panel),dialog:has(.pair-content)");
         // Keep every request on loopback. The browser still enforces a distinct
         // HTTPS origin and the listener checks the original Origin header.
         for (const reviewer of [guest, other, ...extra]) {
@@ -85,6 +85,59 @@ async function check() {
             });
           assert.deepEqual(details, { issues: [], overflow: [] }, name + " " + JSON.stringify(details));
         };
+        if (process.argv.includes("--collaboration")) {
+          page.setDefaultTimeout(50000);
+          guest.setDefaultTimeout(50000);
+          await page.goto(address().href);
+          await button(page, "Fleet mode").click();
+          await button(page, "Collaborate").click();
+          const brief = "Verify offline bookmarks with no provider calls";
+          await owner.getByLabel("Shared brief").fill(brief);
+          await button(owner, "Create collaboration link").click();
+          const url = await owner.getByLabel("Collaboration link").inputValue();
+          assert.equal(new URL(url).origin, origin);
+          assert(!url.includes("token="));
+          await guest.goto(url);
+          await guest.getByLabel("Display name").fill("Robin");
+          await button(guest, "Request access").click();
+          const digits = await guest.locator(".pair-digits").innerText();
+          assert.match(digits, /^\d{6}$/);
+          assert.equal(guest.url(), origin + "/");
+          assert(!JSON.stringify(await Promise.all(sent)).includes(brief));
+          await owner.getByLabel("Teammate code").fill(digits);
+          await button(owner, "Share for 15 minutes").click();
+          await guest.getByText(brief).waitFor();
+          await button(owner, "Keep open in background").click();
+          await guest.getByLabel("Propose next prompt").check();
+          const idea = "Please check the fallback when @cache.ts is missing.";
+          await guest.getByLabel("Suggested next instruction").fill(idea);
+          await button(guest, "Propose").click();
+          await page.locator(".pair-live").filter({ hasText: "1 new" }).click();
+          await owner.getByText(idea).waitFor();
+          await owner.getByLabel("Shared note").fill("I will include the offline case.");
+          await button(owner, "Send note").click();
+          await guest.getByText(/include the offline/).waitFor();
+          await shot(page, "session-host");
+          await guest.setViewportSize({ width: 320, height: 680 });
+          await shot(guest, "session-guest");
+          await page.setViewportSize({ width: 375, height: 812 });
+          await shot(page, "session-host-mobile");
+          await button(owner, "Add to draft").click();
+          await guest.getByText("Copied to the owner’s draft").waitFor();
+          const text = await page.getByRole("textbox", { name: "Message", exact: true }).inputValue();
+          assert(!text.includes("@") && text.includes("check the fallback"));
+          assert.equal(calls(), 0);
+          await page.locator(".pair-live").click();
+          await button(owner, "End collaboration").click();
+          await guest.getByText(/Collaboration ended or/).waitFor();
+          assert(!/HIDDEN|unrelated|parsePort|token=|ticket/.test((await Promise.all(sent)).join("")));
+          assert.equal(calls(), 0);
+          assert.deepEqual(errors, []);
+          console.log(
+            "Shared session passed owner confirmation, live notes, private activity, handoff to an unsent draft, mobile and revocation.",
+          );
+          return;
+        }
         const visit = async () => {
           await page.goto(address().href);
           await button(page, /^Review( · [0-9]+)?$/).click();
@@ -280,6 +333,6 @@ async function check() {
   );
 }
 check().catch((e) => {
-  console.error((e.stack ?? "failed").replace(/#(?:invite|token)=\S+/g, ""));
+  console.error((e.stack ?? "failed").replace(/#(?:invite|token|pair)=\S+/g, ""));
   process.exitCode = 1;
 });

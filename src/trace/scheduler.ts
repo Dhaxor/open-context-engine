@@ -5,7 +5,9 @@ import type { Database } from "better-sqlite3";
 import type { Task } from "./tasks";
 import { TranscriptBook } from "./transcript-book";
 import { ReviewBook } from "./review-book";
+import { EngineeringBook } from "./engineering";
 import { Routines } from "./routines";
+import {SkillBook} from "./skill-market";
 import {PluginBook} from "./check-plugins";
 import { ProfileBook } from "./profile-book";
 import { RepairBook } from "./repair-memory";
@@ -37,7 +39,9 @@ export class TaskWriter {
   readonly repairs: RepairBook;
   readonly profiles: ProfileBook;
   readonly plugins:PluginBook;
+  readonly skills: SkillBook;
   readonly routines:Routines;
+  readonly engineering:EngineeringBook;
   readonly reviews:ReviewBook;
   readonly imports: TranscriptBook;
   constructor(dir: string) {
@@ -55,7 +59,9 @@ export class TaskWriter {
       this.repairs = new RepairBook(this.db);
       this.profiles = new ProfileBook(this.db);
       this.plugins=new PluginBook(this.db);
+      this.skills=new SkillBook(this.db);
       this.routines=new Routines(this.db);
+      this.engineering=new EngineeringBook(this.db);
       this.reviews=new ReviewBook(this.db);
       this.imports = new TranscriptBook(this.db);
     } catch (error) {
@@ -68,6 +74,7 @@ export class TaskWriter {
     }
   }
   close() {
+    this.engineering?.stop();
     void this.routines?.stop();
     try {
       this.db?.close();

@@ -60,7 +60,7 @@ export async function runTui(opts: TuiOptions): Promise<void> {
     // New output belongs at the bottom; scrolling back is an explicit act.
     if (envelope.event.type === "turn_start") scroll = 0;
     paint();
-  });
+  },undefined,true);
   state = reduce(state, { type: "connection", connected: true });
 
   screen.start();

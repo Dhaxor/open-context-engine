@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTests } from "@vscode/test-electron";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 // An installed build can run offline. Pass each path as one argument even
 // when the Windows profile or checkout includes spaces.
@@ -43,6 +43,21 @@ async function runEditor(options) {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(here, "..", "..");
+// Keep the fixture and test code in the checkout. Only load extension code and
+// runtime dependencies from the separately extracted, locally built VSIX.
+function testExtension(dir) {
+  if (!dir) return extensionRoot;
+  if (!path.isAbsolute(dir)) throw Error("OCE_TEST_EXTENSION_DIR must be an absolute directory.");
+  const read = (root) => JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const expected = read(extensionRoot), packed = read(dir);
+  for (const key of ["publisher", "name", "version", "main"]) {
+    if (packed[key] !== expected[key]) throw Error("Extracted VSIX has a different " + key);
+  }
+  if (!fs.statSync(path.resolve(dir, expected.main)).isFile()) throw Error("Missing VSIX entry point.");
+  console.log("Testing extracted VSIX", packed.name, packed.version);
+  return dir;
+}
+const underTest = testExtension(process.env.OCE_TEST_EXTENSION_DIR);
 
 /** The script: what the "model" says, given the conversation so far and the
  *  tools it was offered. */
@@ -114,7 +129,17 @@ function serveModel() {
 const server = await serveModel();
 const port = server.address().port;
 
-const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-ws-"));
+const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "trace-e2e-"));
+process.once("exit", () => {
+  // The extension host may be releasing a SQLite file on Windows.
+  try {
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    console.warn("Could not clean the temporary editor profile:", error.code);
+  }
+});
+const workspace = fs.mkdtempSync(path.join(scratch, "ws-"));
+const configDir = fs.mkdtempSync(path.join(scratch, "cfg-"));
 fs.mkdirSync(path.join(workspace, ".vscode"));
 fs.writeFileSync(path.join(workspace, "README.md"), "# e2e fixture\n\nA workspace for the Open Context end-to-end suite.\n");
 fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({
@@ -125,7 +150,14 @@ fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringif
   "openContext.agent.memory.enabled": false,
   "openContext.agent.webSearch.enabled": false,
 }, null, 2));
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-user-"));
+fs.mkdirSync(path.join(workspace,"src"));
+fs.writeFileSync(path.join(workspace,"src/orders.ts"),"export function orderTotal(value:number){return value;}\n");
+fs.writeFileSync(path.join(workspace,".gitignore"),".open-context/\n");
+const git=(...args)=>execFileSync("git",args,{cwd:workspace,env:{...process.env,GIT_CONFIG_GLOBAL:path.join(workspace,".git","no-global"),GIT_CONFIG_NOSYSTEM:"1"}});
+git("init","-q");
+git("add",".");
+git("-c","user.name=Fixture","-c","user.email=test@example.invalid","commit","-qm","Test project");
+const userData = fs.mkdtempSync(path.join(scratch, "user-"));
 // Configure the loopback model and the approved echo command in this temporary
 // user profile. The last test tightens shell policy from the workspace.
 fs.mkdirSync(path.join(userData, "User"));
@@ -139,11 +171,15 @@ let failed = false;
 try {
   await runEditor({
     version: process.env.VSCODE_VERSION || "stable",
-    extensionDevelopmentPath: extensionRoot,
+    extensionDevelopmentPath: underTest,
     extensionTestsPath: path.join(here, "suite.cjs"),
     launchArgs: [workspace, "--disable-extensions", "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", `--user-data-dir=${userData}`],
     extensionTestsEnv: {
       OCE_E2E: "1",
+      // Some Electron builds omit zero-length environment values on Windows.
+      // Forward only their numbered slots, never the settings or values.
+      OCE_E2E_EMPTY_GIT:JSON.stringify(Object.keys(process.env)
+        .filter(name=>/^GIT_CONFIG_VALUE_\d+$/.test(name)&&process.env[name]==="")),
       OCE_SANDBOX: "",
       OCE_E2E_WORKSPACE: workspace,
       // The suite turns on a user-level MCP server mid-run: the SDK fixture,
@@ -151,7 +187,7 @@ try {
       OCE_E2E_NODE: process.execPath,
       OCE_E2E_MCP_FIXTURE: path.resolve(extensionRoot, "..", "src", "agent", "__fixtures__", "mcp-echo-server.cjs"),
       // A clean CLI config dir, so a developer's own ~/.open-context servers stay out.
-      OCE_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "oce-e2e-cfg-")),
+      OCE_CONFIG_DIR: configDir,
       // The scripted model stands in for Ollama. Any other server on this
       // machine gets nothing before the user is asked.
       OLLAMA_BASE_URL: `http://127.0.0.1:${port}`,

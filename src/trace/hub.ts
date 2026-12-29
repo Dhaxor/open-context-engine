@@ -1,6 +1,8 @@
+import type { EngineTraits } from "./routing";
 import { AcpUsage } from "./acp-usage";
 import { estimateTokens, type UsageReport } from "../agent/token-usage";
-import { installedModels, isLocalTag, modelInfo } from "./local-models";
+import { localServer } from "../core/inference-policy";
+import { ollamaOrigin, installedModels, isLocalTag, modelInfo } from "./local-models";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -12,12 +14,18 @@ import { OpenAICaller, type LLMCaller, type LLMResponse } from "../agent/provide
 import type { ToolDefinition } from "../agent/types";
 
 export interface HubOptions {
+  offline?: boolean;
+  nativeLocal?: boolean;
+  firstModel?: import("../cli/studio-start").FirstModel;
+  llmBaseUrl?:string;
+  provider?:string;
+  zeroCost?:boolean;
   hub?: string;
   acp?: string;
   agent?: string;
   rates?: string;
 }
-export interface Engine {
+export interface Engine extends EngineTraits {
   id: string;
   provider?: string;
   label: string;
@@ -187,6 +195,10 @@ export class AgentHub {
   private callers = new Map<string, LLMCaller>();
   private rates = new Map<string, number[]>();
   selected = "trace";
+  readonly zeroCost:boolean;
+  private readonly firstModel?: HubOptions["firstModel"];
+  readonly offline:boolean;
+  readonly ollama?:string;
   get current() {
     this.loadModels();
     return this.engines.get(this.selected)!;
@@ -196,13 +208,22 @@ export class AgentHub {
     model: string,
     private readonly localModels = new Set<string>(),
     provider?: string,
+    readonly accounts?:import("./accounts").ProjectAccounts,
   ) {
+    this.firstModel=settings.firstModel;
+    this.offline=!!settings.offline;
+    this.zeroCost = !!settings.zeroCost;
+    if (this.zeroCost && (settings.acp || (settings.hub && settings.hub!=="ollama") ||
+      (settings.agent && settings.agent!=="trace" && !settings.agent.startsWith("ollama:")) ||
+      (provider && !["ollama","custom"].includes(provider))))
+      throw Error("Zero-cost mode only supports local agents.");
     const enabled = new Set((settings.hub ?? "").split(",").filter(Boolean));
     if (settings.acp) {
       if (!isAbsolute(settings.acp)) throw Error("--acp requires an absolute executable path.");
       enabled.add("acp");
     }
     if (settings.agent) enabled.add(settings.agent.split(":")[0]);
+    if (enabled.has("ollama"))this.ollama=ollamaOrigin((provider??settings.provider)==="ollama"?settings.llmBaseUrl:this.zeroCost&&(provider??settings.provider)==="custom"?localServer:undefined);
     const stats = { calls: 0, tokens: 0, estimated: 0 };
     this.engines.set("trace", {
       ...stats,
@@ -211,7 +232,10 @@ export class AgentHub {
       protocol: "Trace",
       ...(provider ? { provider } : {}),
       enabled: true,
-      available: true,
+      available: !this.firstModel || this.firstModel.state==="ready",
+      ...(this.zeroCost||settings.nativeLocal||this.firstModel?.state==="ready"?{local:true}:{}),
+      ...(this.firstModel?.state==="ready"?{features:{chat:true,tools:true,vision:this.firstModel.vision,thinking:this.firstModel.thinking,context:this.firstModel.context}}:{}),
+      ...(this.firstModel?.digest ? {digest:this.firstModel.digest}:{}),
     });
     for (const [id, label, protocol, ...args] of adapters) {
       if (id === "acp" && !settings.acp) continue;
@@ -253,6 +277,7 @@ export class AgentHub {
         throw Error("Specify one rate per agent or model.");
       if (!input?.trim() || !output?.trim() || ![input, output].every((v) => Number.isFinite(+v) && +v >= 0))
         throw Error("Use --rates agent=input=output in USD per million tokens.");
+      if (this.zeroCost && (+input || +output)) throw Error("Remove paid rates in zero-cost mode.");
       this.rates.set(id, [+input, +output]);
     }
     if (settings.agent?.startsWith("ollama:")) {
@@ -263,7 +288,25 @@ export class AgentHub {
     this.loadModels();
     if (settings.agent) this.select(settings.agent);
   }
+  private connected=new Map<string,string>();
   private loadModels() {
+    if(this.accounts){
+      const active=this.accounts.active();
+      for(const id of this.connected.keys()){
+        if(active.some(account=>account.id===id))continue;
+        this.callers.delete(id);
+        this.connected.delete(id);
+        const row=this.engines.get(id);
+        if(row){row.available=false;row.enabled=false;}
+      }
+      for(const a of active){
+        if(this.connected.get(a.id)===a.session)continue;
+        this.connected.set(a.id,a.session);
+        this.engines.set(a.id,{id:a.id,provider:a.provider,local:a.billing==='local',label:a.label+" · "+a.model,protocol:a.billing==="local"?"Local API":"Provider",
+          enabled:true,available:true,calls:0,tokens:0,estimated:0});
+        this.callers.set(a.id,this.accounts.caller(a.id));
+      }
+    }
     if (!this.engines.has("ollama")) return;
     const versions = inventories.get(this.localModels);
     for (const row of this.engines.values()) {
@@ -276,6 +319,7 @@ export class AgentHub {
           calls: 0,
           tokens: 0,
           estimated: 0,
+          features: undefined,
           cost: undefined,
           latency: undefined,
         });
@@ -289,6 +333,7 @@ export class AgentHub {
         id,
         label: name,
         protocol: "Ollama",
+        local:true,
         digest: versions?.get(name),
         available: true,
         enabled: true,
@@ -296,7 +341,7 @@ export class AgentHub {
         tokens: 0,
         estimated: 0,
       });
-      this.callers.set(id, new OpenAICaller(name, "ollama", "http://127.0.0.1:11434/v1"));
+      this.callers.set(id, new OpenAICaller(name, "ollama", this.ollama+"/v1"));
     }
   }
   localEnabled() {
@@ -314,13 +359,31 @@ export class AgentHub {
     inventories.set(this.localModels, versions);
     return this.list();
   }
+  async describeLocal(name:string,signal?:AbortSignal){
+    this.loadModels();
+    const row=this.engines.get("ollama:"+name);
+    if(!this.localEnabled()||!row?.available)throw Error("Refresh the list of installed models.");
+    const digest=row.digest;
+    const features=await modelInfo(name,signal,this.ollama);
+    this.loadModels();
+    if(!row.available||row.digest!==digest)throw Error("Model changed. Refresh Local models.");
+    row.features=features;
+    // A native Ollama agent can be offered through the same inventory.
+    const primary=this.engines.get("trace");
+    if (primary?.provider==="ollama"&&primary.label===name&&primary.local&&
+        (!primary.digest||primary.digest===digest))primary.features=features;
+    return {...features,hub:this.list()};
+  }
   async discover() {
-    return this.localEnabled() ? this.syncLocal(await installedModels()) : this.list();
+    return this.localEnabled() ? this.syncLocal(await installedModels(this.ollama)) : this.list();
   }
   list() {
     this.loadModels();
     return {
       selected: this.selected,
+      ...(this.zeroCost ? {zeroCost:true} : {}),
+      ...(this.offline ? {offline:true} : {}),
+      ...(this.firstModel ? {firstModel:this.firstModel} : {}),
       engines: [...this.engines.values()].map((row) => ({ ...row, priced: this.priced(row.id) })),
     };
   }
@@ -340,6 +403,8 @@ export class AgentHub {
     return provider && model ? "trace:" + provider + ":" + model : "trace";
   }
   private rate(id: string) {
+    if(id.startsWith("local:"))return [0,0];
+    if (this.zeroCost && (id==="trace"||id.startsWith("trace:")||id.startsWith("ollama:"))) return [0,0];
     return this.rates.get(this.billingKey(id)) ?? this.rates.get(id.split(":")[0]);
   }
   priced(id: string) {
@@ -368,12 +433,25 @@ export class AgentHub {
     const cost = billed ? billed.usd : this.price(input, output, id);
     if (cost !== undefined && !estimate) engine.cost = (engine.cost ?? 0) + cost;
   }
+  async checkFirst(id: string,signal:AbortSignal) {
+    if(id!=="trace"||!this.firstModel)return;
+    const name=this.firstModel.model;
+    if(!name)throw Error("Connect a local agent in Agent hub before starting.");
+    const before=this.firstModel.digest;
+    const [info,installed]=await Promise.all([modelInfo(name,signal,this.ollama),installedModels(this.ollama,AbortSignal.any([signal,AbortSignal.timeout(4500)]))]);
+    if(!info.chat||!info.tools||!installed.some(m=>m.name===name&&(!before||m.digest===before)))
+      throw Error("The local model changed. Refresh Local models and review it before continuing.");
+  }
   caller(id = this.selected, localProbe = false): LLMCaller | undefined {
-    if (id === "trace") return undefined;
+    if (id === "trace") {
+      if (this.firstModel && this.firstModel.state!=="ready")
+        throw Error("No tool-capable local model is connected. Open Agent hub and select an installed model.");
+      return undefined;
+    }
     this.loadModels();
     const caller =
       localProbe && id.startsWith("ollama:")
-        ? new OpenAICaller(id.slice(7), "ollama", "http://127.0.0.1:11434/v1", 512, 0)
+        ? new OpenAICaller(id.slice(7), "ollama", this.ollama+"/v1", 512, 0)
         : this.callers.get(id);
     if (!caller || !this.engines.get(id)?.available) throw Error("Agent unavailable. Check Agent hub.");
     const digest = this.engines.get(id)?.digest;
@@ -381,7 +459,7 @@ export class AgentHub {
       call: async (messages, tools, system, stream, signal) => {
         if (id.startsWith("ollama:")) {
           const name = id.slice(7);
-          const [info, models] = await Promise.all([modelInfo(name, signal), installedModels()]);
+          const [info, models] = await Promise.all([modelInfo(name, signal,this.ollama), installedModels(this.ollama)]);
           const found = models.find((row) => row.name === name);
           if (!found || (digest && digest !== found.digest))
             throw Error("Model changed. Refresh Local models before continuing.");

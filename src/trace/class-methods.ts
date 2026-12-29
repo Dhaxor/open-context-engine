@@ -68,7 +68,7 @@ export function classMethods(node: Node, owner: string) {
 }
 
 type Receiver = { owner: string; constructed?: Node; proof?: Node; factory?: string; field?: string };
-type Slot = { id: number; scope: Node; from: number; hint: Receiver };
+type Slot = { id: number; scope: Node; from: number; hint?: Receiver };
 type Annotations = Map<string, Node | null>;
 
 // The only accepted unions are T | null | undefined. Never select one class
@@ -332,7 +332,7 @@ export function queueRefills(body: Node, parameters: ReadonlyMap<string, Node>) 
 }
 
 // Resolve only within the lexical block that declares a local. A mutation or
-// escape invalidates later calls. A shadowing declaration blocks that spelling.
+// escape invalidates later calls. Nested lexical scopes can reuse a name.
 export function instanceReceivers(
   body: Node,
   caller: Method | undefined,
@@ -341,6 +341,7 @@ export function instanceReceivers(
   writes: ReadonlySet<string>,
 ) {
   const locals = new Map<string, Slot[]>();
+  const overflow = new Set<string>();
   const receivers = new Map<number, Receiver>();
   if (body.type !== "statement_block") return receivers;
   for (const decl of body.descendantsOfType("variable_declarator")) {
@@ -352,9 +353,10 @@ export function instanceReceivers(
       value = decl.childForFieldName("value");
     const isConst = line.firstChild?.type === "const";
     const declared = decl.childForFieldName("type");
-    const slot = (binding: Node, hint: Receiver) => {
+    const slot = (binding: Node, hint?: Receiver) => {
       const slots = locals.get(binding.text) ?? [];
       if (slots.length < 32) slots.push({ id: binding.startIndex, scope, from: decl.endIndex, hint });
+      else overflow.add(binding.text);
       locals.set(binding.text, slots);
     };
     if (isConst && !declared && value && id?.type === "object_pattern") {
@@ -372,7 +374,7 @@ export function instanceReceivers(
         )
           continue;
         const hint = fieldReceiver(value, caller, types, parameters, writes, key.text);
-        if (hint) slot(binding, hint);
+        slot(binding, hint);
       }
       continue;
     }
@@ -416,7 +418,12 @@ export function instanceReceivers(
     const factory = qualifier?.type === "identifier" && call ? fieldText(call, "property") : undefined;
     const owner =
       proof?.text ?? (ctor?.type === "identifier" ? ctor.text : factory ? qualifier?.text : undefined);
-    if (!owner) continue;
+    if (!owner) {
+      // An unresolved binding shadows an outer receiver even before its
+      // initializer. Its uses do not invalidate the outer value either.
+      slot(id);
+      continue;
+    }
     slot(id, {
       owner,
       proof,
@@ -424,6 +431,10 @@ export function instanceReceivers(
       field,
       constructed: ctor?.type === "identifier" && !proof ? ctor : undefined,
     });
+  }
+  // Never infer from a partial set of scopes for the same name.
+  for (const [name, slots] of locals) {
+    if (overflow.has(name) || !slots.some((slot) => slot.hint)) locals.delete(name);
   }
   if (!locals.size) return receivers;
   for (const id of body.descendantsOfType([
@@ -435,17 +446,27 @@ export function instanceReceivers(
     if (!id) continue;
     const slots = locals.get(id.text);
     if (!slots || slots.some((s) => s.id === id.startIndex)) continue;
-    const candidates = slots.filter(
-      (s) => s.scope.startIndex <= id.startIndex && s.scope.endIndex >= id.endIndex,
-    );
-    if (!candidates.length) continue;
+    // Statement blocks containing a use are nested. Choose the innermost
+    // declaration before checking its initializer or mutation state. An
+    // invalid inner proof must never fall back to the outer receiver.
+    let declared: Slot | undefined;
+    let ambiguous = false;
+    for (const slot of slots) {
+      if (slot.scope.startIndex > id.startIndex || slot.scope.endIndex < id.endIndex) continue;
+      if (!declared || slot.scope.startIndex > declared.scope.startIndex) {
+        declared = slot;
+        ambiguous = false;
+      } else if (slot.scope.startIndex === declared.scope.startIndex) {
+        ambiguous = true;
+      }
+    }
+    if (!declared?.hint || ambiguous || id.startIndex < declared.from) continue;
     const access = id.parent;
-    const only =
-      candidates.length === 1 && id.startIndex >= candidates[0].from ? candidates[0].hint : undefined;
+    const only = declared.hint;
     // A fresh instance can be supplied to another constructor or stored on
     // this instance under its exact declared type. Unknown calls, rebinding
     // and writes through the local still end the inference.
-    if (only?.constructed && id.type === "identifier") {
+    if (only.constructed && id.type === "identifier") {
       if (access?.type === "arguments" && access.parent?.type === "new_expression") continue;
       if (
         access?.type === "assignment_expression" &&
@@ -496,20 +517,18 @@ export function instanceReceivers(
         ["===", "!==", "==", "!=", "&&", "instanceof"].includes(
           access.childForFieldName("operator")?.text ?? "",
         )) ||
-      (access?.type === "arguments" && candidates[0].hint.proof && access.parent?.type === "call_expression")
+      (access?.type === "arguments" && only.proof && access.parent?.type === "call_expression")
     )
       continue;
     if (
-      candidates.length !== 1 ||
-      id.startIndex < candidates[0].from ||
       id.type !== "identifier" ||
       access?.type !== "member_expression" ||
       access.childForFieldName("object")?.id !== id.id ||
       access.parent?.type !== "call_expression" ||
       access.parent.childForFieldName("function")?.id !== access.id
     ) {
-      for (const slot of candidates) slot.from = Infinity;
-    } else receivers.set(id.startIndex, candidates[0].hint);
+      declared.from = Infinity;
+    } else receivers.set(id.startIndex, only);
   }
   return receivers;
 }

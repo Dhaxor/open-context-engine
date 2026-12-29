@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@color/trace_prompt" android:pathData="M2,3h20v4h-20zM2,10h14v4h-14zM2,17h8v4h-8z"/>
+</vector>

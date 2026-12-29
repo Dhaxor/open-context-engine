@@ -231,7 +231,7 @@ else process.exit(1);`,
     await click("Check now");
     await click("Open repair task");
     await page
-      .locator(".wb-task summary")
+      .locator(".wb-task > div > details > summary")
       .filter({ hasText: /Checks passed/ })
       .waitFor();
     assert.equal(prompts.length, 2);
@@ -253,7 +253,7 @@ else process.exit(1);`,
     await page.keyboard.press("Escape");
     await click("Review rollback");
     await click("Roll back task");
-    await page.locator(".wb-task summary").filter({ hasText: "original Git tree verified" }).waitFor();
+    await page.locator(".wb-task > div > details > summary").filter({ hasText: "original Git tree verified" }).waitFor();
     assert.equal(fs.readFileSync(path.join(checkout, "index.js"), "utf8"), "module.exports = ;\n");
     assert.deepEqual(errors, []);
     console.log(

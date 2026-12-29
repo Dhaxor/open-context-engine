@@ -754,6 +754,7 @@ export class OpenContext {
   /** Store access for capability modules (LSP symbol lookup) that need the
    *  anchor data but not the retrieval pipeline. Not for mutation. */
   getStore(): SqliteStore { return this.store; }
+  recentFileScore(path: string): number { return this.retriever.recentFileScore(path); }
 
   getIndexedFiles(): { path: string; chunkCount: number; lastModified: number }[] {
     const state = this.store.getState(this.workspaceRoot, this.embeddingConfig.provider, this.embedder.getModel());

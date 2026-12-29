@@ -15,6 +15,7 @@ const CHANNELS = [
   "trace:interrupt",
   "trace:toggle-rail",
   "trace:session",
+  "trace:open-alert",
   "trace:rewind",
 ];
 
@@ -26,9 +27,18 @@ for (const channel of CHANNELS) {
 
 contextBridge.exposeInMainWorld("traceDesktop", {
   version: 1,
+  drafts: dirty => {
+    if (typeof dirty === "boolean") ipcRenderer.send("trace:drafts", dirty);
+  },
   chooseCheck: value => typeof value === "string" && value.length <= 32
     ? ipcRenderer.invoke("trace:choose-check", value)
     : Promise.resolve(false),
+  alerts: {
+    read: () => ipcRenderer.sendSync("trace:alerts-read"),
+    save: raw => typeof raw === "string" && raw.length <= 384
+      ? ipcRenderer.invoke("trace:alerts-save", raw)
+      : Promise.resolve(false),
+  },
   layout: {
     read: () => ipcRenderer.sendSync("trace:layout-read"),
     save: raw => typeof raw === "string" && raw.length <= 8192

@@ -1,0 +1,30 @@
+{
+  "suite": "1be31b59762b7c3ecb855fa71c4d1d9c8deedab54fc2a615390450ee405d6ab9",
+  "model": "qwen3:1.7b",
+  "modelDigest": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a",
+  "harness": "Trace",
+  "rates": {
+    "input": 0,
+    "output": 0
+  },
+  "results": [
+    {
+      "id": "fix-failing-test",
+      "ok": true,
+      "repairs": 0,
+      "steps": 3,
+      "toolCalls": 2,
+      "reportedTokens": 6413,
+      "estimatedTokens": 0,
+      "modelUSD": 0,
+      "durationMs": 172233
+    },
+    {
+      "id": "create-module",
+      "ok": false,
+      "repairs": 0,
+      "failure": "timeout",
+      "durationMs": 180147
+    }
+  ]
+}

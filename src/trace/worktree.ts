@@ -334,6 +334,44 @@ export class WorktreeManager {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
+  // Compare the two verified trees rather than a mutable checkout. A rename
+  // out of the test suite must still report the deletion under its old name.
+  async existingEdits(cwd: string, original: string, candidate: string): Promise<string[]> {
+    const tree = (revision: string) => {
+      const parts = revision.split(":");
+      if (parts.length !== 3 || !parts.every(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)))
+        throw Error("Cannot compare the verification revisions.");
+      return parts[1];
+    };
+    const { stdout } = await this.exec([
+      "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=MDT",
+      "--name-only", "-z", tree(original), tree(candidate), "--",
+    ], cwd);
+    return stdout.split("\0").filter(Boolean);
+  }
+
+  /** Git can write a committed LF blob as CRLF in a new checkout, even if
+   * the original author edited an LF file. Only trust a conversion if Git
+   * reports both the expected direction and a clean file at the pinned HEAD. */
+  async checkoutCRLF(cwd: string, head: string, paths: string[]) {
+    const converted = new Set<string>();
+    // Literal pathspecs, bounded below the Windows command-line limit.
+    for (let i = 0; i < paths.length; i += 16) {
+      const group = paths.slice(i, i + 16);
+      const { stdout } = await this.exec(["--literal-pathspecs", "ls-files", "--eol", "-z", "--", ...group], cwd);
+      const files = stdout.split("\0").filter(row => /^i\/lf +w\/crlf +attr\//.test(row))
+        .map(row => row.slice(row.indexOf("\t") + 1)).filter(file => group.includes(file));
+      if (!files.length) continue;
+      try {
+        await this.exec(["--literal-pathspecs", "diff", "--quiet", "--no-ext-diff", "--no-textconv", head, "--", ...files], cwd);
+      } catch {
+        throw Error("The checkout changed. Review the checkpoint again.");
+      }
+      for (const file of files) converted.add(file);
+    }
+    return converted;
+  }
+
   async inspectChanges(cwd: string, primary: boolean) {
     const snapshot = await this.snapshot(cwd, primary);
     const { base, tree, revision, target } = snapshot;
@@ -400,6 +438,64 @@ export class WorktreeManager {
       data.additions = additions;
     }
     return data;
+  }
+
+  /** Replay a single new test, using its immutable Git object. Never swap a
+   * live checkout, follow a symlink or run any candidate setup on the original. */
+  async withRegressionTest<T>(source: string, revision:string, file:string, signal:AbortSignal,
+    prepare:(cwd:string)=>Promise<void>, runTest:(cwd:string, blob:string)=>Promise<T>) {
+    const {testPath}=await import("./acceptance");
+    const {isKeyishPath}=await import("../core/utils");
+    const [head,tree]=revision.split(":");
+    const valid=(hash:string)=>/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash);
+    if(!testPath(file)||isKeyishPath(file)||!valid(head)||!valid(tree)||
+      (await this.snapshot(source)).revision!==revision)throw Error("Regression test source changed or is unavailable.");
+    const entry=async(ref:string)=>(await this.exec(["--literal-pathspecs","ls-tree","-z",ref,"--",file],source)).stdout;
+    const info=await entry(tree);
+    const blob=info.split("\t")[0].split(" ")[2];
+    if(!valid(blob)||!info.startsWith("100644 blob ")||!info.endsWith("\t"+file+"\0")||await entry(head))
+      throw Error("Choose one new regular test file. Existing or executable files cannot be replayed.");
+    const size=Number((await this.exec(["cat-file","-s",blob],source)).stdout);
+    if(!Number.isSafeInteger(size)||size<=0||size>128*1024)throw Error("Regression test must be at most 128 KiB.");
+    const contents=(await this.exec(["cat-file","blob",blob],source)).stdout;
+    if(contents.includes("\0")||contents.includes("\uFFFD")||Buffer.byteLength(contents)!==size)
+      throw Error("Choose a UTF-8 regression test.");
+    signal.throwIfAborted();
+    const parent=fs.mkdtempSync(path.join(os.tmpdir(),"trace-red-"));
+    const cwd=path.join(parent,"baseline");
+    let added=false;
+    try{
+      await this.exec(["worktree","add","--quiet","--detach",cwd,head],this.opts.repoRoot);
+      added=true;
+      signal.throwIfAborted();
+      await prepare(cwd);
+      signal.throwIfAborted();
+      const before=await this.inspectChanges(cwd,false);
+      if(before.files.length||before.behind||before.revision.split(":")[0]!==head)
+        throw Error("Replay needs an unchanged original checkout.");
+      let dir=cwd;
+      for(const segment of file.split("/").slice(0,-1)){
+        dir=path.join(dir,segment);
+        if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
+        if(!fs.lstatSync(dir).isDirectory())throw Error("Test folders must be ordinary directories.");
+      }
+      fs.writeFileSync(path.join(cwd,file),contents,{flag:"wx",mode:0o600});
+      const fresh=async()=>{
+        const sample=await this.inspectChanges(cwd,false);
+        if(sample.files.length!==1||sample.files[0]!==file||sample.behind||
+           sample.revision.split(":")[0]!==head||await entry(sample.revision.split(":")[1])!==info)
+          throw Error("Test replay changed the baseline or test file.");
+      };
+      await fresh(); signal.throwIfAborted();
+      const value=await runTest(cwd,blob);
+      signal.throwIfAborted(); await fresh();
+      if((await this.snapshot(source)).revision!==revision)throw Error("Candidate changed during test replay.");
+      return value;
+    } finally{
+      if(added && !(await this.remove(cwd,{force:true})).ok)
+        throw Error("Could not clean up the temporary regression checkout at "+cwd);
+      try{fs.rmdirSync(parent);}catch{/* Never delete an unexpected entry. */}
+    }
   }
 
   async checkDiff(cwd: string, base: string, tree: string) {

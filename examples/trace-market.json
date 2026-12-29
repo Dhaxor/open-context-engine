@@ -1,0 +1,36 @@
+{
+  "format": "trace.market/1",
+  "plugins": [
+    {
+      "id": "release-notes-guard",
+      "version": 1,
+      "title": "Release review",
+      "description": "Require a docs update alongside changes to a GraphQL contract.",
+      "rules": [
+        {
+          "type": "companion",
+          "when": [".graphql"],
+          "require": [".md"]
+        }
+      ]
+    }
+  ],
+  "skills": [
+    {
+      "id": "team-contracts",
+      "version": 1,
+      "description": "Preserve client behavior while changing a public interface.",
+      "skill": {
+        "name": "Contract review",
+        "text": "Check the exported value twice. Identify incompatible consumers and exercise the old response shape in a focused regression test.",
+        "stages": ["implementation", "tests"],
+        "references": [
+          {
+            "name": "contracts.md",
+            "text": "Compare the unchanged and candidate signatures using the same test input."
+          }
+        ]
+      }
+    }
+  ]
+}
