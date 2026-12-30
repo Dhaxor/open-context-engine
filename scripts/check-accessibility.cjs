@@ -25,6 +25,26 @@ async function accessibility({ address, calls }) {
       });
       if (rows.length) failures.push([label, rows]);
     }
+    // A completion and a focus change can land in one frame. A delayed
+    // refocus would steal the Enter intended for Run task below.
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("@index");
+    await page.getByRole("listbox", { name: "Files" }).waitFor();
+    const keptFocus = await button("Run task").evaluate((button) =>
+      new Promise((resolve) => requestAnimationFrame(() => {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Tab", code: "Tab", bubbles: true, cancelable: true,
+        }));
+        queueMicrotask(() => {
+          button.focus();
+          requestAnimationFrame(() => resolve(document.activeElement === button));
+        });
+      })),
+    );
+    assert((await message.inputValue()).startsWith("@index.js"));
+    assert(keptFocus, "A completed mention must not reclaim focus from Run task");
+    await message.fill("");
+
     for (const mode of ["dark", "light"]) {
       await button("Workspace layout").click();
       await page.getByRole("button", { name: new RegExp("^" + mode + "$", "i") }).click();

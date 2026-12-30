@@ -65,6 +65,10 @@ exports.run = async function run() {
     assert.equal(roster.projects.length,1);
     assert.deepEqual(roster.commands,[]);
     assert.ok(handles.traceHost.sessions().parallel,"Git must detect the test repository");
+    // Git may use different line endings in the worktree. Compare the
+    // original checkout with its own bytes from before the isolated task.
+    const original=path.join(root,"src/orders.ts");
+    const originalBytes=fs.readFileSync(original);
     const entry=await registry.create("Test revision evidence");
     assert.equal(entry.status,"ready",entry.error);
     assert.ok(entry.workspace!==root&&entry.branch);
@@ -78,7 +82,7 @@ exports.run = async function run() {
     fs.writeFileSync(file,before);
     const stale=await registry.verify(entry.id,review.revision);
     assert.ok(stale.error||stale.stale);
-    assert.equal(fs.readFileSync(path.join(root,"src/orders.ts"),"utf8"),before);
+    assert.deepEqual(fs.readFileSync(original),originalBytes);
     const closed=await registry.close(entry.id,{discardChanges:true});
     assert.ok(closed.ok,closed.error);
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");

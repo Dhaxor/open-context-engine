@@ -13,6 +13,17 @@ import type { OpenContext } from "../../../src/core/context";
 import type { SessionStore } from "../../../src/agent/session-store";
 import type { AgentSettings } from "./agent-settings";
 
+export function studioDirectory(root: string, storage: string, paths: typeof path.win32 = path): string {
+  const project = createHash("sha256").update(root).digest("hex");
+  const directory = paths.join(storage, "trace-studio", project);
+  // SQLite on Windows must also open the rollback journal. The database
+  // itself can open successfully even when its first write would fail.
+  if (paths.sep === "\\" && paths.join(directory, "schedules.sqlite-journal").length >= 260) {
+    return paths.join(storage, "trace-studio", project.slice(0, 32));
+  }
+  return directory;
+}
+
 // This host does not create an HTTP server, expose a web token, or accept
 // arbitrary Studio routes. Reads use the same policy-filtered query layer.
 export class EditorStudio {
@@ -24,7 +35,7 @@ export class EditorStudio {
     storage: string,
     private readonly trusted: () => boolean,
   ) {
-    this.directory = path.join(storage, "trace-studio", createHash("sha256").update(root).digest("hex"));
+    this.directory = studioDirectory(root, storage);
   }
   assertAccess() {
     if (!this.trusted())
