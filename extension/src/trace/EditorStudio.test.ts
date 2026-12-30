@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { EditorStudio } from "./EditorStudio";
+import { EditorStudio, studioDirectory } from "./EditorStudio";
 import type { TraceSession } from "../../../src/trace/session";
 import type { SessionRegistry } from "../../../src/trace/registry";
 
@@ -49,6 +49,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("Editor Studio", () => {
+  it("reserves the SQLite journal suffix on Windows without changing shorter paths", () => {
+    const storage = "C:\\" + "p".repeat(154);
+    const journal = "schedules.sqlite-journal";
+    const short = studioDirectory(root, storage.slice(0, -1), path.win32);
+    expect(path.win32.basename(short)).toMatch(/^[0-9a-f]{64}$/);
+    expect(path.win32.join(short, journal)).toHaveLength(259);
+
+    const compact = studioDirectory(root, storage, path.win32);
+    expect(path.win32.join(compact, journal).length).toBeLessThan(260);
+    expect(path.win32.dirname(compact)).toBe(path.win32.join(storage, "trace-studio"));
+    expect(studioDirectory(root, storage, path.win32)).toBe(compact);
+    expect(studioDirectory(root + "-other", storage, path.win32)).not.toBe(compact);
+    expect(path.posix.basename(studioDirectory(root, storage, path.posix))).toBe(path.win32.basename(short));
+  });
+
   it("uses the same repository, indexed evidence and context window as the active VS Code session", async () => {
     const { run, session } = start();
     expect(await run("lookup", { query: "User" })).toMatchObject([

@@ -627,16 +627,26 @@ export function Composer({ attach, disabled, onSubmit, onInterrupt, running, onL
     setCaret(el.selectionStart ?? el.value.length);
   };
 
+  // Return focus from the list now. Position the caret as soon as React
+  // commits the text, before the user can move on to another control.
+  const completion = React.useRef<ReturnType<typeof applyCompletion> | null>(null);
+  React.useLayoutEffect(() => {
+    const next = completion.current;
+    if (!next) return;
+    completion.current = null;
+    const field = ref.current;
+    if (field && field.ownerDocument.activeElement === field && field.value === next.text)
+      field.setSelectionRange(next.caret, next.caret);
+  });
+
   const accept = (choice: string) => {
     if (!token) return;
     const next = applyCompletion(value, token, choice);
+    ref.current?.focus();
+    completion.current = next;
     setValue(next.text);
     setCaret(next.caret);
     setOptions([]);
-    requestAnimationFrame(() => {
-      ref.current?.focus();
-      ref.current?.setSelectionRange(next.caret, next.caret);
-    });
   };
 
   const submit = () => {
